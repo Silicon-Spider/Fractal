@@ -2,7 +2,7 @@
 //   source: engine/src/hypercuboid.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); move buffers reserved once and reused within a generator (item 7); bit sets and boxes held inline, the search's working memory kept for the generator's life, and its tables kept per thread in a pool (item 6b); see PROVENANCE.md
+//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); move buffers reserved once and reused within a generator (item 7); bit sets and boxes held inline, the search's working memory kept for the generator's life, and its tables kept per thread in a pool (item 6b); a legal realised state moved into the record (item 6d); see PROVENANCE.md
 // The hypercuboid detector (see t5d/search.hpp). Its design is the engine
 // README's "The hypercuboid detector: design", implemented from that note.
 //
@@ -1298,7 +1298,10 @@ class Hyper {
     bool by_order = regime_ != Regime::General && rules_.inactive_history_is_destination;
     Region& order_region = order_region_;
     order_region.clear();
-    const auto visit = [&](const GameState& final_state, const std::vector<Move>& seq) {
+    // Fractal (spec 3.3 item 6d): the realisation is done with final_state when it
+    // visits it (reach), so a legal one is moved into the record, not copied. Every
+    // other use of it below comes before, or instead of, the move.
+    const auto visit = [&](GameState& final_state, const std::vector<Move>& seq) {
       realised = true;
       if (!budget_.spend()) {
         stop = true;
@@ -1307,7 +1310,7 @@ class Hyper {
       ++run_.stats.actions_tested;
       if (royals_safe(final_state)) {
         legal = true;
-        if (!run_.record(final_state, seq)) {
+        if (!run_.record(std::move(final_state), seq)) {
           stop = true;
           return false;
         }
@@ -1611,7 +1614,9 @@ class Hyper {
 
   // -- realisation --------------------------------------------------------------------------------
 
-  using Visit = std::function<bool(const GameState&, const std::vector<Move>&)>;
+  // The final state is handed over as the caller's to give away: it is not read after
+  // the visit (Fractal, spec 3.3 item 6d).
+  using Visit = std::function<bool(GameState&, const std::vector<Move>&)>;
 
   // THE REALISATION CURSOR (best-first generation). Each realise_* below is a
   // depth-first walk whose choice points loop over their options; trail_
@@ -1636,15 +1641,18 @@ class Hyper {
   // A realisation reached: visited - or, on a resumed walk, the one the
   // stopped walk visited last, passed over (the walk goes on after it).
   // False: the visit ended the walk (its trail kept for a resume).
-  bool reach(const GameState& s, const std::vector<Move>& seq, const Visit& visit) {
-    if (seeking_) {
-      if (trail_ != resume_) throw std::logic_error("hypercuboid: a resumed realisation left its cursor");
-      seeking_ = false;
-      return true;
-    }
+  bool reach(GameState& s, const std::vector<Move>& seq, const Visit& visit) {
+    if (seeking_) return pass_cursor();
     if (visit(s, seq)) return true;
     resume_ = trail_;
     return false;
+  }
+
+  // On a resumed walk, the realisation the stopped walk visited last: passed over.
+  bool pass_cursor() {
+    if (trail_ != resume_) throw std::logic_error("hypercuboid: a resumed realisation left its cursor");
+    seeking_ = false;
+    return true;
   }
 
   // Plays move `m` on `s` if the turn rules allow a move now and it is
@@ -1880,7 +1888,7 @@ class Hyper {
     free_step(x, p, s, done, p.branch_axes.size(), seq, visit, stopped, go_on);
   }
 
-  void free_step(const std::vector<int>& x, const Plan& p, const GameState& s,
+  void free_step(const std::vector<int>& x, const Plan& p, GameState& s,
                  std::vector<char>& done, std::size_t left, std::vector<Move>& seq,
                  const Visit& visit, bool& stopped, bool& go_on) {
     if (left == 0) {
@@ -1940,8 +1948,13 @@ class Hyper {
                                                                      std::size_t made,
                                                                      int last_plain) {
       if (made == moves.size()) {
-        if ((seeking_ || (s.obligations_met() && finals.insert(s, tag).second)) && !reach(s, path, visit)) {
-          go_on = false;
+        if (seeking_) {
+          pass_cursor();
+        } else if (s.obligations_met() && finals.insert(s, tag).second) {
+          // The walk's state can be s0_, and is not the visit's to keep: a copy, as
+          // record() made before (Fractal, spec 3.3 item 6d).
+          GameState reached = s;
+          if (!reach(reached, path, visit)) go_on = false;
         }
         return;
       }

@@ -469,3 +469,31 @@ Item 6b of spec §3.3, in steps; each step is measured against the one before wi
 - **A fault found on the way:** as first written, the spare value lists were emptied a second time when the tables went back, which destroyed them, so the axes' value lists were never reused (construction read 6.15). A planted fault, value lists handed back without being emptied, failed no test, and that showed it. Fixed, the same fault fails the generator pin and crashes the new test.
 - **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
 - **Checks:** both pins hold. A new test holds each of 41 samples' output equal three ways: alone on a new thread (fresh tables), all in order on one thread, and in reverse order on another with a second generator alive at once. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The ceilings are lowered to 5 and 112.
+
+## 6. The realised state moved into the record: item 6d (2026-11-29)
+
+Item 6d of spec §3.3, as ruled on 29 November 2026, in two steps. Heap allocations are the program's own count and do not depend on the machine. Times are added when the machine is quiet.
+
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commands:**
+
+  ```
+  fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+  fractal-legality --records build/t0db --verify                (and with --turns 12)
+  ```
+
+### Step 1: a legal realised state moved into the record
+
+*Before* is `8cb2623`, whose engine is entry 5's step 3. *After* is the commit that adds this section. When a realisation reaches a legal action, the realised state is moved into the record instead of copied. Only the realisation's visit moves: the detector's own start (`s0_`) and the naive detector, the reference, record by copy as before, and the general regime's walk, which can stand on the turn start, hands the visit a copy.
+
+| Heap allocations per position | Before | After |
+| --- | ---: | ---: |
+| Under 50 boards: build | 3.15 | 3.15 |
+| Under 50 boards: first | 23.19 | 22.15 |
+| Under 50 boards: K turns | 107.43 | 99.42 |
+| 50-99 boards: K turns | 169.88 | 161.09 |
+| 100-199 boards: K turns | 279.18 | 267.57 |
+
+- **One state copy fewer per recorded action:** 8.0 fewer allocations in the eight-turn node under 50 boards, the profile's figure for that copy.
+- **Times: not yet taken.** Two attempts on 29 November were spoiled by another project's test run, which started during them: in some runs both binaries read 30% to 40% above the others.
+- **Checks:** both pins hold. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The commit tier passes, 0 declined. The ceilings are lowered to 5 and 104.

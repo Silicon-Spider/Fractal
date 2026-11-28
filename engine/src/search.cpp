@@ -2,7 +2,7 @@
 //   source: engine/src/search.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: a kept action's text is written only when two actions reach one state; PositionSet takes its state by value (spec 3.3 item 6); see PROVENANCE.md
+//   state:  changed: a kept action's text is written only when two actions reach one state; PositionSet takes its state by value; record() can take its state by move (spec 3.3 item 6); see PROVENANCE.md
 // Legal actions and mate detection: the public entry points, what both
 // detectors share, and the naive detector (see t5d/search.hpp). Rule IDs refer
 // to the rulebook, docs/rules/README.md. Written from the rulebook and the
@@ -100,9 +100,16 @@ std::string action_key(const std::vector<Move>& moves) {
 }
 
 bool SearchRun::record(const GameState& after, const std::vector<Move>& moves) {
-  GameState successor = after;
-  successor.submit(CheckRuling::none());  // legal: the caller tested C4
+  GameState copy = after;
+  return record(std::move(copy), moves);
+}
+
+// Fractal (spec 3.3 item 6d): the state is the record's to keep. What is read of it
+// is read before it is moved.
+bool SearchRun::record(GameState&& after, const std::vector<Move>& moves) {
   const bool even = after.multiverse().even();
+  GameState successor = std::move(after);
+  successor.submit(CheckRuling::none());  // legal: the caller tested C4
   const auto [index, fresh] = successors.insert(std::move(successor));
   if (unit == Unit::Actions) {
     // An action is its set of moves with its creations in order: counted once,
