@@ -2,7 +2,7 @@
 
 1 November 2026 · Fergus
 
-109 decisions (68 committed, 41 provisional), plus 34 arms, 13 refusals and 9 predictions, for the [design spec](SPEC.md). Revised on 15 November 2026 after G0: IDs kept their meaning, new rows took new IDs, and `docs/gates/G0-rulings.md` gives the evidence for every change. Revised again on 27 November 2026 on the rulings in `docs/gates/G1a-rulings.md`, a third time on 28 November 2026 on the rulings in `docs/gates/ideas-2026-11-27-rulings.md`, and a fourth time the same day on the rulings in `docs/gates/G1a-rulings-2026-11-28.md`, in the same way. (The rewrite of 7 November renumbered the IDs, so references older than that don't carry over.)
+109 decisions (68 committed, 41 provisional), plus 34 arms, 13 refusals and 9 predictions, for the [design spec](SPEC.md). Revised on 15 November 2026 after G0: IDs kept their meaning, new rows took new IDs, and `docs/gates/G0-rulings.md` gives the evidence for every change. Revised again on 27 November 2026 on the rulings in `docs/gates/G1a-rulings.md`, a third time on 28 November 2026 on the rulings in `docs/gates/ideas-2026-11-27-rulings.md`, and a fourth time the same day on the rulings in `docs/gates/G1a-rulings-2026-11-28.md`, and a fifth time on 29 November 2026 on the rulings in `docs/gates/G1a-rulings-2026-11-29.md`, in the same way. (The rewrite of 7 November renumbered the IDs, so references older than that don't carry over.)
 
 - **Status:** committed rows hold unless a gate or test match overturns them; provisional rows wait on the gate named.
 - **Class:** committed-class decisions get expensive to change once code depends on them; retrofittable ones can change later.
@@ -187,7 +187,7 @@ Thirty-four arms, all prototype; NX16 is retired. Input, network and data arms a
 | NX27 | Sample weights by search surprise | ND11 | §9.5 |
 | NX28 | A second output-stack key: queen presence or a piece-count class | NN7 | §15.1 |
 | NX29 | Piece rows in 8 bits | NN1, NN11 | §15.1 |
-| NX30 | Facing pawns as relation rows | NI3 | §15.1 |
+| NX30 | Facing pawns on relation rows of their own | NI3, NI8 | §15.1 |
 | NX31 | Search-tree samples, trained on score alone | ND1, ND10 | §15.1 |
 | NX32 | Decided positions thinned at load | ND6 | §15.1 |
 | NX33 | A wider teacher of Fractal's own behind the scores | ND5, ND9 | §15.1 |
@@ -231,10 +231,11 @@ Nine predictions, written down before their tests run.
 
 ## Open items
 
-- **Phase 1, part a** continues (spec §14.2): items 7, 6b to 6d and 1, with the allocation test of §3.3 item 6 (NR3). G1a has not passed, and pull request #2 stays open until it does.
+- **Phase 1, part a** continues (spec §14.2): item 6d, the corpus change, then item 1, with the allocation test of §3.3 item 6 (NR3). Before item 1 starts, an estimate from the profile of what item 1 as worded reaches, and a proposed wording that takes in the state's timeline table. G1a has not passed, and pull request #2 stays open until it does.
 - **Branch protection on `main`** is not yet switched on; Fergus sets it (spec §3.6, G1a ruling 6).
 - **ftxi's set-up of Standard - Half Reflected** exchanges White's king and queen where the rulebook exchanges Black's (KD-0171, KD-0172), so ftxi checks nothing on that gen-1 variant. Fergus files the question with ftxi's author (ruling of 28 November 2026, NR6).
 - **The copy check of NR8,** before part b's first commit.
+- **The turn generator's pool** (spec §3.3 item 6): what it keeps a thread is measured and recorded; once the engine's search exists, it counts against the engine's memory setting, a set above a size bound is freed when its search ends, and nothing that stops or steers a search reads the lent capacity.
 - **Unused copied files** stay until G1 closes, then go in one recorded change (spec §3.1, G1a ruling 5).
 - **The oracle corpus:** even the nightly tier gates only Half Reflected among the gen-1 variants, and Defended Pawn has no record; grow the corpus from t0database (NR6). First, as a change of its own: the 739 t0database games in ftxi's checkout, into the nightly tier (ruling of 28 November 2026).
 - **Mate certificates:** the copied certificate module cannot build without the prover, so NM5 uses the detector; decide in Phase 3 whether to write a Fractal-owned checker.
@@ -245,12 +246,14 @@ Nine predictions, written down before their tests run.
 - **NX2's list of counts,** written before G3.
 - **Auxiliary targets:** which to train first (NL8).
 - **Browser build:** WASM through Emscripten, threads, and the net budget (NE3).
-- **Fergus's living docs:** all four revisions were made in the repository, so they need the same changes before the next export.
+- **Fergus's living docs:** all five revisions were made in the repository, so they need the same changes before the next export.
 
 ## Reversals log
 
 | Date | Was | Now | Why |
 | --- | --- | --- | --- |
+| 2026-11-29 | Item 6's target: construction 18 or fewer, the eight-turn node 51 or fewer | Construction 18 or fewer; the eight-turn node 95 or fewer when item 6 is done, 51 or fewer when item 1 is done (§3.3 item 6) | Item 6b report, ruling 1: what is left above 51 is mostly successor states, which item 1's storage serves |
+| 2026-11-29 | 6d: boards built at construction reused when a turn is realised, with item 2 | 6d: the realised state moved into the record, not copied, with the record's vectors reserved at first use (§3.3 item 6; NR3) | Item 6b report, ruling 2: since 6a, construction builds no board |
 | 2026-11-28 | A searched position's annotation: score, depth, nodes, best turn, static eval and flags | The same, with room for a list of search-tree samples, empty in gen 1 (ND1) | Ideas-pass ruling 2 (a): the format is expensive to change once gen-1 data exists; filling the list is NX31's question at G4 |
 | 2026-11-28 | 27 arms | 34: NX28 to NX34 added, and NX13 and NX14 gain a note and a form (§15.1) | Ideas-pass ruling 1: Stockfish's main branch since Stockfish 19, its trainer and Viridithas |
 | 2026-11-27 | §3.3 in G0's order: the safety net, then items 7, 6, 1 | The safety net, then the royal-capture scan (new item 8) and item 6's first step, then 7, the rest of 6, and 1 (NR3) | G1a ruling 1: the scan was done ahead of the checklist on Fergus's request to speed up legality checking; ratified, on condition of two more tests |
