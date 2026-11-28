@@ -222,10 +222,12 @@ struct Options {
 //     working memory kept
 //   G1a, item 6b,      3.15 107.43   (entry 5)
 //     tables per thread
-//   G1a, item 6d,      3.15  99.42   (entry 6): the ceilings below, with room for a
-//     state moved into the record    standard library that grows a vector otherwise
+//   G1a, item 6d,      3.15  99.42   (entry 6)
+//     state moved into the record
+//   G1a, item 6d,      3.15  87.88   (entry 6): the ceilings below, with room for a
+//     record's tables reserved       standard library that grows a vector otherwise
 constexpr double kBuildCeiling = 5.0;
-constexpr double kTurnsCeiling = 104.0;
+constexpr double kTurnsCeiling = 92.0;
 
 void usage(std::FILE* f) {
   std::fputs(

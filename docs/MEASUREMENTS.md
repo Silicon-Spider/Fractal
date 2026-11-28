@@ -497,3 +497,20 @@ Item 6d of spec §3.3, as ruled on 29 November 2026, in two steps. Heap allocati
 - **One state copy fewer per recorded action:** 8.0 fewer allocations in the eight-turn node under 50 boards, the profile's figure for that copy.
 - **Times: not yet taken.** Two attempts on 29 November were spoiled by another project's test run, which started during them: in some runs both binaries read 30% to 40% above the others.
 - **Checks:** both pins hold. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The commit tier passes, 0 declined. The ceilings are lowered to 5 and 104.
+
+### Step 2: the record's tables reserved at its first action
+
+*Before* is step 1's commit, `407d5be`. *After* is the commit that adds this section. At its first action the record reserves its tables for 16 actions (the states, and the kept actions with their texts and results), where each grew from one. The budget counts what the record holds, not its room, so no stop moves.
+
+| Heap allocations per position | Before | After |
+| --- | ---: | ---: |
+| Under 50 boards: build | 3.15 | 3.15 |
+| Under 50 boards: first | 22.15 | 22.11 |
+| Under 50 boards: K turns | 99.42 | 87.88 |
+| 50-99 boards: K turns | 161.09 | 150.01 |
+| 100-199 boards: K turns | 267.57 | 256.16 |
+
+- **Item 6's target is met:** the eight-turn node under 50 boards is at 87.88, against 95 for item 6 (ruling of 29 November). The target of 51 is judged after item 1.
+- **More than the profile's estimate** of about 8.6, which counted the growth of three of the four tables (the states, the texts, the results). The fourth, the kept actions, grew the same way. (A state's move cannot throw, so growing the states' table moved them; it did not copy them.)
+- **Times: not yet taken,** as for step 1.
+- **Checks:** both pins hold. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The commit tier passes, 0 declined. With the results table resized instead of reserved, the generator pin and 11 of the copied suite's turn-generator tests fail. The ceilings are lowered to 5 and 92.
