@@ -328,3 +328,37 @@ Checks:
 - `fractal-legality --ceilings`: build 18.24 against a ceiling of 19, *K turns* 286.36 against 290. Run on the engine before the change, it fails on both (36.88 and 318.16).
 - `fractal-legality --verify`, with the default eight turns: 22,761 positions; 435,884 comparisons of the set scan with the line scan, 3,195 of them with a capture; 3,184 positions in check; 172,420 generated turns replayed through the state machine; 597 positions with no turn, 596 checkmate and 1 stalemate; no difference.
 - The copied tests: 366 pass, 3 skipped. Fractal's own: 23 pass. The pins of `tests/test_legality.cpp` did not move.
+
+### Entry 4 again, on a quiet machine (2026-11-29)
+
+The same two binaries, the next morning. The machine was quiet: the counter read 1.8% busy just before the runs, and no other project's job was running. Three pairs, alternating before and after, nine passes each.
+
+```
+fractal-legality --records build/t0db --passes 9 --json FILE        (each binary, three times, in the order before, after, ...)
+```
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 5,145 (36.9) | 4,654 (18.2) | 5,111 (36.9) | 4,685 (18.2) | 5,182 (36.9) | 4,627 (18.2) |
+| first | 10,510 (95.2) | 9,690 (72.2) | 10,530 (95.2) | 9,688 (72.2) | 10,514 (95.2) | 9,747 (72.2) |
+| K turns | 27,665 (318.2) | 26,462 (286.4) | 27,707 (318.2) | 26,505 (286.4) | 27,663 (318.2) | 26,456 (286.4) |
+| Each further turn | 2,588 (33.6) | 2,530 (32.3) | 2,591 (33.6) | 2,537 (32.3) | 2,587 (33.6) | 2,520 (32.3) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 8,381 (47.6) | 7,686 (25.6) | 8,347 (47.6) | 7,732 (25.6) | 8,381 (47.6) | 7,747 (25.6) |
+| first | 24,870 (182.9) | 23,789 (154.7) | 24,886 (182.9) | 23,914 (154.7) | 24,642 (182.9) | 23,717 (154.7) |
+| K turns | 73,630 (736.0) | 72,356 (697.9) | 73,517 (736.0) | 72,335 (697.9) | 73,342 (736.0) | 72,414 (697.9) |
+| Each further turn | 7,795 (88.4) | 7,765 (86.9) | 7,775 (88.4) | 7,741 (86.9) | 7,786 (88.4) | 7,785 (86.9) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 13,313 (65.6) | 12,842 (38.9) | 13,326 (65.6) | 12,777 (38.9) | 13,358 (65.6) | 12,697 (38.9) |
+| first | 40,908 (275.8) | 39,531 (241.8) | 41,003 (275.8) | 39,814 (241.8) | 40,973 (275.8) | 41,751 (241.8) |
+| K turns | 133,620 (1,111.3) | 130,710 (1,064.2) | 132,276 (1,111.3) | 131,494 (1,064.2) | 133,360 (1,111.3) | 130,461 (1,064.2) |
+| Each further turn | 14,530 (130.9) | 14,289 (128.9) | 14,304 (130.9) | 14,368 (128.9) | 14,479 (130.9) | 13,902 (128.9) |
+
+- **The change is faster in every bucket.** Taking the middle run of each binary, under 50 boards construction goes from 5.15 to 4.65 µs (−10%), and the eight-turn node from 27.67 to 26.46 µs (−4.3%). At 50 to 99 boards they go from 8.38 to 7.73 µs and from 73.5 to 72.4 µs (−1.6%). At 100 to 199 boards they go from 13.33 to 12.78 µs and from 133.4 to 130.7 µs (−2.0%).
+- **The three runs of each binary agree within 1% on every generator row under 50 boards,** and within 1.5% at 50 to 99 boards. The 189 positions of 100 to 199 boards spread more, as one would expect of so few; one *after* run's *first* row there reads above the *before* runs.
+- **The slower reading at 50 boards and more in the first runs was the load.** Here the eight-turn node is faster there in all three pairs.
+- **Against entry 3,** the before binary reads 2% below its column C under 50 boards (27,665 against 28,268 for *K turns*): entry 3's machine was 10.5% busy.
