@@ -407,3 +407,34 @@ Item 6b of spec §3.3, in steps; each step is measured against the one before wi
 - **Time:** the eight-turn node is 4.3% faster under 50 boards, 6.3% at 50 to 99 and 5.5% at 100 to 199, in all three pairs. Construction is unchanged within the spread.
 - **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
 - **Checks:** both pins of `tests/test_legality.cpp` hold. The copied tests pass (366, 3 skipped), and Fractal's own (24, with the new type's test). `fractal-legality --verify` agrees on all 22,761 turn starts. `harness.py verify` is ok and the commit tier passes, 0 declined. The ceilings are lowered to 17 and 215.
+
+### Step 2: the search's working memory kept for the generator's life
+
+*Before* is step 1's commit, `e51fd6f`. *After* is the commit that adds this section. The working memory of a best-first step (its point, region and remainder), of a judgement (the orders' region), of a realisation (the plan of a point and its flags) and of the abstract check (its lists, and its options and memo key per depth of its recursion) is kept in the generator and cleared where each local it replaces was made. A plain move's one or two axes are held inline in the plan. The machine read 7.6% busy just before the runs.
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 4,656 (16.0) | 4,698 (16.0) | 4,646 (16.0) | 4,634 (16.0) | 4,673 (16.0) | 4,686 (16.0) |
+| first | 9,683 (57.8) | 9,790 (57.3) | 9,656 (57.8) | 9,694 (57.3) | 9,622 (57.8) | 9,717 (57.3) |
+| K turns | 25,997 (210.7) | 24,795 (144.2) | 25,997 (210.7) | 24,538 (144.2) | 26,072 (210.7) | 24,179 (144.2) |
+| Each further turn | 2,461 (23.1) | 2,263 (13.1) | 2,465 (23.1) | 2,239 (13.1) | 2,481 (23.1) | 2,181 (13.1) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 8,010 (22.6) | 8,194 (22.6) | 7,662 (22.6) | 7,657 (22.6) | 8,167 (22.6) | 7,670 (22.6) |
+| first | 23,873 (112.0) | 23,238 (91.6) | 23,620 (112.0) | 23,164 (91.6) | 23,906 (112.0) | 22,728 (91.6) |
+| K turns | 68,096 (445.6) | 62,729 (221.7) | 68,874 (445.6) | 63,048 (221.7) | 68,535 (445.6) | 61,718 (221.7) |
+| Each further turn | 7,070 (53.3) | 6,314 (20.8) | 7,235 (53.3) | 6,376 (20.8) | 7,135 (53.3) | 6,234 (20.8) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 12,933 (34.6) | 12,678 (34.6) | 13,088 (34.6) | 12,739 (34.6) | 13,221 (34.6) | 12,663 (34.6) |
+| first | 38,966 (177.9) | 38,979 (152.1) | 39,468 (177.9) | 38,740 (152.1) | 39,612 (177.9) | 38,677 (152.1) |
+| K turns | 126,127 (722.1) | 117,900 (354.3) | 125,384 (722.1) | 117,918 (354.3) | 125,212 (722.1) | 114,864 (354.3) |
+| Each further turn | 13,660 (85.3) | 12,368 (31.7) | 13,464 (85.3) | 12,409 (31.7) | 13,415 (85.3) | 11,940 (31.7) |
+
+- **Allocations,** under 50 boards: construction stays at 15.99, and the eight-turn node goes from 210.69 to 144.22. At 50 to 99 boards the node goes from 445.59 to 221.70, and at 100 to 199 from 722.06 to 354.25. Each further turn under 50 boards now costs 13.1 allocations, where the engine as copied spent 41.0.
+- **Time:** the eight-turn node is 5.6% faster under 50 boards, 8.5% at 50 to 99 and 6% at 100 to 199, taking the middle runs; every pair agrees. Construction and the first turn are unchanged within the spread.
+- **A first attempt** kept the abstract check's per-depth lists in `std::deque`s. Construction rose from 15.99 to 21.99 allocations: in this standard library an empty `std::deque` allocates when it is made. The lists are `std::vector`s, sized before the recursion to the most depths it can reach (the axes plus one).
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+- **Checks:** both pins of `tests/test_legality.cpp` hold. The copied tests pass (366, 3 skipped; with `--long`, 372), and Fractal's own (24). `fractal-legality --verify` agrees on all 22,761 turn starts with eight turns taken and with twelve. The commit tier passes, 0 declined. The ceilings are lowered to 17 and 150.

@@ -216,10 +216,12 @@ struct Options {
 //   as copied           181    519
 //   G1a, item 6a         37    318   (docs/MEASUREMENTS.md entry 3)
 //   G1a, item 7       18.24 286.36   (entry 4)
-//   G1a, item 6b,     15.99 210.69   (entry 5): the ceilings below, with room for a
-//     bit sets inline                standard library that grows a vector otherwise
+//   G1a, item 6b,     15.99 210.69   (entry 5)
+//     bit sets inline
+//   G1a, item 6b,     15.99 144.22   (entry 5): the ceilings below, with room for a
+//     working memory kept            standard library that grows a vector otherwise
 constexpr double kBuildCeiling = 17.0;
-constexpr double kTurnsCeiling = 215.0;
+constexpr double kTurnsCeiling = 150.0;
 
 void usage(std::FILE* f) {
   std::fputs(
