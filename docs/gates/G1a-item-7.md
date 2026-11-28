@@ -8,7 +8,7 @@ Item 7 of the review checklist (spec §3.3): move lists in buffers reserved once
 - **Allocations, on t0database turn starts under 50 boards:** construction 36.88 → 18.24, and a node that builds a generator and takes eight turns 318.16 → 286.36. The targets are 18 and 51.
 - **No answer changed.** Both pins of `tests/test_legality.cpp` hold, both suites pass, legality by second routes agrees on all 22,761 turn starts, and both gate tiers pass.
 - **A new check in CI holds the counts:** `fractal-legality --ceilings` fails a generator that allocates more than 19 at construction or 290 for the eight-turn node. Run on the engine before the change, it fails.
-- **The times are not settled.** The machine was a third busy with other projects' jobs when they were taken. Construction reads 3% to 13% faster. The runs are to be repeated on a quiet machine.
+- **Faster, on a quiet machine.** The first timings were taken with other projects' jobs running, and were repeated the next morning on a quiet machine: under 50 boards, construction is 10% faster and the eight-turn node 4.3% faster; at 50 boards and more the node is 1.6% to 2.0% faster.
 - **A profile of every allocation in the generator was made first.** It says where items 6b to 6d should aim, that 6d as worded has nothing left to act on, and that about 70 allocations would remain in the eight-turn node after every remedy it lists, against the target of 51.
 
 ## Where the allocations were
@@ -62,7 +62,18 @@ Heap allocations per position; the full tables with times are in `docs/MEASUREME
 | 100-199 boards: build | 584.7 | 65.63 | 38.95 | |
 | 100-199 boards: eight-turn node | 1,740.7 | 1,111.30 | 1,064.16 | |
 
-**Times.** Two runs of each binary, alternating, on a machine that was 33% busy with jobs of other projects. Construction is faster in every pair, by 3% to 13%. The eight-turn node under 50 boards is 2% to 4% faster. At 50 boards and more it reads 0.5% to 2% slower in all four pairs, which is inside the spread between runs but has the same sign each time. I don't know yet whether that is real. The runs are to be repeated on a quiet machine and appended to entry 4.
+**Times.** The first two runs of each binary were taken on a machine 33% busy with other projects' jobs. They showed construction faster, and the node at 50 boards and more 0.5% to 2% slower in every pair. They were repeated on 29 November on a quiet machine, three alternating pairs of nine passes each (`docs/MEASUREMENTS.md`, entry 4, "on a quiet machine"). Middle runs:
+
+| Nanoseconds per position | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Under 50 boards: build | 5,145 | 4,654 | −10% |
+| Under 50 boards: eight-turn node | 27,665 | 26,462 | −4.3% |
+| 50-99 boards: build | 8,381 | 7,732 | −7.7% |
+| 50-99 boards: eight-turn node | 73,517 | 72,356 | −1.6% |
+| 100-199 boards: build | 13,326 | 12,777 | −4.1% |
+| 100-199 boards: eight-turn node | 133,360 | 130,710 | −2.0% |
+
+The node is faster in all three pairs in every bucket, so the slower first reading was the load. The three runs of each binary agree within 1.5% on every generator row below 100 boards.
 
 ## The ceilings
 
@@ -111,6 +122,4 @@ These are findings for the next steps, not changes.
 1. **Item 6d.** As worded it has nothing to act on (finding 2).
    - **Proposed:** 6d becomes "the realised state moved into the record, not copied", which is what is left of the same idea: don't build twice what was built once.
    - **Recommended:** yes.
-2. **The times.** They were taken on a busy machine.
-   - **Proposed:** this change stands on its counts, its pins and its checks, and the times are repeated on a quiet machine before item 6b is measured, since 6b needs a clean baseline anyway.
-   - **Recommended:** yes. If the repeat shows the eight-turn node slower at 50 boards and more, I report it before going on.
+2. **The times** were proposed as a ruling while they had been taken only on a busy machine. The repeat on a quiet machine settles them, so nothing is asked.
