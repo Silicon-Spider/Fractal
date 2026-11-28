@@ -22,6 +22,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -266,6 +267,61 @@ TEST(legality_pin_the_turn_generators_output_and_node_counts) {
   CHECK_EQ(turns, std::size_t{10454});
   CHECK_EQ(none, std::size_t{9});
   CHECK_EQ(f.h, std::uint64_t{255262815562744191ull});
+}
+
+TEST(legality_a_generator_with_tables_kept_equals_one_with_fresh_tables) {
+  // A search's tables are kept per thread, in a pool, from one search to the next
+  // (spec 3.3 item 6b): a generator may start with tables that grew on another
+  // position. Each sample's output, hashed as the pin hashes it, three ways:
+  //  - alone on a new thread, so with fresh tables (a new thread's pool is empty);
+  //  - on one thread, every sample in order, so with the tables the one before left;
+  //  - on another, in reverse order, with two generators alive at once (nested, as the
+  //    engine's search nests them), so each draws its own set from the pool.
+  // All three must agree, sample by sample.
+  const std::vector<Sample>& all = samples();
+  const SearchBudget budget = SearchBudget::nodes(200000);
+  const auto output = [&](std::size_t i) {
+    const GameState& s = all[i].state;
+    const BandScorer bands(s, 11);
+    Fnv f;
+    feed_emitted(f, emit(s, bands, 24, budget));
+    return f.h;
+  };
+  // Every sixth sample keeps the run short: 41 positions of every kind the samples hold.
+  std::vector<std::size_t> picked;
+  for (std::size_t i = 0; i < all.size(); i += 6) picked.push_back(i);
+
+  std::vector<std::uint64_t> fresh(picked.size(), 0);
+  for (std::size_t k = 0; k < picked.size(); ++k) {
+    std::thread alone([&, k] { fresh[k] = output(picked[k]); });
+    alone.join();
+  }
+
+  std::vector<std::uint64_t> in_order(picked.size(), 0);
+  std::thread forward([&] {
+    for (std::size_t k = 0; k < picked.size(); ++k) in_order[k] = output(picked[k]);
+  });
+  forward.join();
+
+  std::vector<std::uint64_t> nested(picked.size(), 0);
+  std::thread backward([&] {
+    for (std::size_t k = picked.size(); k-- > 0;) {
+      // A generator on the next sample held open while this one runs.
+      const GameState& other = all[picked[(k + 1) % picked.size()]].state;
+      const BandScorer other_bands(other, 11);
+      TurnGenerator held(other, other_bands, TurnUnit::Successors, budget);
+      (void)held.next();
+      nested[k] = output(picked[k]);
+      (void)held.next();
+    }
+  });
+  backward.join();
+
+  for (std::size_t k = 0; k < picked.size(); ++k) {
+    CHECK_EQ(in_order[k], fresh[k]);
+    CHECK_EQ(nested[k], fresh[k]);
+  }
+  CHECK_EQ(picked.size(), std::size_t{41});
 }
 
 TEST(legality_pin_the_check_verdicts) {

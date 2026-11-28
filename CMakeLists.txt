@@ -206,7 +206,9 @@ add_executable(fractal-tests
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
-target_link_libraries(fractal-tests PRIVATE t5d_core t5d_tools)
+# test_legality runs generators on threads of their own (a search's tables are kept per thread).
+find_package(Threads REQUIRED)
+target_link_libraries(fractal-tests PRIVATE t5d_core t5d_tools Threads::Threads)
 
 # ---- Fractal's Phase 0 tools (new code, not copied) ---------------------------------
 

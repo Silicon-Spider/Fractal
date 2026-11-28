@@ -438,3 +438,34 @@ Item 6b of spec §3.3, in steps; each step is measured against the one before wi
 - **A first attempt** kept the abstract check's per-depth lists in `std::deque`s. Construction rose from 15.99 to 21.99 allocations: in this standard library an empty `std::deque` allocates when it is made. The lists are `std::vector`s, sized before the recursion to the most depths it can reach (the axes plus one).
 - **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
 - **Checks:** both pins of `tests/test_legality.cpp` hold. The copied tests pass (366, 3 skipped; with `--long`, 372), and Fractal's own (24). `fractal-legality --verify` agrees on all 22,761 turn starts with eight turns taken and with twelve. The commit tier passes, 0 declined. The ceilings are lowered to 17 and 150.
+
+### Step 3: the search's tables kept per thread
+
+*Before* is step 2's commit, `2b14874`. *After* is the commit that adds this section. The tables a search builds (its axes and their value lists, the move table, the scores) and its working memory are lent by a pool kept per thread, one set for each search that has ended on it, and given back emptied with the room they had grown to. The queue and the resume cursor are not lent: the budget counts their capacity, so a stop would otherwise depend on what ran before on the thread. The machine read 2.7% busy just before the runs.
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 4,569 (16.0) | 4,052 (3.2) | 4,605 (16.0) | 4,032 (3.2) | 4,574 (16.0) | 4,059 (3.2) |
+| first | 9,547 (57.3) | 8,474 (23.2) | 9,553 (57.3) | 8,481 (23.2) | 9,562 (57.3) | 8,508 (23.2) |
+| K turns | 24,259 (144.2) | 22,917 (107.4) | 24,240 (144.2) | 22,912 (107.4) | 24,268 (144.2) | 22,956 (107.4) |
+| Each further turn | 2,219 (13.1) | 2,179 (12.7) | 2,215 (13.1) | 2,177 (12.7) | 2,218 (13.1) | 2,180 (12.7) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 7,691 (22.6) | 6,870 (3.6) | 7,661 (22.6) | 6,838 (3.6) | 7,640 (22.6) | 6,801 (3.6) |
+| first | 22,628 (91.6) | 20,790 (43.0) | 22,672 (91.6) | 20,774 (43.0) | 22,759 (91.6) | 20,807 (43.0) |
+| K turns | 61,884 (221.7) | 60,383 (169.9) | 62,008 (221.7) | 60,263 (169.9) | 62,154 (221.7) | 60,251 (169.9) |
+| Each further turn | 6,276 (20.8) | 6,330 (20.3) | 6,289 (20.8) | 6,313 (20.3) | 6,298 (20.8) | 6,306 (20.3) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 12,577 (34.6) | 11,000 (4.9) | 12,633 (34.6) | 11,040 (4.9) | 12,749 (34.6) | 11,002 (4.9) |
+| first | 38,601 (152.1) | 35,056 (81.0) | 38,686 (152.1) | 34,975 (81.0) | 38,788 (152.1) | 35,260 (81.0) |
+| K turns | 115,228 (354.3) | 112,450 (279.2) | 115,247 (354.3) | 111,843 (279.2) | 115,449 (354.3) | 112,747 (279.2) |
+| Each further turn | 12,009 (31.7) | 12,129 (31.1) | 11,998 (31.7) | 12,047 (31.1) | 12,014 (31.7) | 12,143 (31.1) |
+
+- **Allocations,** under 50 boards: construction 15.99 → 3.15, the eight-turn node 144.22 → 107.43. At 50 to 99 boards construction goes from 22.60 to 3.61 and the node from 221.70 to 169.88; at 100 to 199, from 34.57 to 4.94 and from 354.25 to 279.18. The tool measures many generators in a row on one thread, as the engine's search will make them, so the pool is warm: the figures are what a search pays once its thread has run a few. A thread's first search pays the old figure.
+- **Time:** construction is 11% to 13% faster in every bucket, and the eight-turn node 5.5% faster under 50 boards and 2.7% to 2.8% above. Each further turn is unchanged within the spread.
+- **A fault found on the way:** as first written, the spare value lists were emptied a second time when the tables went back, which destroyed them, so the axes' value lists were never reused (construction read 6.15). A planted fault, value lists handed back without being emptied, failed no test, and that showed it. Fixed, the same fault fails the generator pin and crashes the new test.
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+- **Checks:** both pins hold. A new test holds each of 41 samples' output equal three ways: alone on a new thread (fresh tables), all in order on one thread, and in reverse order on another with a second generator alive at once. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The ceilings are lowered to 5 and 112.

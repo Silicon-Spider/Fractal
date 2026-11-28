@@ -2,7 +2,7 @@
 //   source: engine/src/hypercuboid.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); move buffers reserved once and reused within a generator (item 7); bit sets and boxes held inline, and the search's working memory kept for the generator's life (item 6b); see PROVENANCE.md
+//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); move buffers reserved once and reused within a generator (item 7); bit sets and boxes held inline, the search's working memory kept for the generator's life, and its tables kept per thread in a pool (item 6b); see PROVENANCE.md
 // The hypercuboid detector (see t5d/search.hpp). Its design is the engine
 // README's "The hypercuboid detector: design", implemented from that note.
 //
@@ -228,7 +228,12 @@ class Hyper {
         s0_(run.start),
         rules_(run.start.rules()),
         budget_(run.budget, run.stats, position_bytes(run.start)),
-        mover_(run.start.to_move()) {}
+        mover_(run.start.to_move()) {
+    borrow_tables();
+  }
+  ~Hyper() { return_tables(); }
+  Hyper(const Hyper&) = delete;
+  Hyper& operator=(const Hyper&) = delete;
 
   void search() {
     // A state whose action is over (its obligations met and, under Q4's
@@ -526,6 +531,10 @@ class Hyper {
     for (const TimelineRef& t : mv.timelines()) {
       if (to_move_at(t->last_half_turn()) != mover_) continue;
       Axis a;
+      if (!spare_values_.empty()) {  // Fractal (spec 3.3 item 6b): a list kept from an earlier search
+        a.values = std::move(spare_values_.back());
+        spare_values_.pop_back();
+      }
       a.timeline = t->position();
       a.head = t->last_half_turn();
       a.board = t->head().get();
@@ -2205,6 +2214,118 @@ class Hyper {
   bool seeking_ = false;
   TaggedPositionSet general_seen_;
   TaggedPositionSet general_finals_;
+
+  // -- the tables, kept per thread (Fractal, spec 3.3 item 6b) ------------------------------
+  //
+  // The tables a search builds (its axes and their values, the move table, the scores)
+  // and its working memory are lent by a pool kept per thread, and given back emptied,
+  // with the room they had grown to. Searches nest - a generator for each node of the
+  // engine's search is alive while its children's are - so the pool holds one set for
+  // each search that has ended on the thread, up to kMostSpareTables; a search that
+  // finds the pool empty starts with empty tables, as every search did before.
+  //
+  // What a search computes does not change: every table is empty when it is lent, as
+  // it was when it was made. Only its capacity can be larger. The queue and the resume
+  // cursor are not lent, because the budget counts their capacity (queue_bytes), and a
+  // stop must not depend on what ran earlier on the thread. table_bytes() reports the
+  // lent tables' capacity: memory the search holds while it lives.
+  struct Tables {
+    std::vector<Axis> axes;
+    std::vector<std::vector<Value>> spare_values;
+    std::vector<Move> moves;
+    std::vector<int> axis_of, heads, counts_from, o_base;
+    std::vector<const Timeline*> reactivated;
+    MoveList scratch;
+    std::vector<Move> seq;
+    std::vector<int> step_point;
+    Region step_region;
+    std::vector<Box> step_rest;
+    Region order_region;
+    Plan plan;
+    std::vector<char> plain_done, branch_done;
+    Abstract abstract;
+    std::vector<std::vector<double>> scores;
+    std::vector<std::uint32_t> trail;
+  };
+  static constexpr std::size_t kMostSpareTables = 64;
+  static std::vector<std::unique_ptr<Tables>>& spare_tables() {
+    thread_local std::vector<std::unique_ptr<Tables>> spare;
+    return spare;
+  }
+  // Each lent member and its place in the tables. (The spare value lists are lent too,
+  // apart: emptied one by one as their axes are given back, they are not emptied again.)
+  template <class F>
+  void each_table(Tables& t, F f) {
+    f(axes_, t.axes);
+    f(moves_, t.moves);
+    f(axis_of_, t.axis_of);
+    f(heads_, t.heads);
+    f(counts_from_, t.counts_from);
+    f(o_base_, t.o_base);
+    f(reactivated_, t.reactivated);
+    f(scratch_, t.scratch);
+    f(seq_, t.seq);
+    f(step_point_, t.step_point);
+    f(step_region_, t.step_region);
+    f(step_rest_, t.step_rest);
+    f(order_region_, t.order_region);
+    f(plan_, t.plan);
+    f(plain_done_, t.plain_done);
+    f(branch_done_, t.branch_done);
+    f(abstract_, t.abstract);
+    f(scores_, t.scores);
+    f(trail_, t.trail);
+  }
+  // Emptied, keeping what each holds room for. (The abstract check sets every table
+  // it reads before reading it, and keeps its per-depth lists; its memo table and
+  // witness are emptied all the same. The scores' lists are emptied in place.)
+  template <class T>
+  static void empty_table(std::vector<T>& v) noexcept { v.clear(); }
+  static void empty_table(std::vector<std::vector<double>>& v) noexcept {
+    for (std::vector<double>& s : v) s.clear();
+  }
+  static void empty_table(Region& r) noexcept { r.clear(); }
+  static void empty_table(Plan& p) noexcept {
+    p.plain.clear();
+    p.plain_axes.clear();
+    p.branch_axes.clear();
+  }
+  static void empty_table(Abstract& a) noexcept {
+    a.failed.clear();
+    a.witness.clear();
+  }
+  void borrow_tables() {
+    std::vector<std::unique_ptr<Tables>>& spare = spare_tables();
+    if (spare.empty()) return;  // a search's first on this thread, or every set lent
+    tables_ = std::move(spare.back());
+    spare.pop_back();
+    each_table(*tables_, [](auto& mine, auto& kept) {
+      using std::swap;
+      swap(mine, kept);
+    });
+    spare_values_.swap(tables_->spare_values);  // the axes' value lists, each empty
+  }
+  void return_tables() noexcept {
+    try {
+      for (Axis& a : axes_) {
+        a.values.clear();
+        spare_values_.push_back(std::move(a.values));
+      }
+      if (!tables_) tables_ = std::make_unique<Tables>();
+      each_table(*tables_, [](auto& mine, auto& kept) {
+        empty_table(mine);
+        using std::swap;
+        swap(mine, kept);
+      });
+      spare_values_.swap(tables_->spare_values);  // emptied one by one above, so kept as they are
+      std::vector<std::unique_ptr<Tables>>& spare = spare_tables();
+      if (spare.size() < kMostSpareTables) spare.push_back(std::move(tables_));
+    } catch (...) {
+      // Out of memory while handing them back: they are freed with the search.
+    }
+  }
+  std::unique_ptr<Tables> tables_;
+  std::vector<std::vector<Value>> spare_values_;
 };
 
 }  // namespace
