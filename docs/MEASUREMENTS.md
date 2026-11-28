@@ -514,3 +514,30 @@ Item 6d of spec §3.3, as ruled on 29 November 2026, in two steps. Heap allocati
 - **More than the profile's estimate** of about 8.6, which counted the growth of three of the four tables (the states, the texts, the results). The fourth, the kept actions, grew the same way. (A state's move cannot throw, so growing the states' table moved them; it did not copy them.)
 - **Times: not yet taken,** as for step 1.
 - **Checks:** both pins hold. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The commit tier passes, 0 declined. With the results table resized instead of reserved, the generator pin and 11 of the copied suite's turn-generator tests fail. The ceilings are lowered to 5 and 92.
+
+## 7. What the turn generator's pool keeps a thread (2026-11-29)
+
+The first condition of the ruling of 29 November on the pool of spec §3.3 item 6: measure what it keeps, with the bench tool, and record it here. Bytes are the program's own count and do not depend on the machine.
+
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commit:** the commit that adds this entry, whose engine is entry 6's step 2.
+- **Command:**
+
+  ```
+  fractal-legality --records build/t0db --pool-bytes --no-pin
+  ```
+
+- **How it measures.** The tool's `operator new` keeps each block's size in its header and counts the bytes live. Each case runs on a thread of its own, whose pool starts empty. The pool is freed when the thread ends, so what it kept is the drop in live bytes from just before the thread ends to just after it is joined, less what a thread that runs no search frees (24 bytes, its own bookkeeping).
+  - *In turn:* a generator on each turn start of the buckets named, one after another, each taking up to eight turns, as entries 4 to 6 make them. One set is kept, grown to the largest position it served.
+  - *Nested:* 64 generators alive at once, on the 64 turn starts with the most boards (130 to 186), each taking up to eight turns, then all ended, the last opened first. 64 sets are kept, each grown to its own position.
+
+| Case | Turn starts | Sets | Bytes kept |
+| --- | ---: | ---: | ---: |
+| In turn, under 50 boards | 19,410 | 1 | 136,740 |
+| In turn, through 50-99 boards | 22,572 | 1 | 206,557 |
+| In turn, all buckets | 22,761 | 1 | 228,577 |
+| Nested, the 64 largest turn starts | 64 | 64 | 2,890,374 |
+
+- **Two runs agree to the byte.**
+- **One set** holds 137 KB after the turn starts under 50 boards and 229 KB after all of them, about the figures of Fergus's review (130 KB and 220 KB).
+- **64 sets kept 2.9 MB** when each served one of the 64 largest turn starts. That is less than the review's 7.8 MB, which I read as 64 sets of about 122 KB each: a set is as large as the largest position it served, so the figure depends on each set's history. If every one of 64 sets had served the largest turn start in the database, they would keep at most 64 × 229 KB, 14.6 MB. The engine's search will bound this by the size bound and memory setting the ruling asks for (spec §3.3 item 6).
