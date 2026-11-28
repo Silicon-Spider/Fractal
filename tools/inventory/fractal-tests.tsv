@@ -1,3 +1,4 @@
 test_capi_game.cpp	11	0
 test_legality.cpp	10	0
+test_small_words.cpp	1	0
 test_turn_state.cpp	2	0

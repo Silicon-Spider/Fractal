@@ -362,3 +362,48 @@ fractal-legality --records build/t0db --passes 9 --json FILE        (each binary
 - **The three runs of each binary agree within 1% on every generator row under 50 boards,** and within 1.5% at 50 to 99 boards. The 189 positions of 100 to 199 boards spread more, as one would expect of so few; one *after* run's *first* row there reads above the *before* runs.
 - **The slower reading at 50 boards and more in the first runs was the load.** Here the eight-turn node is faster there in all three pairs.
 - **Against entry 3,** the before binary reads 2% below its column C under 50 boards (27,665 against 28,268 for *K turns*): entry 3's machine was 10.5% busy.
+
+## 5. The turn generator's working memory: item 6b (2026-11-29)
+
+Item 6b of spec §3.3, in steps; each step is measured against the one before with the same tool on the same day. This entry is added to as the steps land.
+
+- **Machine:** the desktop of entry 1, quiet: the counter read 3.1% busy just before the runs, and no other project's job was running. One thread, pinned, priority above normal.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commands:**
+
+  ```
+  fractal-legality --records build/t0db --passes 9 --json FILE        (each binary, three times, alternating)
+  python -I tools/bench/legality_table.py LABEL=FILE ...
+  fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+  fractal-legality --records build/t0db --verify
+  ```
+
+### Step 1: bit sets and boxes held inline
+
+*Before* is `193b311`, whose engine is entry 4's *after*. *After* is the commit that adds this section. The search's bit sets (one axis's subset of values) and boxes (a subset per axis) hold up to four and eight 64-bit words inside the object, where they were `std::vector`s (`engine/src/small_words.hpp`). Nothing else changed.
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 4,587 (18.2) | 4,565 (16.0) | 4,573 (18.2) | 4,574 (16.0) | 4,608 (18.2) | 4,568 (16.0) |
+| first | 9,740 (72.2) | 9,535 (57.8) | 9,730 (72.2) | 9,511 (57.8) | 9,808 (72.2) | 9,514 (57.8) |
+| K turns | 26,814 (286.4) | 25,669 (210.7) | 26,770 (286.4) | 25,640 (210.7) | 26,850 (286.4) | 25,585 (210.7) |
+| Each further turn | 2,575 (32.3) | 2,434 (23.1) | 2,570 (32.3) | 2,433 (23.1) | 2,571 (32.3) | 2,424 (23.1) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 7,696 (25.6) | 7,688 (22.6) | 7,651 (25.6) | 7,630 (22.6) | 7,704 (25.6) | 7,707 (22.6) |
+| first | 23,662 (154.7) | 23,122 (112.0) | 23,694 (154.7) | 23,141 (112.0) | 23,747 (154.7) | 22,982 (112.0) |
+| K turns | 72,310 (697.9) | 67,737 (445.6) | 72,338 (697.9) | 67,802 (445.6) | 72,349 (697.9) | 67,799 (445.6) |
+| Each further turn | 7,778 (86.9) | 7,133 (53.3) | 7,777 (86.9) | 7,140 (53.3) | 7,770 (86.9) | 7,165 (53.3) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 12,678 (38.9) | 12,691 (34.6) | 12,614 (38.9) | 12,731 (34.6) | 12,698 (38.9) | 12,798 (34.6) |
+| first | 39,882 (241.8) | 38,546 (177.9) | 39,946 (241.8) | 38,414 (177.9) | 39,851 (241.8) | 38,650 (177.9) |
+| K turns | 130,619 (1,064.2) | 123,475 (722.1) | 129,897 (1,064.2) | 122,617 (722.1) | 129,245 (1,064.2) | 124,305 (722.1) |
+| Each further turn | 14,220 (128.9) | 13,310 (85.3) | 14,097 (128.9) | 13,196 (85.3) | 14,009 (128.9) | 13,424 (85.3) |
+
+- **Allocations,** under 50 boards: construction 18.24 → 15.99, the eight-turn node 286.36 → 210.69. At 50 to 99 boards the node goes from 697.94 to 445.59, and at 100 to 199 from 1,064.16 to 722.06.
+- **Time:** the eight-turn node is 4.3% faster under 50 boards, 6.3% at 50 to 99 and 5.5% at 100 to 199, in all three pairs. Construction is unchanged within the spread.
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+- **Checks:** both pins of `tests/test_legality.cpp` hold. The copied tests pass (366, 3 skipped), and Fractal's own (24, with the new type's test). `fractal-legality --verify` agrees on all 22,761 turn starts. `harness.py verify` is ok and the commit tier passes, 0 declined. The ceilings are lowered to 17 and 215.

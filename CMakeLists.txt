@@ -202,6 +202,7 @@ add_executable(fractal-tests
   engine/tests/test_main.cpp
   tests/test_capi_game.cpp
   tests/test_legality.cpp
+  tests/test_small_words.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)

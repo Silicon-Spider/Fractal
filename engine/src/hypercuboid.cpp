@@ -2,7 +2,7 @@
 //   source: engine/src/hypercuboid.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); move buffers reserved once and reused within a generator (item 7); see PROVENANCE.md
+//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); move buffers reserved once and reused within a generator (item 7); bit sets and boxes held inline (item 6b); see PROVENANCE.md
 // The hypercuboid detector (see t5d/search.hpp). Its design is the engine
 // README's "The hypercuboid detector: design", implemented from that note.
 //
@@ -42,6 +42,7 @@
 
 #include "move_edits.hpp"
 #include "search_internal.hpp"
+#include "small_words.hpp"
 #include "t5d/check.hpp"
 #include "t5d/movegen.hpp"
 #include "t5d/multiverse.hpp"
@@ -89,8 +90,10 @@ struct Axis {
 
 // ---- boxes: one subset of values per axis, as bits ------------------------------------------
 
-using Box = std::vector<std::uint64_t>;
-using Bits = std::vector<std::uint64_t>;  // one axis's subset
+// Fractal (spec 3.3 item 6b): the words are held inside the object up to a size that
+// covers nearly every position, where they were std::vectors (small_words.hpp).
+using Box = SmallWords<8>;
+using Bits = SmallWords<4>;  // one axis's subset
 
 inline bool has(const Box& box, const Axis& a, int v) {
   const auto u = static_cast<std::size_t>(v);
