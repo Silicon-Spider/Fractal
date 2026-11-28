@@ -2,7 +2,7 @@
 //   source: engine/src/search.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: a kept action's text is written only when two actions reach one state; PositionSet takes its state by value; record() can take its state by move (spec 3.3 item 6); see PROVENANCE.md
+//   state:  changed: a kept action's text is written only when two actions reach one state; PositionSet takes its state by value; record() can take its state by move and reserves its tables at its first action (spec 3.3 item 6); see PROVENANCE.md
 // Legal actions and mate detection: the public entry points, what both
 // detectors share, and the naive detector (see t5d/search.hpp). Rule IDs refer
 // to the rulebook, docs/rules/README.md. Written from the rulebook and the
@@ -104,9 +104,24 @@ bool SearchRun::record(const GameState& after, const std::vector<Move>& moves) {
   return record(std::move(copy), moves);
 }
 
+// Fractal (spec 3.3 item 6d): the actions a record's tables are reserved for at its
+// first action, where each grew from one. A generator taking eight turns records
+// about eight; a search that records more grows them from here, as before.
+constexpr std::size_t kFirstActions = 16;
+
 // Fractal (spec 3.3 item 6d): the state is the record's to keep. What is read of it
 // is read before it is moved.
 bool SearchRun::record(GameState&& after, const std::vector<Move>& moves) {
+  if (successors.size() == 0) {
+    // The first action: the tables reserved (kept_bytes counts what they hold, not
+    // their room, so no budget reads the reservation).
+    successors.reserve(kFirstActions);
+    if (keep_actions) {
+      actions.reserve(kFirstActions);
+      texts.reserve(kFirstActions);
+      results.reserve(kFirstActions);
+    }
+  }
   const bool even = after.multiverse().even();
   GameState successor = std::move(after);
   successor.submit(CheckRuling::none());  // legal: the caller tested C4
