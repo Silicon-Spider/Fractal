@@ -220,10 +220,12 @@ struct Options {
 //     bit sets inline
 //   G1a, item 6b,     15.99 144.22   (entry 5)
 //     working memory kept
-//   G1a, item 6b,      3.15 107.43   (entry 5): the ceilings below, with room for a
-//     tables per thread              standard library that grows a vector otherwise
+//   G1a, item 6b,      3.15 107.43   (entry 5)
+//     tables per thread
+//   G1a, item 6d,      3.15  99.42   (entry 6): the ceilings below, with room for a
+//     state moved into the record    standard library that grows a vector otherwise
 constexpr double kBuildCeiling = 5.0;
-constexpr double kTurnsCeiling = 112.0;
+constexpr double kTurnsCeiling = 104.0;
 
 void usage(std::FILE* f) {
   std::fputs(
