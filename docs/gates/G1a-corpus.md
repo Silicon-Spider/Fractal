@@ -100,10 +100,10 @@ The gate's rule: every engine-versus-oracle disagreement that `known-divergences
   - The parser still answers on the 54 games it reads, and on every record it reads now.
 - **(c) Only the 54 games the parser reads go in.** Nothing that matters would be gated.
 
-**2. The 12 nested-comment files.** ftxi alone reads them. The engine, cwmtt, Chess in 5D and the notation parser all stop at the nested brace. The notation specification says comments go in curly braces and says nothing about nesting, so there is nothing to cite either way. The ways out:
+**2. The 12 nested-comment files.** ftxi alone reads them. The engine, cwmtt, Chess in 5D and the notation parser all stop at the nested brace. ~~The notation specification says comments go in curly braces and says nothing about nesting, so there is nothing to cite either way.~~ *Corrected on 29 November: the specification settles it. Its "Comments" section says, on the line after the one this report quoted: "Nested comments are not supported."* The ways out:
 
-- **(i) Leave them out,** each with an `[[excluded]]` entry in the manifest saying why. The games stay in the corpus through Fractal's own records, which write the unfinished action as moves.
-- **(ii) Add them, after a project ruling that comments do or do not nest.**
+- **(i) Leave them out,** each with an `[[excluded]]` entry in the manifest saying why. ~~The games stay in the corpus through Fractal's own records, which write the unfinished action as moves.~~ *Corrected: Fractal's t0database records are not in the corpus, so the games would not stay in it.*
+- **(ii) Add them, after a project ruling that comments do or do not nest.** *(Corrected: no ruling is needed; the specification does not support nesting.)*
 
 ## What happens once these are ruled
 
@@ -121,6 +121,6 @@ As its own change:
 1. **The notation parser's 647 refusals.**
    - **Recommended:** (b), the notation adapter reports the records unsupported at the two forms its parser misreads, citing "Omission" and "Castling". 647 one-line entries would record two misreadings 647 times.
 2. **The 12 nested-comment files.**
-   - **Recommended:** (i), leave them out with `[[excluded]]` entries. Four of five implementations refuse them, and Fractal's own records of the same games carry the moves.
+   - **Recommended:** (i), leave them out with `[[excluded]]` entries. Four of five implementations refuse them. *(Corrected: the reason is the specification's "Nested comments are not supported." Fractal's records of the same games are not in the corpus.)*
 3. **Fractal's 19 mislabelled records.** `to_5dpgn.py` gives 19 games a variant they were not played in.
    - **Recommended:** record it in spec §13.4 now, and decide before G2, when t0database's openings are first used (ND4), whether the converter takes the variant from ftxi's analysis, or the 19 are left out. `to_5dpgn.py` is copied code, and its output is the input to every t0database measurement so far.
