@@ -19,7 +19,7 @@ Item 6d of the review checklist (spec §3.3), as ruled on 29 November 2026: "the
   - the commit tier passes.
 
   The nightly tier passes after the second step.
-- **Times are not taken yet.** Another project's test run started during the first attempt and has kept the machine 20% to 60% busy since. Entry 6 says so. The times will be added there when the machine is quiet.
+- **Times,** taken once the other project's test runs had ended, as the median of five runs because the machine was not quite steady: under 50 boards the eight-turn node is about 3% faster after both steps (23,933 to 23,183 ns); at 50 boards and more the difference is within the spread; construction and the first turn are unchanged (entry 6, "Entry 6's times").
 - **What the pool keeps a thread is measured** (the ruling's first condition on the pool): one set holds 137 KB after the turn starts under 50 boards and 229 KB after all of them; 64 searches nested on the largest turn starts keep 2.9 MB (entry 7).
 
 ## The two steps
@@ -66,4 +66,4 @@ The ruling asks for an estimate, before item 1 starts, of what item 1 as worded 
 
 ## Rulings needed
 
-None. The times are a measurement still owed, not a question.
+None.
