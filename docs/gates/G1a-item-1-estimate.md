@@ -73,7 +73,7 @@ Since 6d the record no longer copies a state.
 - **It is in copied code,** `engine/include/t5d/multiverse.hpp` and `engine/src/multiverse.cpp`: the member `timelines_` and the accessor `timelines()`, which returns `const std::vector<TimelineRef>&`.
 - **Nothing else names the type.** All 24 files that call `timelines()` iterate it, or take its size or an element. A table with that interface needs no change at the call sites. Its declared type still changes, so `multiverse.hpp`'s public interface changes.
 - **The two ways differ in their trade-offs:**
-  - **Inline for up to N timelines,** with the heap beyond (like the search's bit sets, `small_words.hpp`). This needs no pool, and covers nearly every state under 50 boards. A `Multiverse` grows by N handles, about 32 bytes for N = 4, and copying it copies them.
+  - **Inline for up to N timelines,** with the heap beyond (like the search's bit sets, `small_words.hpp`). This needs no pool, and covers nearly every state under 50 boards. A `Multiverse` grows by N handles, ~~about 32 bytes~~ *about 64 bytes (corrected on 29 November: a handle, `std::shared_ptr<const Timeline>`, is 16 bytes)* for N = 4, and copying it copies them.
   - **Lent from a per-thread pool,** as item 1 pools the boards and timelines. It covers every size and keeps a `Multiverse` the size it is. But a table's life is the state's, which can outlive the thread that made it and be destroyed on another, so the pool must take a table back on any thread. Item 1's board pools face the same question.
 - **Recommended:** inline for up to 4, with the per-thread pool beyond 4 once item 1's pools exist.
   - Under 50 boards, the inline part alone gives 41.6, and the pool takes the remaining 4% of copies.
