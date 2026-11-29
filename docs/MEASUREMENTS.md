@@ -541,3 +541,25 @@ The first condition of the ruling of 29 November on the pool of spec §3.3 item 
 - **Two runs agree to the byte.**
 - **One set** holds 137 KB after the turn starts under 50 boards and 229 KB after all of them, about the figures of Fergus's review (130 KB and 220 KB).
 - **64 sets kept 2.9 MB** when each served one of the 64 largest turn starts. That is less than the review's 7.8 MB, which I read as 64 sets of about 122 KB each: a set is as large as the largest position it served, so the figure depends on each set's history. If every one of 64 sets had served the largest turn start in the database, they would keep at most 64 × 229 KB, 14.6 MB. The engine's search will bound this by the size bound and memory setting the ruling asks for (spec §3.3 item 6).
+
+### Entry 6's times (2026-11-29)
+
+The times entry 6 left owed, taken later the same day once the other project's test runs had ended. The machine read 3% busy just before the runs and 7% just after, and it was not as steady as for entry 5. In three rounds the same binary varied by up to 8% under 50 boards, more than the change measures, so the runs were repeated in five rounds, and the median of the five is reported.
+
+- **Binaries:** *after 6b* is entry 5's step 3 (`1717a8a`), *step 1* is `407d5be`, *step 2* is `eb74faa`. All three were built with the bench tool as it stood before `--pool-bytes` was added, so they measure the same way.
+- **Command:** `fractal-legality --records build/t0db --passes 9 --json FILE`, each binary five times, in the order after 6b, step 1, step 2.
+
+Nanoseconds per position, median of five runs, with the lowest and highest run in brackets:
+
+| | After 6b | Step 1 | Step 2 |
+| --- | ---: | ---: | ---: |
+| Under 50 boards: build | 4,166 (4,155-4,207) | 4,159 (4,147-4,194) | 4,171 (4,153-4,199) |
+| Under 50 boards: first | 8,588 (8,533-8,657) | 8,520 (8,494-8,560) | 8,534 (8,496-8,591) |
+| Under 50 boards: K turns | 23,933 (23,076-24,154) | 23,712 (22,988-24,274) | 23,183 (22,421-23,382) |
+| 50-99 boards: K turns | 62,511 (62,044-70,050) | 62,172 (60,675-62,828) | 62,356 (59,846-63,072) |
+| 100-199 boards: K turns | 116,726 (115,175-119,569) | 114,644 (112,790-119,147) | 114,841 (113,377-116,411) |
+
+- **Under 50 boards the eight-turn node is about 3% faster after both steps:** 23,933 to 23,183 ns. Most of it comes with step 2: each of step 2's five runs (22,421 to 23,381) is faster than four of the five runs before 6d (23,692 to 24,153; the fifth read 23,076).
+- **At 50 boards and more the difference is within the spread:** under 1% at 50 to 99 boards and 1.6% at 100 to 199.
+- **Construction and the first turn are unchanged,** as they should be: 6d changes only what is recorded.
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
