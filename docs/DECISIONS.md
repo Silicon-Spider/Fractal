@@ -128,7 +128,7 @@ Twenty-five rows: 23 committed and 2 provisional.
 | NE2 | Options: Threads, Hash, EvalFile, MoveOverhead, Nodestime | Committed | Retrofittable | — | §11 |
 | NE3 | Targets: AVX2, AVX-512 and NEON; WASM through Emscripten | Committed | Retrofittable | Phase 5 | §11 |
 | NE4 | Determinism: a node-limited single-thread search reproduces exactly | Committed | Committed-class | — | §11 |
-| NE5 | GPL-3.0, copyright Fergus's, with the MIT data and the BSD-noticed test driver keeping their notices | Committed | Committed-class | — | §11 |
+| NE5 | AGPL-3.0 since 2026-12-01 (GPL-3.0 before), copyright Fergus's, with the MIT data and the BSD-noticed test driver keeping their notices | Committed | Committed-class | — | §11 |
 | NE6 | Toolchain: C++20, g++ 13+ or clang, CMake and Ninja, MSYS2 ucrt64; Python 3.12+ and git for tests | Committed | Retrofittable | — | §11 |
 | NE7 | Compute: the desktop by default; GitHub Actions for CI and the gate, and as spare capacity for test matches and self-play shards within a written budget; every job also runs locally | Committed | Retrofittable | — | §11 |
 | NM1 | Copied tests and the gate's commit tier pass after each change; nightly before copied code merges | Committed | Committed-class | G1 | §12.1 |
@@ -240,6 +240,7 @@ Nine predictions, written down before their tests run.
 
 | Date | Was | Now | Why |
 | --- | --- | --- | --- |
+| 2026-12-01 | GPL-3.0 (NE5) | AGPL-3.0 (NE5) | Fergus's request: whoever runs a modified engine as a network service must offer its users the source. Temporal-5D changed the same day (`docs/gates/licence-2026-12-01.md`) |
 | 2026-11-15 | The engine was called Chronos | Fractal (NS1) | Renamed by Fergus; the repository, tools and build option follow |
 | 2026-11-15 | No oracle checkouts; G0's "gate passes unchanged" unmet | Five pinned oracles as test-time submodules; commit tier in CI, nightly before copied code merges; release tier unused (NS2, NF10, NR6, NM1) | G0 ruling 1: CI compared the engine with an oracle at no position, and the register already kept Kairos as a harness oracle |
 | 2026-11-15 | NF12 refused every oracle's code; "sole copyright" | The harness's test drivers keep their notices; NE5 names the MIT data and the BSD-noticed driver (NF12, NE5) | G0 ruling 2 |

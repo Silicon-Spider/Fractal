@@ -35,7 +35,7 @@ Never break these. Each cites the decisions it comes from.
 10. **Exactness.** Every incremental update equals a from-scratch rebuild, checked at every node in tests with the test nets [NM2, NM14]. The integer eval is bit-identical across SIMD targets and the Python reference, under the rules of §8.4 [NN11, NM3, NM4]. A single-thread search limited by nodes is deterministic: integer scores, node-counted budgets, no floating point in any search decision [NE4].
 11. **Measure, don't assume.** A heuristic imported from Kairos or chess stays only if its ablation in Fractal confirms it, under the test classes of §12.3 [P5]. On an inconclusive result, keep the simpler engine. Record each prediction (NQ1–NQ9) before its test runs.
 12. **Committed decisions don't change silently.** If evidence says one is wrong, stop and write a proposal in the gate report. Provisional decisions are settled by the gate, screen or arm their row names, and the gate report records the outcome.
-13. **Licence.** GPL-3.0 [NE5]. Keep t0database's MIT licence file with the data and the BSD notice in the ftxi oracle driver.
+13. **Licence.** AGPL-3.0 [NE5]. Keep t0database's MIT licence file with the data and the BSD notice in the ftxi oracle driver.
 
 ## Phases
 

@@ -121,7 +121,7 @@ Steps 1 to 3 were Phase 0 and are done (G0).
 4. Apply the review checklist one item at a time (§3.3).
 5. Merge later Temporal-5D fixes by hand, never through a dependency [NR5, NS2]. Each merge is recorded in `PROVENANCE.md` with its source commit and new hashes, and upstream is reviewed at every gate. Upstream was 18 commits past the pin on 15 November 2026, none of them touching engine source.
 
-Licensing: Temporal-5D is yours outright under GPL-3.0, and its md5 was written from the RFC. Two files keep other notices: t0database (MIT) and the ftxi oracle driver in the harness, part of which is adapted from ftxi under BSD 2-Clause [NE5].
+Licensing: Temporal-5D is yours outright (GPL-3.0 at the pinned commit, AGPL-3.0 since 1 December 2026), and its md5 was written from the RFC. Two files keep other notices: t0database (MIT) and the ftxi oracle driver in the harness, part of which is adapted from ftxi under BSD 2-Clause [NE5].
 
 ### 3.5 The gate and the oracles
 
@@ -572,7 +572,7 @@ Positions are stored, never features, because features change with the net and p
 - **Options** [NE2]: `Threads`, `Hash`, `EvalFile`, `MoveOverhead`, and `Nodestime`, which counts the clock in nodes instead of milliseconds. Option names are single words, as the draft requires.
 - **Targets** [NE3]: x86-64 with AVX2 and AVX-512, ARM with NEON, and WASM SIMD through Emscripten in Phase 5, without relaxed SIMD. Binaries that run on machines other than the one that built them are built for the x86-64-v3 baseline. Threads in the browser need cross-origin isolation, so the browser build may be single-threaded; its net budget is an open item.
 - **Determinism** [NE4]: a single-thread search limited by nodes, or run with `Nodestime`, gives the same result on every run, compiler and SIMD target. That holds because option scores are integers, generator budgets count nodes and positions held (§5.4), every ordering has an explicit tie-break, and no search decision uses floating point: reduction tables are integer tables in the source.
-- **Licence** [NE5]: GPL-3.0, copyright yours, except two notices kept with their files: data/t0database (MIT), and the part of the ftxi oracle driver adapted from ftxi (BSD 2-Clause), which is test-only.
+- **Licence** [NE5]: AGPL-3.0 since 1 December 2026 (GPL-3.0 before), copyright yours, except two notices kept with their files: data/t0database (MIT), and the part of the ftxi oracle driver adapted from ftxi (BSD 2-Clause), which is test-only. The AGPL adds one duty to the GPL's: whoever lets people use a modified engine over a network must offer them its source (its section 13). Fractal has no network interface of its own, so nothing in the engine changes (`docs/gates/licence-2026-12-01.md`).
 - **Toolchain** [NE6]: C++20; g++ 13 or later, or clang; CMake and Ninja; on Windows, MSYS2 ucrt64, where g++ 16.2 is set up. Tests also need Python 3.12 or later and git, on Windows the native builds rather than MSYS2's. CI builds with g++ 13.3, clang 18.1 and MSYS2's g++ 16.2.
 - **Compute** [NE7]: the desktop by default, and always for training [NL4]. GitHub Actions runs CI and the gate's commit tier on every push, and adds spare capacity for test matches from Phase 3 [NM13] and, only if the measured rate needs it, self-play shards from Phase 2 [ND12]. Every Actions job also runs locally with the same command, and nothing depends on Actions being available.
     - **Facts** (GitHub's documentation, read 15 November 2026): standard runners are free for public repositories; a Linux runner has 4 CPUs, 16 GB of RAM and 14 GB of disk; a job is capped at 6 hours; the Free plan runs up to 20 jobs at once. A free arm64 runner exists, which is where NEON is checked; AVX-512 is checked on the desktop.
@@ -809,6 +809,7 @@ For the coding agent. One branch and one gate report per part; nothing trains un
 - **Every gate report ends with a rulings section:** each question the phase could not settle inside the hard rules, with the options and a recommendation. Fergus rules. A gate with an open ruling has not passed, and its pull request stays open.
 - **G0 was merged with one criterion unmet and five rulings open.** They are answered in `docs/gates/G0-rulings.md`, with the evidence for every decision this revision changed.
 - **The spec and the register change only at Fergus's request,** and each revision is recorded in `docs/gates/`. Coding sessions propose changes in gate reports; they do not edit either file.
+- **1 December 2026: the licence.** GPL-3.0 to AGPL-3.0 at Fergus's request, with Temporal-5D the same day: NE5, §11 and §3.4, recorded in `docs/gates/licence-2026-12-01.md`.
 
 ## 15. Arms and refusals
 
