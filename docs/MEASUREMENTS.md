@@ -732,3 +732,34 @@ Entry 8 left a fix owed: the corpus check asked git four questions about every p
 - **The selftest is back where it was,** with 18 more tests than on 28 November: `test_gate_live.py` runs the gate 14 times, and each run made the corpus check.
 - **The nightly tier's time is the oracles' and the engine's work** over 768 records; the corpus check was 40 seconds of it.
 - **Still one run of git a record:** reading the records a gate run or a recording feeds (`corpus.feed`). At entry 8's 13.5 ms a launch that is about 10 seconds for each reading of all 768 records. It was not timed apart from the tier, and it is left as it is.
+
+## 12. The relation-fact source against Phase 0's histogram (2026-12-03)
+
+The relation-fact source of spec §3.3 item 4 (`docs/gates/G1b-relations.md`) is the library form of the reading `fractal-relhist` made for G0. `fractal-relhist --check-source` builds the histogram a second time from the library's facts and fails unless every tuple and count is the tool's own. Nothing is timed: the counts are the programs' own and do not depend on the machine.
+
+- **Engine:** `ad4d0ba`'s, with the source added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Records:** the `--as-source` records (entries 1 to 9) and the relabelled ones (entry 10).
+- **Commands:**
+
+  ```
+  fractal-relhist --records build/t0db-as-source --games build/g0/start-games.txt --check-source
+  fractal-relhist --records build/t0db-as-source --check-source
+  fractal-relhist --records build/t0db --check-source
+  ```
+
+| | G0's 507 start games, as the source labels them | Every record, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: | ---: |
+| Distinct turn starts | 15,387 | 22,761 | 23,308 |
+| Relations | 2,496,465 | 3,711,610 | 3,791,525 |
+| Attacks | 245,320 | 365,842 | 372,413 |
+| Defences | 2,251,145 | 3,345,768 | 3,419,112 |
+| Read on a passed multiverse | 1,478,807 | 2,195,811 | 2,239,692 |
+| Inputs: attacks, and defences onto heads | 1,254,802 | 1,871,130 | 1,914,428 |
+| Inputs leaving the attacker's board | 331,516 | 503,497 | 515,046 |
+| Tuples of the histogram | 47,026 | 55,852 | 56,513 |
+| Positions whose count differs between the two readings | 0 | 0 | 0 |
+
+- **The first column is entry 2's** to the last digit: 2,496,465 relations over 15,387 turn starts, 162.2 a position, and 1,254,802 inputs, 81.5 a position, 21.5 of them leaving the board.
+- **The histograms are equal** in all three runs, tuple by tuple.
+- **Not a timing:** the tool takes 0.86 s over the relabelled records without the check and 1.35 s with it, three runs each within 0.03 s. That bounds the source with a map update a fact at about 21 µs a position. The cost of the attack channel is NM6's to measure.
