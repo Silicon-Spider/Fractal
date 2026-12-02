@@ -137,6 +137,16 @@ Recorded in `docs/gates/G1a-t0database-labels.md`. `Data.csv` has no variant col
 | `data/t0database/to_5dpgn.py` | A game with no headers that `variants.tsv` lists gets the `Board` that table names, in place of the source server's `Standard - Turn Zero`; `--as-source` leaves the table out and writes every game as before, byte for byte. The conversion is split into `labels()`, `games()` and `main()` so that `tools/t0db_labels.py` reads the same records; a table that labels a game twice, with the server's board, or a game that is not a row without headers is refused. No move is read or rewritten, as before. | `bd8e146ba392eab033ad2c3697c4a6c77a948e2d1902fdc6f23093bc212e77a2` |
 | `data/t0database/README.md` | "Reading it" says how the set-up of 18 games is labelled, where the table comes from and what `--as-source` writes. | `bf4cbb5442336fa870fb5e23ee2a26bce07a50800c4fa78d875a459f639f0f54` |
 
+### The corpus check's time (G1a)
+
+Recorded in `docs/gates/G1a-corpus-check-time.md`. With 768 records the corpus check launched git about 3,000 times, four a record; it now asks once a pinned source. What it finds is unchanged.
+
+| File | Change | SHA-256 now, below the header |
+| --- | --- | --- |
+| `oracles/oracle_harness/gitutil.py` | `read_blobs` reads many blobs in one run of `git cat-file --batch`, leaving out what the repository does not hold as a blob. Nothing else changed. | `b96527244d875f29a2a6d0ed037186335096e8bbc4074dfd58e4228a10c42fd4` |
+| `oracles/oracle_harness/corpus.py` | As in the section on t0database's games, and: `verify` and `verify_excluded` ask each pinned source once whether it is checked out and has its commit, list its tree once and read every record's blob in one run (`_Pinned`), where each record asked all four of git by itself. A path the listing lacks, a source that is not readable and a blob that is no blob are still asked of git one by one, so each finding is the one git's own answer gave. Nothing is kept from one check to the next. | `3ced3b705bd6fb3fbd0bcf4663c5305fbbd2c5236afdfe15374ee48261fbc8ed` |
+| `oracles/tests/test_export_form.py` | As in the section on t0database's games, and: the helper `readable()` asks each source once whether it is checked out, not once a record. No assertion changed. | `2e647a8e423a773b6446d3e8d48a9a5eaaf1138baecff5b0528e29cb8f3fdc70` |
+
 ## Fractal's own files
 
 Files in directories that hold copied files, written for Fractal and not copied from anywhere. `python tools/check_provenance.py` fails on any other file there without a row in this file. A row may end in `/**` to name a whole directory.
@@ -151,6 +161,7 @@ Files in directories that hold copied files, written for Fractal and not copied 
 | `oracles/oracle_harness/variant_header.py` | Feeds ftxi's online games with their `Variant` header written as `Board` (G1a corpus rulings); used by `corpus.py`. Tested by `oracles/tests/test_variant_header.py`. |
 | `oracles/tests/test_variant_header.py` | The tests of `variant_header.py`, written by hand from the notation specification's "Headers", and of the manifest's pin on the rewritten text, in a sandbox: `verify`, `feed`, `read` and `describe_candidate` on a fake oracle standing in for ftxi. |
 | `data/t0database/variants.tsv` | The t0database games that were not played on Standard - Turn Zero, with the set-up each replays to the end under (spec §13.4). Recorded by `tools/t0db_labels.py --write` from the engine's own replay, never by hand; the same tool without `--write` holds it to that in CI. |
+| `oracles/tests/test_corpus_batch.py` | The tests of the corpus check's batched reading of git (`gitutil.read_blobs`, `corpus._Pinned`): the same answers as record by record, the odd ones included, and launches that do not grow with the corpus. |
 
 ## Licences
 
