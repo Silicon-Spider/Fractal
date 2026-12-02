@@ -2,7 +2,7 @@
 //   source: engine/src/hypercuboid.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); see PROVENANCE.md
+//   state:  changed: construction reads each candidate's changes from move_edits instead of applying it to a copy; two allocations a turn removed (spec 3.3 item 6); move buffers reserved once and reused within a generator (item 7); bit sets and boxes held inline, the search's working memory kept for the generator's life, and its tables kept per thread in a pool (item 6b); a legal realised state moved into the record (item 6d); see PROVENANCE.md
 // The hypercuboid detector (see t5d/search.hpp). Its design is the engine
 // README's "The hypercuboid detector: design", implemented from that note.
 //
@@ -42,6 +42,7 @@
 
 #include "move_edits.hpp"
 #include "search_internal.hpp"
+#include "small_words.hpp"
 #include "t5d/check.hpp"
 #include "t5d/movegen.hpp"
 #include "t5d/multiverse.hpp"
@@ -89,8 +90,10 @@ struct Axis {
 
 // ---- boxes: one subset of values per axis, as bits ------------------------------------------
 
-using Box = std::vector<std::uint64_t>;
-using Bits = std::vector<std::uint64_t>;  // one axis's subset
+// Fractal (spec 3.3 item 6b): the words are held inside the object up to a size that
+// covers nearly every position, where they were std::vectors (small_words.hpp).
+using Box = SmallWords<8>;
+using Bits = SmallWords<4>;  // one axis's subset
 
 inline bool has(const Box& box, const Axis& a, int v) {
   const auto u = static_cast<std::size_t>(v);
@@ -225,7 +228,12 @@ class Hyper {
         s0_(run.start),
         rules_(run.start.rules()),
         budget_(run.budget, run.stats, position_bytes(run.start)),
-        mover_(run.start.to_move()) {}
+        mover_(run.start.to_move()) {
+    borrow_tables();
+  }
+  ~Hyper() { return_tables(); }
+  Hyper(const Hyper&) = delete;
+  Hyper& operator=(const Hyper&) = delete;
 
   void search() {
     // A state whose action is over (its obligations met and, under Q4's
@@ -338,7 +346,9 @@ class Hyper {
     }
     Box box;
     double bound = 0;
-    std::vector<int> x;
+    // Fractal (spec 3.3 item 6b): the step's point, region and remainder are the
+    // generator's, reused from step to step (a step is not re-entered).
+    std::vector<int>& x = step_point_;
     const bool resume = pending_.has_value();
     if (resume) {
       // A point the cap stopped part-way: its bound is still the best (nothing
@@ -374,10 +384,11 @@ class Hyper {
         }
         if (f == Feasibility::Unknown) ++run_.stats.abstract_gave_up;
       }
-      x = best_point(box);
+      best_point(box, x);
     }
     scored_ = score_of(x);
-    Region region;
+    Region& region = step_region_;
+    region.clear();
     // A point's realisations are recorded a few at a time: one creating k
     // timelines has up to k! of them (J9) - 40,320 at k = 8 - every one legal
     // alike, and recording them all at once held them all. Stopped at the cap,
@@ -404,7 +415,8 @@ class Hyper {
       }
     }
     ++run_.stats.regions;
-    std::vector<Box> rest;
+    std::vector<Box>& rest = step_rest_;
+    rest.clear();
     subtract(box, region, axes_, rest);
     for (Box& r : rest) {
       const double bb = bound_of(r);
@@ -488,8 +500,8 @@ class Hyper {
 
   // Each axis's best value in the box (the lowest of equal ones): its score is
   // bound_of(box).
-  std::vector<int> best_point(const Box& box) const {
-    std::vector<int> x(axes_.size(), -1);
+  void best_point(const Box& box, std::vector<int>& x) const {
+    x.assign(axes_.size(), -1);
     for (std::size_t i = 0; i < axes_.size(); ++i) {
       const Axis& a = axes_[i];
       for (std::size_t v = 0; v < a.values.size(); ++v) {
@@ -497,7 +509,6 @@ class Hyper {
         if (x[i] < 0 || scores_[i][v] > scores_[i][static_cast<std::size_t>(x[i])]) x[i] = static_cast<int>(v);
       }
     }
-    return x;
   }
 
   double score_of(const std::vector<int>& x) const {
@@ -520,6 +531,10 @@ class Hyper {
     for (const TimelineRef& t : mv.timelines()) {
       if (to_move_at(t->last_half_turn()) != mover_) continue;
       Axis a;
+      if (!spare_values_.empty()) {  // Fractal (spec 3.3 item 6b): a list kept from an earlier search
+        a.values = std::move(spare_values_.back());
+        spare_values_.pop_back();
+      }
       a.timeline = t->position();
       a.head = t->last_half_turn();
       a.board = t->head().get();
@@ -593,10 +608,17 @@ class Hyper {
     RuleOptions relaxed = rules_;
     relaxed.castling_on_optional_boards = true;
     relaxed.inactive_history_is_destination = true;
-    MoveList list;
+    // Fractal (spec 3.3 item 7): the candidates are listed in the generator's one move
+    // buffer, reserved once - realisation's pseudo-legality test reuses it - and the
+    // move table and the axis's values are reserved from the list before they are
+    // filled: a move adds at most two of each (a jump, and its J6 twin).
+    MoveList& list = scratch_;
+    list.reserve(kReservedMoves);
     for (std::size_t i = 0; i < axes_.size(); ++i) {
       list.clear();
       append_moves_of(mv, relaxed, mover_, axes_[i].timeline, list, s0_.inactive_timelines());
+      moves_.reserve(moves_.size() + 2 * list.size());
+      axes_[i].values.reserve(axes_[i].values.size() + 2 * list.size());
       for (const Move& m : list) {
         if (!add_move(static_cast<int>(i), m)) return false;
       }
@@ -899,6 +921,16 @@ class Hyper {
     std::vector<std::vector<std::pair<int, int>>> jumps;  // (value, other axis), one per other axis
     std::vector<std::vector<int>> kinds;                  // branch values, one per (target, class)
     std::unordered_set<std::string> failed;               // states searched without success
+    // Fractal (spec 3.3 item 6b): scratch kept from check to check. The step's
+    // options and memo key are per depth of the recursion. Each depth plays one more
+    // axis, so there are at most as many depths as axes plus one; feasible() sizes
+    // the lists to that before the recursion starts, so that no step resizes them
+    // under a shallower one that holds a reference.
+    std::vector<std::pair<int, int>> seen;
+    std::vector<int> must, order;
+    std::vector<std::vector<std::vector<Assign>>> options_at;
+    std::vector<std::size_t> option_count_at;
+    std::vector<std::string> key_at;
     std::size_t steps = 0;
     bool unknown = false;
     std::vector<Assign> witness;
@@ -936,7 +968,7 @@ class Hyper {
     ab.steps = 0;
     ab.unknown = false;
     ab.witness.clear();
-    std::vector<std::pair<int, int>> seen;  // (target, class) of the branches kept
+    std::vector<std::pair<int, int>>& seen = ab.seen;  // (target, class) of the branches kept
     for (std::size_t i = 0; i < k; ++i) {
       const Axis& a = axes_[i];
       seen.clear();
@@ -970,6 +1002,11 @@ class Hyper {
         }
       }
     }
+    if (ab.options_at.size() < k + 1) {
+      ab.options_at.resize(k + 1);
+      ab.option_count_at.resize(k + 1, 0);
+      ab.key_at.resize(k + 1);
+    }
     Bits played((k + 63) / 64, 0);
     if (abstract_step(ab, played, 0, kNever)) return Feasibility::Yes;
     return ab.unknown ? Feasibility::Unknown : Feasibility::No;
@@ -985,7 +1022,17 @@ class Hyper {
     }
     if (abstract_end(ab, played, k, minc)) return true;
     const bool ordered = regime_ == Regime::Ordered;
-    std::vector<std::vector<Assign>> options;
+    const auto depth = static_cast<std::size_t>(k);
+    if (depth >= ab.options_at.size()) throw std::logic_error("hypercuboid: an abstract step deeper than the axes");
+    std::vector<std::vector<Assign>>& options = ab.options_at[depth];
+    std::size_t& option_count = ab.option_count_at[depth];
+    // The i-th option, emptied, made if there was none: the list keeps its vectors.
+    const auto next_option = [&]() -> std::vector<Assign>& {
+      if (options.size() <= option_count) options.emplace_back();
+      std::vector<Assign>& o = options[option_count++];
+      o.clear();
+      return o;
+    };
     for (std::size_t a = 0; a < axes_.size(); ++a) {
       if (bit(played, static_cast<int>(a))) continue;
       for (const int v : ab.kinds[a]) {
@@ -993,19 +1040,21 @@ class Hyper {
         const int c = moves_[static_cast<std::size_t>(bv.move)].to_half_turn + 1;
         // J6: the board it lands on played first - by an earlier move, or by
         // a plain move made just before it (one board, or a jump's two).
-        options.clear();
+        option_count = 0;
         if (bv.partner < 0 || bit(played, bv.partner)) {
-          options.emplace_back();
+          next_option();
         } else {
           const auto p = static_cast<std::size_t>(bv.partner);
-          if (ab.physical[p] >= 0) options.push_back({{bv.partner, ab.physical[p]}});
+          if (ab.physical[p] >= 0) next_option().push_back({bv.partner, ab.physical[p]});
           for (const auto& [jv, q] : ab.jumps[p]) {
             if (bit(played, q) || q == static_cast<int>(a)) continue;
-            options.push_back({{bv.partner, jv},
-                               {q, axes_[p].values[static_cast<std::size_t>(jv)].partner_value}});
+            std::vector<Assign>& o = next_option();
+            o.push_back({bv.partner, jv});
+            o.push_back({q, axes_[p].values[static_cast<std::size_t>(jv)].partner_value});
           }
         }
-        for (const std::vector<Assign>& early : options) {
+        for (std::size_t oi = 0; oi < option_count; ++oi) {
+          const std::vector<Assign>& early = options[oi];
           Bits before = played;
           for (const Assign& e : early) set_bit(before, e.axis);
           if (ordered && !early.empty() && met(before, k, minc)) continue;
@@ -1018,7 +1067,8 @@ class Hyper {
           Bits after = before;
           set_bit(after, static_cast<int>(a));
           if (ordered && met(after, k + 1, next_minc)) continue;  // the action ended: abstract_last's case
-          std::string key(reinterpret_cast<const char*>(after.data()), after.size() * sizeof(std::uint64_t));
+          std::string& key = ab.key_at[depth];
+          key.assign(reinterpret_cast<const char*>(after.data()), after.size() * sizeof(std::uint64_t));
           key.append(reinterpret_cast<const char*>(&next_minc), sizeof next_minc);
           const int k1 = k + 1;
           key.append(reinterpret_cast<const char*>(&k1), sizeof k1);
@@ -1029,7 +1079,7 @@ class Hyper {
             return true;
           }
           if (ab.unknown) return false;
-          ab.failed.insert(std::move(key));
+          ab.failed.insert(key);
         }
       }
     }
@@ -1041,7 +1091,8 @@ class Hyper {
     const std::size_t n = axes_.size();
     Bits forced = played;  // with the boards that cannot be passed
     Bits most = played;    // with every board a plain move can play
-    std::vector<int> must;
+    std::vector<int>& must = ab.must;
+    must.clear();
     for (std::size_t i = 0; i < n; ++i) {
       if (bit(played, static_cast<int>(i))) continue;
       if (ab.pass_ok[i] == 0) {
@@ -1066,7 +1117,8 @@ class Hyper {
     if (!met(forced, k, minc)) {
       // Add boards, the counting ones earliest first, until the obligations
       // are met: the one that met them is the last move.
-      std::vector<int> order;
+      std::vector<int>& order = ab.order;
+      order.clear();
       for (std::size_t i = 0; i < n; ++i) {
         if (bit(most, static_cast<int>(i)) && !bit(forced, static_cast<int>(i)) &&
             counts_from_[i] <= k) {
@@ -1104,7 +1156,8 @@ class Hyper {
   bool abstract_last(Abstract& ab, const Bits& before, int k, int minc, int a, int next_minc) const {
     const std::size_t n = axes_.size();
     Bits most((n + 63) / 64, 0);
-    std::vector<int> must;
+    std::vector<int>& must = ab.must;
+    must.clear();
     for (std::size_t i = 0; i < n; ++i) {
       if (bit(before, static_cast<int>(i)) || static_cast<int>(i) == a) continue;
       if (ab.pass_ok[i] == 0) {
@@ -1243,8 +1296,12 @@ class Hyper {
     // general regime, and unless Q20's alternative makes a landing depend on
     // activity.
     bool by_order = regime_ != Regime::General && rules_.inactive_history_is_destination;
-    Region order_region;
-    const auto visit = [&](const GameState& final_state, const std::vector<Move>& seq) {
+    Region& order_region = order_region_;
+    order_region.clear();
+    // Fractal (spec 3.3 item 6d): the realisation is done with final_state when it
+    // visits it (reach), so a legal one is moved into the record, not copied. Every
+    // other use of it below comes before, or instead of, the move.
+    const auto visit = [&](GameState& final_state, const std::vector<Move>& seq) {
       realised = true;
       if (!budget_.spend()) {
         stop = true;
@@ -1253,7 +1310,7 @@ class Hyper {
       ++run_.stats.actions_tested;
       if (royals_safe(final_state)) {
         legal = true;
-        if (!run_.record(final_state, seq)) {
+        if (!run_.record(std::move(final_state), seq)) {
           stop = true;
           return false;
         }
@@ -1557,7 +1614,9 @@ class Hyper {
 
   // -- realisation --------------------------------------------------------------------------------
 
-  using Visit = std::function<bool(const GameState&, const std::vector<Move>&)>;
+  // The final state is handed over as the caller's to give away: it is not read after
+  // the visit (Fractal, spec 3.3 item 6d).
+  using Visit = std::function<bool(GameState&, const std::vector<Move>&)>;
 
   // THE REALISATION CURSOR (best-first generation). Each realise_* below is a
   // depth-first walk whose choice points loop over their options; trail_
@@ -1582,15 +1641,18 @@ class Hyper {
   // A realisation reached: visited - or, on a resumed walk, the one the
   // stopped walk visited last, passed over (the walk goes on after it).
   // False: the visit ended the walk (its trail kept for a resume).
-  bool reach(const GameState& s, const std::vector<Move>& seq, const Visit& visit) {
-    if (seeking_) {
-      if (trail_ != resume_) throw std::logic_error("hypercuboid: a resumed realisation left its cursor");
-      seeking_ = false;
-      return true;
-    }
+  bool reach(GameState& s, const std::vector<Move>& seq, const Visit& visit) {
+    if (seeking_) return pass_cursor();
     if (visit(s, seq)) return true;
     resume_ = trail_;
     return false;
+  }
+
+  // On a resumed walk, the realisation the stopped walk visited last: passed over.
+  bool pass_cursor() {
+    if (trail_ != resume_) throw std::logic_error("hypercuboid: a resumed realisation left its cursor");
+    seeking_ = false;
+    return true;
   }
 
   // Plays move `m` on `s` if the turn rules allow a move now and it is
@@ -1609,27 +1671,37 @@ class Hyper {
 
   // A point's moves: those that create no timeline (in axis order, each with
   // the axes it plays) and its branches.
+  // The one or two axes a plain move plays (Fractal, spec 3.3 item 6b: held inline,
+  // where each was a std::vector).
+  struct PlainAxes {
+    std::array<int, 2> axis{};
+    std::size_t count = 0;
+    const int* begin() const noexcept { return axis.data(); }
+    const int* end() const noexcept { return axis.data() + count; }
+  };
   struct Plan {
-    std::vector<int> plain;                   // indices into moves_
-    std::vector<std::vector<int>> plain_axes;  // the axes each plays
+    std::vector<int> plain;              // indices into moves_
+    std::vector<PlainAxes> plain_axes;   // the axes each plays
     std::vector<std::size_t> branch_axes;
   };
 
-  Plan plan_of(const std::vector<int>& x) const {
-    Plan p;
+  // Fills `p` (the generator's, reused from point to point) with x's plan.
+  void plan_of(const std::vector<int>& x, Plan& p) const {
+    p.plain.clear();
+    p.plain_axes.clear();
+    p.branch_axes.clear();
     for (std::size_t i = 0; i < axes_.size(); ++i) {
       const Value& v = value_of(x, i);
       if (v.kind == Kind::Physical) {
         p.plain.push_back(v.move);
-        p.plain_axes.push_back({static_cast<int>(i)});
+        p.plain_axes.push_back(PlainAxes{{static_cast<int>(i), 0}, 1});
       } else if (v.kind == Kind::Depart) {
         p.plain.push_back(v.move);
-        p.plain_axes.push_back({static_cast<int>(i), v.partner});
+        p.plain_axes.push_back(PlainAxes{{static_cast<int>(i), v.partner}, 2});
       } else if (v.kind == Kind::Branch) {
         p.branch_axes.push_back(i);
       }
     }
-    return p;
   }
 
   // Ordered (exact under Regime::Ordered). With the creations' order fixed,
@@ -1643,10 +1715,14 @@ class Hyper {
   // orders, stopping wherever a move ends the action with moves still to make
   // (Q4's Guide-literal reading), visits each realisable order once.
   void realise_ordered(const std::vector<int>& x, const Visit& visit, bool& stopped) {
-    const Plan p = plan_of(x);
-    std::vector<char> plain_done(p.plain.size(), 0);
-    std::vector<char> branch_done(p.branch_axes.size(), 0);
-    std::vector<Move> seq;
+    plan_of(x, plan_);
+    const Plan& p = plan_;
+    std::vector<char>& plain_done = plain_done_;
+    plain_done.assign(p.plain.size(), 0);
+    std::vector<char>& branch_done = branch_done_;
+    branch_done.assign(p.branch_axes.size(), 0);
+    std::vector<Move>& seq = seq_;
+    seq.clear();
     bool go_on = true;
     ordered_step(x, p, s0_, plain_done, branch_done, p.branch_axes.size(), seq, visit, stopped,
                  go_on);
@@ -1798,18 +1874,21 @@ class Hyper {
   // follow the shift (R8), so any order the J6 needs allow is valid; the plain
   // moves first, then the branches in each creation order.
   void realise_free(const std::vector<int>& x, const Visit& visit, bool& stopped) {
-    const Plan p = plan_of(x);
+    plan_of(x, plan_);
+    const Plan& p = plan_;
     GameState s = s0_;
-    std::vector<Move> seq;
+    std::vector<Move>& seq = seq_;
+    seq.clear();
     for (const int q : p.plain) {
       if (!play(s, moves_[static_cast<std::size_t>(q)], seq, stopped)) return;
     }
-    std::vector<char> done(p.branch_axes.size(), 0);
+    std::vector<char>& done = branch_done_;
+    done.assign(p.branch_axes.size(), 0);
     bool go_on = true;
     free_step(x, p, s, done, p.branch_axes.size(), seq, visit, stopped, go_on);
   }
 
-  void free_step(const std::vector<int>& x, const Plan& p, const GameState& s,
+  void free_step(const std::vector<int>& x, const Plan& p, GameState& s,
                  std::vector<char>& done, std::size_t left, std::vector<Move>& seq,
                  const Visit& visit, bool& stopped, bool& go_on) {
     if (left == 0) {
@@ -1869,8 +1948,13 @@ class Hyper {
                                                                      std::size_t made,
                                                                      int last_plain) {
       if (made == moves.size()) {
-        if ((seeking_ || (s.obligations_met() && finals.insert(s, tag).second)) && !reach(s, path, visit)) {
-          go_on = false;
+        if (seeking_) {
+          pass_cursor();
+        } else if (s.obligations_met() && finals.insert(s, tag).second) {
+          // The walk's state can be s0_, and is not the visit's to keep: a copy, as
+          // record() made before (Fractal, spec 3.3 item 6d).
+          GameState reached = s;
+          if (!reach(reached, path, visit)) go_on = false;
         }
         return;
       }
@@ -2106,7 +2190,26 @@ class Hyper {
   bool reactivation_threat_ = false;
   int max_last_active_ = 0;
   std::size_t words_ = 0;
+  // Fractal (spec 3.3 item 7): the generator's move buffers, kept for its life. scratch_
+  // lists the candidates at construction and is the pseudo-legality test's scratch at
+  // realisation; seq_ is the sequence a point's realisation plays. Neither is in use
+  // by two callers at once: construction ends before realisation begins, and a point
+  // is realised to its end before the next.
+  static constexpr std::size_t kReservedMoves = 256;
   MoveList scratch_;
+  std::vector<Move> seq_;
+  // Fractal (spec 3.3 item 6b): the per-step and per-point working memory, kept for
+  // the generator's life. Each is cleared, or assigned in full, where its user starts:
+  // a best-first step (its point, region and remainder), a judgement (the orders'
+  // region) and a realisation (the plan and its flags). None of them runs inside
+  // another of its own kind.
+  std::vector<int> step_point_;
+  Region step_region_;
+  std::vector<Box> step_rest_;
+  Region order_region_;
+  Plan plan_;
+  std::vector<char> plain_done_;
+  std::vector<char> branch_done_;
   Abstract abstract_;
   // Best-first generation only (t5d/turngen.hpp): each value's score, the
   // queue of boxes, and the score of the point judged last.
@@ -2124,6 +2227,118 @@ class Hyper {
   bool seeking_ = false;
   TaggedPositionSet general_seen_;
   TaggedPositionSet general_finals_;
+
+  // -- the tables, kept per thread (Fractal, spec 3.3 item 6b) ------------------------------
+  //
+  // The tables a search builds (its axes and their values, the move table, the scores)
+  // and its working memory are lent by a pool kept per thread, and given back emptied,
+  // with the room they had grown to. Searches nest - a generator for each node of the
+  // engine's search is alive while its children's are - so the pool holds one set for
+  // each search that has ended on the thread, up to kMostSpareTables; a search that
+  // finds the pool empty starts with empty tables, as every search did before.
+  //
+  // What a search computes does not change: every table is empty when it is lent, as
+  // it was when it was made. Only its capacity can be larger. The queue and the resume
+  // cursor are not lent, because the budget counts their capacity (queue_bytes), and a
+  // stop must not depend on what ran earlier on the thread. table_bytes() reports the
+  // lent tables' capacity: memory the search holds while it lives.
+  struct Tables {
+    std::vector<Axis> axes;
+    std::vector<std::vector<Value>> spare_values;
+    std::vector<Move> moves;
+    std::vector<int> axis_of, heads, counts_from, o_base;
+    std::vector<const Timeline*> reactivated;
+    MoveList scratch;
+    std::vector<Move> seq;
+    std::vector<int> step_point;
+    Region step_region;
+    std::vector<Box> step_rest;
+    Region order_region;
+    Plan plan;
+    std::vector<char> plain_done, branch_done;
+    Abstract abstract;
+    std::vector<std::vector<double>> scores;
+    std::vector<std::uint32_t> trail;
+  };
+  static constexpr std::size_t kMostSpareTables = 64;
+  static std::vector<std::unique_ptr<Tables>>& spare_tables() {
+    thread_local std::vector<std::unique_ptr<Tables>> spare;
+    return spare;
+  }
+  // Each lent member and its place in the tables. (The spare value lists are lent too,
+  // apart: emptied one by one as their axes are given back, they are not emptied again.)
+  template <class F>
+  void each_table(Tables& t, F f) {
+    f(axes_, t.axes);
+    f(moves_, t.moves);
+    f(axis_of_, t.axis_of);
+    f(heads_, t.heads);
+    f(counts_from_, t.counts_from);
+    f(o_base_, t.o_base);
+    f(reactivated_, t.reactivated);
+    f(scratch_, t.scratch);
+    f(seq_, t.seq);
+    f(step_point_, t.step_point);
+    f(step_region_, t.step_region);
+    f(step_rest_, t.step_rest);
+    f(order_region_, t.order_region);
+    f(plan_, t.plan);
+    f(plain_done_, t.plain_done);
+    f(branch_done_, t.branch_done);
+    f(abstract_, t.abstract);
+    f(scores_, t.scores);
+    f(trail_, t.trail);
+  }
+  // Emptied, keeping what each holds room for. (The abstract check sets every table
+  // it reads before reading it, and keeps its per-depth lists; its memo table and
+  // witness are emptied all the same. The scores' lists are emptied in place.)
+  template <class T>
+  static void empty_table(std::vector<T>& v) noexcept { v.clear(); }
+  static void empty_table(std::vector<std::vector<double>>& v) noexcept {
+    for (std::vector<double>& s : v) s.clear();
+  }
+  static void empty_table(Region& r) noexcept { r.clear(); }
+  static void empty_table(Plan& p) noexcept {
+    p.plain.clear();
+    p.plain_axes.clear();
+    p.branch_axes.clear();
+  }
+  static void empty_table(Abstract& a) noexcept {
+    a.failed.clear();
+    a.witness.clear();
+  }
+  void borrow_tables() {
+    std::vector<std::unique_ptr<Tables>>& spare = spare_tables();
+    if (spare.empty()) return;  // a search's first on this thread, or every set lent
+    tables_ = std::move(spare.back());
+    spare.pop_back();
+    each_table(*tables_, [](auto& mine, auto& kept) {
+      using std::swap;
+      swap(mine, kept);
+    });
+    spare_values_.swap(tables_->spare_values);  // the axes' value lists, each empty
+  }
+  void return_tables() noexcept {
+    try {
+      for (Axis& a : axes_) {
+        a.values.clear();
+        spare_values_.push_back(std::move(a.values));
+      }
+      if (!tables_) tables_ = std::make_unique<Tables>();
+      each_table(*tables_, [](auto& mine, auto& kept) {
+        empty_table(mine);
+        using std::swap;
+        swap(mine, kept);
+      });
+      spare_values_.swap(tables_->spare_values);  // emptied one by one above, so kept as they are
+      std::vector<std::unique_ptr<Tables>>& spare = spare_tables();
+      if (spare.size() < kMostSpareTables) spare.push_back(std::move(tables_));
+    } catch (...) {
+      // Out of memory while handing them back: they are freed with the search.
+    }
+  }
+  std::unique_ptr<Tables> tables_;
+  std::vector<std::vector<Value>> spare_values_;
 };
 
 }  // namespace

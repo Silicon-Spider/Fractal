@@ -54,6 +54,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <new>
 #include <optional>
 #include <span>
@@ -110,9 +111,13 @@
 // goes onto a per-thread free list of its size class (16 bytes apart) and the next
 // request of that class takes it back; without it every request goes to malloc. Every
 // block carries a 16-byte header saying which, so the two can be mixed.
+//
+// The header's second word holds the size asked for, so that the bytes live at any
+// moment are known (g_live_bytes): --pool-bytes reads them.
 
 namespace {
 std::atomic<std::uint64_t> g_allocations{0};
+std::atomic<std::int64_t> g_live_bytes{0};
 bool g_pool = false;
 
 constexpr std::size_t kBlockHeader = 16;
@@ -150,6 +155,9 @@ FRACTAL_NOINLINE void* operator new(std::size_t size) {
   }
   if (raw == nullptr) throw std::bad_alloc();
   std::memcpy(raw, &tag, sizeof tag);
+  const std::uint64_t asked = size;
+  std::memcpy(static_cast<char*>(raw) + sizeof tag, &asked, sizeof asked);
+  g_live_bytes.fetch_add(static_cast<std::int64_t>(size), std::memory_order_relaxed);
   return static_cast<char*>(raw) + kBlockHeader;
 }
 FRACTAL_NOINLINE void operator delete(void* p) noexcept {
@@ -157,6 +165,9 @@ FRACTAL_NOINLINE void operator delete(void* p) noexcept {
   char* raw = static_cast<char*>(p) - kBlockHeader;
   std::uint64_t tag = 0;
   std::memcpy(&tag, raw, sizeof tag);
+  std::uint64_t asked = 0;
+  std::memcpy(&asked, raw + sizeof tag, sizeof asked);
+  g_live_bytes.fetch_sub(static_cast<std::int64_t>(asked), std::memory_order_relaxed);
   if (tag == kDirectBlock) {
     std::free(raw);
     return;
@@ -200,8 +211,35 @@ struct Options {
   bool pin = true;
   bool pool = false;
   bool verify = false;
+  bool ceilings = false;
+  bool pool_bytes = false;
   std::uint64_t turn_nodes = 2'000'000;
 };
+
+// ---- the allocation ceilings (spec 3.3 items 6 and 7) -----------------------------------------
+//
+// The heap allocations a turn generator may make on t0database turn starts under 50
+// boards, per position: constructed and destroyed (`build`), and constructed with up
+// to eight turns taken (`K turns`). --ceilings fails the run above either. They are a
+// ratchet: each is lowered, on purpose and with the reason in the gate report, when a
+// change to the generator lands, towards the spec's target of 18 and 51. The counts
+// are the program's own (its operator new), so they do not depend on the machine.
+//
+//   as copied           181    519
+//   G1a, item 6a         37    318   (docs/MEASUREMENTS.md entry 3)
+//   G1a, item 7       18.24 286.36   (entry 4)
+//   G1a, item 6b,     15.99 210.69   (entry 5)
+//     bit sets inline
+//   G1a, item 6b,     15.99 144.22   (entry 5)
+//     working memory kept
+//   G1a, item 6b,      3.15 107.43   (entry 5)
+//     tables per thread
+//   G1a, item 6d,      3.15  99.42   (entry 6)
+//     state moved into the record
+//   G1a, item 6d,      3.15  87.88   (entry 6): the ceilings below, with room for a
+//     record's tables reserved       standard library that grows a vector otherwise
+constexpr double kBuildCeiling = 5.0;
+constexpr double kTurnsCeiling = 92.0;
 
 void usage(std::FILE* f) {
   std::fputs(
@@ -214,7 +252,11 @@ void usage(std::FILE* f) {
       "  --json FILE       write every figure as JSON\n"
       "  --no-pin          do not pin the thread to a logical processor\n"
       "  --pool            experiment: recycle freed blocks of up to 512 bytes (spec 3.3 item 1)\n"
-      "  --verify          time nothing: hold the engine's answers equal by second routes\n",
+      "  --verify          time nothing: hold the engine's answers equal by second routes\n"
+      "  --pool-bytes      time nothing: report the bytes the turn generator's per-thread pool\n"
+      "                    keeps (spec 3.3 item 6), after the turn starts and with 64 searches nested\n"
+      "  --ceilings        fail if the generator allocates more than its ceilings on turn\n"
+      "                    starts under 50 boards (needs the default --turns, --scorer and --stride)\n",
       f);
 }
 
@@ -258,11 +300,22 @@ Options parse_options(int argc, char** argv) {
       o.pool = true;
     } else if (a == "--verify") {
       o.verify = true;
+    } else if (a == "--ceilings") {
+      o.ceilings = true;
+    } else if (a == "--pool-bytes") {
+      o.pool_bytes = true;
     } else {
       throw std::invalid_argument("unknown option '" + std::string(a) + "' (--help lists them)");
     }
   }
   if (o.records.empty()) throw std::invalid_argument("--records DIR is required");
+  if (o.pool_bytes && (o.verify || o.pool || o.ceilings)) {
+    throw std::invalid_argument("--pool-bytes: not with --verify, --pool or --ceilings");
+  }
+  if (o.ceilings && (o.verify || o.pool || !o.bands || o.turns != 8 || o.stride != 1)) {
+    throw std::invalid_argument("--ceilings: the ceilings are for the default --turns, --scorer and --stride, "
+                                "without --pool or --verify");
+  }
   return o;
 }
 
@@ -745,6 +798,114 @@ int verify(const std::vector<Bucket>& buckets, const Options& opt) {
   return differences == 0 ? 0 : 1;
 }
 
+// --pool-bytes (spec 3.3 item 6, the ruling of 29 November 2026): the bytes the turn
+// generator's pool keeps a thread. Each case runs on a thread of its own, whose pool
+// starts empty; the pool is freed when the thread ends, so what it kept is the drop in
+// live bytes from just before the thread's end to just after it is joined.
+//  - in turn: a generator on each turn start of the buckets named, one after another,
+//    each taking up to K turns, as the measurements above make them: one set kept;
+//  - nested: 64 generators alive at once, on the 64 turn starts with the most boards,
+//    each taking up to K turns, then all ended: 64 sets kept.
+int measure_pool_bytes(const std::vector<Bucket>& buckets, const Options& opt) {
+  const t5d::SearchBudget budget = t5d::SearchBudget::nodes(opt.turn_nodes);
+  const auto take = [&](t5d::TurnGenerator& gen) {
+    for (int k = 0; k < opt.turns && gen.next(); ++k) {
+    }
+  };
+  const auto ended_thread_frees = [&](auto&& body) {
+    std::int64_t before_end = 0;
+    std::thread worker([&] {
+      body();
+      before_end = g_live_bytes.load();
+    });
+    worker.join();
+    return before_end - g_live_bytes.load();
+  };
+  // What a thread that runs no search frees when it ends (its own bookkeeping): taken
+  // off every figure, so that each is the pool's alone.
+  const std::int64_t bare = ended_thread_frees([] {});
+  const auto kept_by = [&](auto&& body) { return ended_thread_frees(body) - bare; };
+  const HashScorer hash;
+  const auto one_by_one = [&](std::size_t last_bucket) {
+    return kept_by([&] {
+      for (std::size_t b = 0; b <= last_bucket && b < buckets.size(); ++b) {
+        for (const t5d::GameState& s : buckets[b].positions) {
+          const BandScorer bands(s);
+          const t5d::TurnScorer& scorer = opt.bands ? static_cast<const t5d::TurnScorer&>(bands)
+                                                    : static_cast<const t5d::TurnScorer&>(hash);
+          t5d::TurnGenerator gen(s, scorer, t5d::TurnUnit::Successors, budget);
+          take(gen);
+        }
+      }
+    });
+  };
+  std::printf("fractal-legality --pool-bytes: what the turn generator's pool keeps a thread; K = %d turns "
+              "(a bare thread's %lld bytes taken off)\n",
+              opt.turns, static_cast<long long>(bare));
+  std::size_t positions = 0;
+  for (std::size_t b = 0; b < buckets.size(); ++b) {
+    positions += buckets[b].positions.size();
+    const std::int64_t kept = one_by_one(b);
+    std::printf("  in turn, through %-8s %6zu turn starts: one set, %10lld bytes\n", buckets[b].name, positions,
+                static_cast<long long>(kept));
+  }
+  // The 64 turn starts with the most boards, largest first.
+  std::vector<const t5d::GameState*> all;
+  for (const Bucket& b : buckets) {
+    for (const t5d::GameState& s : b.positions) all.push_back(&s);
+  }
+  std::stable_sort(all.begin(), all.end(), [](const t5d::GameState* a, const t5d::GameState* b) {
+    return a->multiverse().board_count() > b->multiverse().board_count();
+  });
+  if (all.size() > 64) all.resize(64);
+  const std::int64_t nested = kept_by([&] {
+    std::vector<std::unique_ptr<BandScorer>> scorers;
+    std::vector<std::unique_ptr<t5d::TurnGenerator>> open;
+    for (const t5d::GameState* s : all) {
+      scorers.push_back(std::make_unique<BandScorer>(*s));
+      const t5d::TurnScorer& scorer = opt.bands ? static_cast<const t5d::TurnScorer&>(*scorers.back())
+                                                : static_cast<const t5d::TurnScorer&>(hash);
+      open.push_back(std::make_unique<t5d::TurnGenerator>(*s, scorer, t5d::TurnUnit::Successors, budget));
+      take(*open.back());
+    }
+    // Ended in the order nested searches end: the last opened first.
+    while (!open.empty()) open.pop_back();
+  });
+  std::printf("  nested, %zu searches alive at once on the turn starts with the most boards (%zu to %zu boards): "
+              "%zu sets, %lld bytes\n",
+              all.size(), all.empty() ? std::size_t{0} : all.back()->multiverse().board_count(),
+              all.empty() ? std::size_t{0} : all.front()->multiverse().board_count(), all.size(),
+              static_cast<long long>(nested));
+  return 0;
+}
+
+// --ceilings: the generator's allocations on the first bucket against the ratchet.
+int check_ceilings(const std::vector<BucketResult>& results) {
+  const BucketResult* under_50 = nullptr;
+  for (const BucketResult& r : results) {
+    if (r.name == "<50") under_50 = &r;
+  }
+  if (under_50 == nullptr || under_50->positions == 0) {
+    std::printf("ceilings: FAILED - no turn start under 50 boards was measured\n");
+    return 1;
+  }
+  int failures = 0;
+  const auto hold = [&](const char* row_name, double ceiling) {
+    double measured = std::nan("");
+    for (const Row& row : under_50->rows) {
+      if (row.name == row_name) measured = row.allocations;
+    }
+    // A count that was not measured fails too: NaN is not at or under any ceiling.
+    const bool ok = measured <= ceiling;
+    std::printf("ceilings: %-8s %8.2f allocations per position, ceiling %.2f: %s\n", row_name, measured, ceiling,
+                ok ? "ok" : "FAILED");
+    if (!ok) ++failures;
+  };
+  hold("build", kBuildCeiling);
+  hold("K turns", kTurnsCeiling);
+  return failures == 0 ? 0 : 1;
+}
+
 int run(int argc, char** argv) {
   const Options opt = parse_options(argc, argv);
   if (!std::filesystem::is_directory(opt.records)) {
@@ -755,6 +916,7 @@ int run(int argc, char** argv) {
   g_pool = opt.pool;
   const std::vector<Bucket> buckets = load_buckets(opt.records, opt.stride);
   if (opt.verify) return verify(buckets, opt);
+  if (opt.pool_bytes) return measure_pool_bytes(buckets, opt);
   std::vector<BucketResult> results;
   for (const Bucket& b : buckets) {
     std::fprintf(stderr, "fractal-legality: %s: %zu positions\n", b.name, b.positions.size());
@@ -762,7 +924,7 @@ int run(int argc, char** argv) {
   }
   print(results, opt);
   if (!opt.json.empty()) write_json(results, opt);
-  return 0;
+  return opt.ceilings ? check_ceilings(results) : 0;
 }
 
 }  // namespace

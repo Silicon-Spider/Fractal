@@ -2,7 +2,7 @@
 //   source: engine/src/search_internal.hpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: PositionSet::insert takes its state by value; a kept action's text is written late (spec 3.3 item 6); see PROVENANCE.md
+//   state:  changed: PositionSet::insert takes its state by value; a kept action's text is written late; record() can take its state by move (spec 3.3 item 6); see PROVENANCE.md
 // What the two detectors share (src/search.cpp, src/hypercuboid.cpp): the
 // budget's accounting, a set of positions keyed by the Zobrist key, and the
 // collection of legal successor states. Internal to the engine.
@@ -179,6 +179,10 @@ struct SearchRun {
   /// Records the legal action `moves`, which reached `after` (before
   /// submission). Returns false once the cap is reached (the search stops).
   bool record(const GameState& after, const std::vector<Move>& moves);
+  /// The same, keeping `after` itself (Fractal, spec 3.3 item 6d): for a caller
+  /// that is done with the state, so that it is moved into the record instead of
+  /// copied. The overload above copies and calls this one.
+  bool record(GameState&& after, const std::vector<Move>& moves);
 };
 
 /// The detectors: each fills run.stats (exhaustive, stopped_by_budget, ...),
