@@ -43,7 +43,7 @@ Decision NR8 (G1a ruling 4, spec §3.5) asks for a Fractal-owned copy check unde
 
 ## What it found on the tree
 
-Seven matches on six pieces of code (one piece matched twice, by its lines and by its tokens), in the 141 source files of the repository outside the harness.
+Seven matches on six pieces of code (one piece matched twice, by its lines and by its tokens), in the 141 source files the repository held outside the harness when the tool was first run. The tree as committed holds 147: item 1's five files and the labels tool joined it afterwards, and they add no match ("Checks", below).
 
 | Our file | Their file | What matched | Settled by |
 | --- | --- | --- | --- |
