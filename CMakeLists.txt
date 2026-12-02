@@ -8,7 +8,8 @@
 #   t5d              shared library: the C API (engine/include/t5d/capi.h)
 #   t5d-tests        the copied tests, in their own in-house runner
 #   t5d-gate         the differential harness's engine adapter
-#   fractal-tests    Fractal's tests of the copied code, on the same runner (tests/)
+#   fractal_core     static library: Fractal's own engine code (include/fractal, src/)
+#   fractal-tests    Fractal's tests of the copied code and of its own, on the same runner (tests/)
 #   fractal-bench    Phase 0 baseline speeds (docs/MEASUREMENTS.md)
 #   fractal-legality where the time of legality goes, and its answers by second routes
 #   fractal-relhist  attack-distance and placement histograms over t0database
@@ -189,11 +190,22 @@ target_compile_definitions(t5d-tests PRIVATE
   "T5D_TEST_SCRATCH=\"${CMAKE_CURRENT_BINARY_DIR}/test-scratch\""
   "T5D_ENGINE_DIR=\"${T5D_ENGINE_DIR}\"")
 
-# ---- Fractal's own tests of the copied code (new code, not copied; spec 3.6) ---------
+# ---- Fractal's own engine code (new code, not copied) --------------------------------
+#
+# Written for Fractal, over the copied rules engine's public headers only (spec 3.3).
+#   relations  the relation-fact source of spec 3.3 item 4 and 7.3
+
+add_library(fractal_core STATIC
+  src/relations.cpp)
+target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(fractal_core PUBLIC t5d_core)
+
+# ---- Fractal's own tests (new code, not copied; spec 3.6) ----------------------------
 #
 # The copied runner and framework (engine/tests/test_main.cpp, test_framework.hpp),
-# unchanged, with test sources written for Fractal in tests/. A second runner, so the
-# copied suite stays exactly the copied suite.
+# unchanged, with test sources written for Fractal in tests/: tests of the copied code,
+# and test_relations of Fractal's own. A second runner, so the copied suite stays
+# exactly the copied suite.
 #
 # test_capi_game and test_turn_state cover the copied-code cases of the two copied
 # test files of those names, which cannot be built (above). They need the C API's
@@ -205,13 +217,14 @@ add_executable(fractal-tests
   tests/test_inline_vector.cpp
   tests/test_legality.cpp
   tests/test_pool.cpp
+  tests/test_relations.cpp
   tests/test_small_words.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
 # test_legality runs generators on threads of their own (a search's tables are kept per thread).
 find_package(Threads REQUIRED)
-target_link_libraries(fractal-tests PRIVATE t5d_core t5d_tools Threads::Threads)
+target_link_libraries(fractal-tests PRIVATE fractal_core t5d_core t5d_tools Threads::Threads)
 
 # ---- Fractal's Phase 0 tools (new code, not copied) ---------------------------------
 
@@ -225,7 +238,8 @@ target_compile_definitions(fractal-bench PRIVATE
   "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
 
 add_executable(fractal-relhist tools/relhist/fractal_relhist.cpp)
-target_link_libraries(fractal-relhist PRIVATE t5d_core)
+# --check-source holds its reading equal to the library's (fractal_core, relations).
+target_link_libraries(fractal-relhist PRIVATE fractal_core t5d_core)
 
 add_executable(fractal-legality tools/bench/fractal_legality.cpp)
 target_link_libraries(fractal-legality PRIVATE t5d_core)

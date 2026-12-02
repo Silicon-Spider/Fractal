@@ -22,6 +22,9 @@
 //                       '#' starts a comment. Default: every record.
 //   --records-out FILE  one TSV row per record (every record, whatever --games says).
 //   --out FILE          the histograms, JSON.
+//   --check-source      also read every position through fractal::relation_facts (the
+//                       library form of this reading, include/fractal/relations.hpp) and
+//                       fail unless its histogram equals this tool's own, tuple by tuple.
 //   --probe FILE        the reachability table, JSON (independent of --records).
 //
 // Relation semantics (also written into the output; see kSemantics): a relation
@@ -56,6 +59,7 @@
 #include <utility>
 #include <vector>
 
+#include "fractal/relations.hpp"
 #include "t5d/board.hpp"
 #include "t5d/fingerprint.hpp"
 #include "t5d/move.hpp"
@@ -542,7 +546,47 @@ struct Options {
   std::string records_out;
   std::string out;
   std::string probe;
+  bool check_source = false;
 };
+
+/// --check-source: the histogram built again from fractal::relation_facts, the library
+/// form of this tool's reading (include/fractal/relations.hpp, spec 3.3 item 4), to be
+/// held equal to the one visit() builds - tuple by tuple and count by count.
+struct SourceCheck {
+  std::map<RelKey, std::uint64_t> relations;
+  std::uint64_t total = 0;
+  std::uint64_t attacks = 0;
+  std::uint64_t inputs = 0;             // spec 7.3's "which relations"
+  std::uint64_t inputs_off_board = 0;   // of them, leaving the attacker's board
+  std::uint64_t positions_differing = 0;  // positions whose relation count differs from visit()'s
+  std::vector<fractal::RelationFact> facts;
+  fractal::RelationScratch scratch;
+};
+
+/// A fact's tuple, as visit() keys its own relations.
+RelKey source_key(const fractal::RelationFact& f, Colour mover) {
+  const int dth = f.victim_half_turn - f.attacker_half_turn;  // between the real boards
+  const bool same = f.dl == 0 && dth == 0;
+  return RelKey{{index_of(f.attacker.kind()), index_of(f.attacker.colour()),
+                 f.attacker.colour() == mover ? 1 : 0, index_of(f.victim.kind()),
+                 index_of(f.victim.colour()), f.defence() ? 1 : 0, f.dl, dth, f.dt,
+                 f.passed ? 1 : 0, f.victim_on_head ? 1 : 0,
+                 same ? f.victim_square : zone_of(f.victim_square)}};
+}
+
+void add_from_source(const GameState& s, std::uint64_t visited, SourceCheck& check) {
+  fractal::relation_facts(s, check.facts, check.scratch);
+  if (check.facts.size() != visited) ++check.positions_differing;
+  for (const fractal::RelationFact& f : check.facts) {
+    ++check.relations[source_key(f, s.to_move())];
+    ++check.total;
+    if (!f.defence()) ++check.attacks;
+    if (fractal::is_input(f)) {
+      ++check.inputs;
+      if (f.dl != 0 || f.victim_half_turn != f.attacker_half_turn) ++check.inputs_off_board;
+    }
+  }
+}
 
 /// The number at the end of a file stem ("t0db-0042" -> 42), or -1.
 int game_num_of(const std::string& stem) {
@@ -708,6 +752,7 @@ int run_records(const Options& opt) {
   Hist hist;
   Checks ck;
   Scratch sc;
+  SourceCheck source;
   std::set<std::pair<std::uint64_t, int>> seen;
   std::set<std::pair<std::string, int>> seen_fp;
   std::array<Bucket, 4> buckets{};
@@ -792,6 +837,7 @@ int run_records(const Options& opt) {
       seen_fp.insert({t5d::fingerprint(s.multiverse()).fingerprint, index_of(s.to_move())});
       if (!seen.insert({s.zobrist(), index_of(s.to_move())}).second) continue;
       const std::uint64_t n = visit(s, hist, ck, sc);
+      if (opt.check_source) add_from_source(s, n, source);
       const Multiverse& mv = s.multiverse();
       Bucket& b = buckets[bucket_of(mv.board_count())];
       ++b.positions;
@@ -1058,6 +1104,20 @@ int run_records(const Options& opt) {
               static_cast<unsigned long long>(tz.white_onto_t0),
               static_cast<unsigned long long>(starts_at_tz));
   std::printf("time: %.2f s\n", seconds);
+  if (opt.check_source) {
+    const bool equal = source.relations == hist.relations && source.total == hist.total &&
+                       source.attacks == hist.captures && source.positions_differing == 0;
+    std::printf("source check: fractal::relation_facts gives %llu relations (%llu attacks); "
+                "%llu are inputs, %llu of them leaving the attacker's board; positions whose "
+                "count differs %llu; histogram %s this tool's own\n",
+                static_cast<unsigned long long>(source.total),
+                static_cast<unsigned long long>(source.attacks),
+                static_cast<unsigned long long>(source.inputs),
+                static_cast<unsigned long long>(source.inputs_off_board),
+                static_cast<unsigned long long>(source.positions_differing),
+                equal ? "EQUAL to" : "DIFFERS from");
+    if (!equal) return 1;
+  }
   return 0;
 }
 
@@ -1476,7 +1536,7 @@ int run_probe(const Options& opt) {
 void usage() {
   std::fprintf(stderr,
                "usage: fractal-relhist --records DIR [--games FILE] [--records-out FILE] "
-               "[--out FILE]\n"
+               "[--out FILE] [--check-source]\n"
                "       fractal-relhist --probe FILE\n"
                "(both modes may be given in one run)\n");
 }
@@ -1503,6 +1563,8 @@ int main(int argc, char** argv) {
       ok = value(opt.out);
     } else if (a == "--probe") {
       ok = value(opt.probe);
+    } else if (a == "--check-source") {
+      opt.check_source = true;
     } else if (a == "--help" || a == "-h") {
       usage();
       return 0;
@@ -1518,8 +1580,10 @@ int main(int argc, char** argv) {
     usage();
     return 2;
   }
-  if (opt.records.empty() && (!opt.games.empty() || !opt.records_out.empty() || !opt.out.empty())) {
-    std::fprintf(stderr, "fractal-relhist: --games, --records-out and --out need --records\n");
+  if (opt.records.empty() &&
+      (!opt.games.empty() || !opt.records_out.empty() || !opt.out.empty() || opt.check_source)) {
+    std::fprintf(stderr,
+                 "fractal-relhist: --games, --records-out, --out and --check-source need --records\n");
     return 2;
   }
   try {
