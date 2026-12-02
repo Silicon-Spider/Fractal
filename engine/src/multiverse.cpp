@@ -2,7 +2,7 @@
 //   source: engine/src/multiverse.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  unchanged: below this header the file is byte for byte the source
+//   state:  changed: the timeline table holds up to four timelines inside the multiverse (Fractal spec 3.3 item 1); see PROVENANCE.md
 // Multiverse edits: copy-on-write per timeline, persistent board sequences,
 // incremental counts and key.
 
@@ -64,7 +64,9 @@ Multiverse::Multiverse(const Multiverse& other)
       piece_count_(other.piece_count_),
       latest_half_turn_(other.latest_half_turn_),
       key_(other.key_) {
-  timelines_.reserve(other.timelines_.size() + 1);
+  if (other.timelines_.size() > TimelineTable::inline_capacity) {
+    timelines_.reserve(other.timelines_.size() + 1);
+  }
   timelines_.assign(other.timelines_.begin(), other.timelines_.end());
 }
 
@@ -202,7 +204,7 @@ void Multiverse::add_timeline(NewTimeline nt) {
     timelines_.push_back(std::move(t));
     min_position_ = p;
   } else if (at_front) {
-    timelines_.insert(timelines_.begin(), std::move(t));
+    timelines_.insert_front(std::move(t));
     min_position_ = p;
   } else {
     timelines_.push_back(std::move(t));
