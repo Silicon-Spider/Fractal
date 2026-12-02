@@ -25,4 +25,4 @@ python tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --i
 
 The engine builds and passes these with no submodule checked out. The differential gate against other implementations needs them: `python oracles/harness.py sync`, then the commands in `AGENTS.md`.
 
-Licensed under GPL-3.0 (see `LICENSE`). The human games from t0database keep their MIT licence, and the oracle harness's ftxi driver keeps the BSD 2-Clause notice for the part adapted from ftxi.
+Licensed under AGPL-3.0 (see `LICENSE`); commits before 1 December 2026 were released under GPL-3.0. The human games from t0database keep their MIT licence, and the oracle harness's ftxi driver keeps the BSD 2-Clause notice for the part adapted from ftxi.

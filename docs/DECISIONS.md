@@ -130,7 +130,7 @@ Twenty-five rows: 23 committed and 2 provisional.
 | NE2 | Options: Threads, Hash, EvalFile, MoveOverhead, Nodestime | Committed | Retrofittable | — | §11 |
 | NE3 | Targets: AVX2, AVX-512 and NEON; WASM through Emscripten | Committed | Retrofittable | Phase 5 | §11 |
 | NE4 | Determinism: a node-limited single-thread search reproduces exactly | Committed | Committed-class | — | §11 |
-| NE5 | GPL-3.0, copyright Fergus's, with the MIT data and the BSD-noticed test driver keeping their notices | Committed | Committed-class | — | §11 |
+| NE5 | AGPL-3.0 since 2026-12-01 (GPL-3.0 before), copyright Fergus's, with the MIT data and the BSD-noticed test driver keeping their notices | Committed | Committed-class | — | §11 |
 | NE6 | Toolchain: C++20, g++ 13+ or clang, CMake and Ninja, MSYS2 ucrt64; Python 3.12+ and git for tests | Committed | Retrofittable | — | §11 |
 | NE7 | Compute: the desktop by default; GitHub Actions for CI and the gate, and as spare capacity for test matches and self-play shards within a written budget; every job also runs locally | Committed | Retrofittable | — | §11 |
 | NM1 | Copied tests and the gate's commit tier pass after each change; nightly before copied code merges | Committed | Committed-class | G1 | §12.1 |
@@ -254,6 +254,7 @@ Nine predictions, written down before their tests run.
 
 | Date | Was | Now | Why |
 | --- | --- | --- | --- |
+| 2026-12-01 | GPL-3.0 (NE5) | AGPL-3.0 (NE5) | Fergus's request: whoever runs a modified engine as a network service must offer its users the source. Temporal-5D changed the same day (`docs/gates/licence-2026-12-01.md`) |
 | 2026-11-29 | Item 6's target: construction 18 or fewer, the eight-turn node 51 or fewer | Construction 18 or fewer; the eight-turn node 95 or fewer when item 6 is done, 51 or fewer when item 1 is done (§3.3 item 6) | Item 6b report, ruling 1: what is left above 51 is mostly successor states, which item 1's storage serves |
 | 2026-11-29 | 6d: boards built at construction reused when a turn is realised, with item 2 | 6d: the realised state moved into the record, not copied, with the record's vectors reserved at first use (§3.3 item 6; NR3) | Item 6b report, ruling 2: since 6a, construction builds no board |
 | 2026-11-28 | A searched position's annotation: score, depth, nodes, best turn, static eval and flags | The same, with room for a list of search-tree samples, empty in gen 1 (ND1) | Ideas-pass ruling 2 (a): the format is expensive to change once gen-1 data exists; filling the list is NX31's question at G4 |
