@@ -2,7 +2,7 @@
 
 1 November 2026 · Fergus
 
-109 decisions (68 committed, 41 provisional), plus 34 arms, 13 refusals and 9 predictions, for the [design spec](SPEC.md). Revised on 15 November 2026 after G0: IDs kept their meaning, new rows took new IDs, and `docs/gates/G0-rulings.md` gives the evidence for every change. Revised again on 27 November 2026 on the rulings in `docs/gates/G1a-rulings.md`, a third time on 28 November 2026 on the rulings in `docs/gates/ideas-2026-11-27-rulings.md`, and a fourth time the same day on the rulings in `docs/gates/G1a-rulings-2026-11-28.md`, a fifth time on 29 November 2026 on the rulings in `docs/gates/G1a-rulings-2026-11-29.md`, a sixth time the same day on the rulings in `docs/gates/G1a-rulings-corpus-and-item-1.md`, and a seventh time on 2 December 2026, after the corpus change was recorded, by a delegated agent under Fergus's standing instruction of that day (`docs/gates/G1a-spec-revision-7.md`), in the same way. (The rewrite of 7 November renumbered the IDs, so references older than that don't carry over.)
+109 decisions (68 committed, 41 provisional), plus 34 arms, 13 refusals and 9 predictions, for the [design spec](SPEC.md). Revised on 15 November 2026 after G0: IDs kept their meaning, new rows took new IDs, and `docs/gates/G0-rulings.md` gives the evidence for every change. Revised again on 27 November 2026 on the rulings in `docs/gates/G1a-rulings.md`, a third time on 28 November 2026 on the rulings in `docs/gates/ideas-2026-11-27-rulings.md`, and a fourth time the same day on the rulings in `docs/gates/G1a-rulings-2026-11-28.md`, a fifth time on 29 November 2026 on the rulings in `docs/gates/G1a-rulings-2026-11-29.md`, a sixth time the same day on the rulings in `docs/gates/G1a-rulings-corpus-and-item-1.md`, a seventh time on 2 December 2026, after the corpus change was recorded, by a delegated agent under Fergus's standing instruction of that day (`docs/gates/G1a-spec-revision-7.md`), and an eighth time on 3 December 2026, after the reports on t0database's labels, on the copy check of NR8 and on item 1, by a delegated agent under the same instruction (`docs/gates/G1a-spec-revision-8.md`), in the same way. (The rewrite of 7 November renumbered the IDs, so references older than that don't carry over.)
 
 - **Status:** committed rows hold unless a gate or test match overturns them; provisional rows wait on the gate named.
 - **Class:** committed-class decisions get expensive to change once code depends on them; retrofittable ones can change later.
@@ -99,7 +99,7 @@ Twenty-three rows: 9 committed and 14 provisional.
 | ND1 | Records store games (start plus turns) with a score, flags and result per searched position, never features; each searched position has room for a list of search-tree samples, empty in gen 1 | Committed | Committed-class | — | §9.1 |
 | ND2 | Gen 1: bootstrap self-play, at least 10M quiet-filter positions from at least 250,000 games, more if the learning curve is still falling | Provisional | Retrofittable | G2 | §9 |
 | ND3 | Gen 2 on: self-play with the latest net, training on a growing window | Provisional | Retrofittable | G4 | §9 |
-| ND4 | Starts: own opening generator for every variant, plus t0database's start games, which are Turn Zero; the timeline mix is steered and reported | Provisional | Retrofittable | G2 | §9.2 |
+| ND4 | Starts: own opening generator for every variant, plus t0database's start games played on Turn Zero; the timeline mix is steered and reported | Provisional | Retrofittable | G2 | §9.2 |
 | ND5 | Labels in win-probability space; λ is the weight on the score, 0.2 in gen 1 and chosen by test after | Provisional | Retrofittable | G2 | §9.3 |
 | ND6 | Quiet positions only, filtered at load | Provisional | Retrofittable | NX5 | §9.4 |
 | ND7 | Provenance on every game, including the machine or runner and its CPU model | Committed | Committed-class | — | §9 |
@@ -231,15 +231,15 @@ Nine predictions, written down before their tests run.
 
 ## Open items
 
-- **Phase 1, part a** continues (spec §14.2): the corpus change is recorded (`docs/gates/G1a-corpus-recorded.md`), with its rulings open; next the fix to the harness's running time that it left owed, then item 1 as reworded on 29 November, with the allocation test of §3.3 item 6 (NR3). G1a has not passed, and pull request #2 stays open until it does.
+- **Phase 1, part a** continues (spec §14.2): the corpus change is recorded (`docs/gates/G1a-corpus-recorded.md`), with its rulings open; item 1 as reworded on 29 November is done (`docs/gates/G1a-item-1.md`), the eight-turn node at 40.82 allocations against the target of 51 (§3.3 item 6, NR3), with its rulings open, among them the wording of §3.3 item 1; next the fix to the harness's running time that the corpus change left owed. G1a has not passed, and pull request #2 stays open until it does.
 - **Branch protection on `main`** is not yet switched on; Fergus sets it (spec §3.6, G1a ruling 6).
 - **ftxi's set-up of Standard - Half Reflected** exchanges White's king and queen where the rulebook exchanges Black's (KD-0171, KD-0172), so ftxi checks nothing on that gen-1 variant. Fergus files the question with ftxi's author (ruling of 28 November 2026, NR6).
-- **The copy check of NR8,** before part b's first commit.
+- **The copy check of NR8** is in place (`docs/gates/G1a-copy-check.md`), its delegate's decisions open for Fergus to confirm or reverse. Still open: the commits the ideas pass of 1 December opened on ftxi's and Kairos's branches, which neither copy check holds (the harness pins other commits of both, and the new tool may not name them). Nothing from that pass is in the code; its ideas are for part c and after.
 - **The turn generator's pool** (spec §3.3 item 6): what it keeps a thread is measured and recorded; once the engine's search exists, it counts against the engine's memory setting, a set above a size bound is freed when its search ends, and nothing that stops or steers a search reads the lent capacity.
 - **Unused copied files** stay until G1 closes, then go in one recorded change (spec §3.1, G1a ruling 5).
 - **The oracle corpus:** 727 of the t0database games in ftxi's checkout are records at the nightly tier since 2 December 2026 (`docs/gates/G1a-corpus-recorded.md`), and that tier now gates Defended Pawn and Half Reflected among the gen-1 variants. Turn Zero stays ungated: one of its 715 records, `cwmtt/tesseractMageOChicken`, is followed as far as the engine goes by cwmtt alone (ftxi does not read a timeline written with its `+`, KD-0054). Standard stays ungated as before. How Turn Zero is to be gated, without weakening the rule that two oracles follow each record, is a ruling of that report; growing the corpus further from t0database stays open (NR6).
 - **Chess in 5D's false checkmates:** a third, at `ftxi/126` (KD-0173), joins the two of R7, for Fergus to file upstream with them.
-- **t0database's labels:** Fractal's converter labels every game Turn Zero, and at least 19 were played under other set-ups. Before G2, the 69 records that stop early are replayed under the other set-ups and labelled by the one they replay under (spec §13.4).
+- **t0database's labels** are Fractal's own (`docs/gates/G1a-t0database-labels.md`, spec §13.4): the 46 records that stop early in full replay (the ruling's 69 counted the 24 duplicates) were replayed under the other set-ups, and 18 relabelled, game 115 among them, which ftxi's list does not have. Open for G2: whether the start games played on other set-ups supply starts (ND4).
 - **Mate certificates:** the copied certificate module cannot build without the prover, so NM5 uses the detector; decide in Phase 3 whether to write a Fractal-owned checker.
 - **Generator budget size,** set at G1 from positions in Fractal's own search trees (NT5).
 - **Bootstrap values for the six kinds outside gen 1** (NN8).
@@ -248,7 +248,7 @@ Nine predictions, written down before their tests run.
 - **NX2's list of counts,** written before G3.
 - **Auxiliary targets:** which to train first (NL8).
 - **Browser build:** WASM through Emscripten, threads, and the net budget (NE3).
-- **Fergus's living docs:** all seven revisions were made in the repository, so they need the same changes before the next export.
+- **Fergus's living docs:** all eight revisions were made in the repository, so they need the same changes before the next export.
 
 ## Reversals log
 
