@@ -4,7 +4,7 @@
 
 ## 0. Status and scope
 
-Revised 15 November 2026, after G0. Phase 0 is done: the rules engine is copied at Temporal-5D `c8a9c49`, builds with three toolchains on two platforms and passes the 344 of its default tests that can build (`docs/gates/G0.md`). Phase 1, optimise and build, is next. The rulings on G0 and the evidence for every decision this revision changed are in `docs/gates/G0-rulings.md`. Every bracketed ID has a row in the [decision register](DECISIONS.md).
+Revised 15 November 2026, after G0; 27 November 2026, after G1a's first part report; twice on 28 November 2026, after an ideas pass on Stockfish and the other engines, and after ftxi's pin change and the tests G1a owed; and twice on 29 November 2026, after item 6b's report and after the reports on the corpus change and on item 1. Phase 0 is done: the rules engine is copied at Temporal-5D `c8a9c49`, builds with three toolchains on two platforms and passes the 344 of its default tests that can build (`docs/gates/G0.md`). Phase 1, optimise and build, is under way: G1a's first part is reported in `docs/gates/G1a-rules-review.md`. The rulings on G0 and the evidence for every decision the first revision changed are in `docs/gates/G0-rulings.md`; the rulings on G1a's first part and the second revision are in `docs/gates/G1a-rulings.md`; the ideas pass is `docs/gates/ideas-2026-11-27.md`, and the rulings on it and the third revision are in `docs/gates/ideas-2026-11-27-rulings.md`; the pin change is reported in `docs/gates/G1a-ftxi-pin.md` and the tests owed in `docs/gates/G1a-tests-owed.md`, and the rulings on both and the fourth revision are in `docs/gates/G1a-rulings-2026-11-28.md`; the rulings on item 6b's report (`docs/gates/G1a-item-6b.md`) and on the ideas pass's three fixes, and the fifth revision, are in `docs/gates/G1a-rulings-2026-11-29.md`; the rulings on the corpus change (`docs/gates/G1a-corpus.md`) and on item 1's estimate (`docs/gates/G1a-item-1-estimate.md`), and the sixth revision, are in `docs/gates/G1a-rulings-corpus-and-item-1.md`. Every bracketed ID has a row in the [decision register](DECISIONS.md).
 
 **What it is.** A new engine for 5D Chess With Multiverse Time Travel: alpha-beta search over whole turns, evaluated by an NNUE that reads the boards themselves. CPU only, C++20, its own repo [NS1].
 
@@ -71,7 +71,7 @@ C++20 from Temporal-5D commit `c8a9c49` (head of `main`, 8 November 2026), copie
 | rules, variants, state | 1,811 | Rulesets, variants, the present and the turn state machine |
 | move, movegen | 1,106 | Pseudo-legal moves by walks along compile-time direction tables. Defences, x-rays and pins come from the same pass for the colour to move on a head; any piece on any board can be asked for its moves alone |
 | attacks | 689 | Incremental royal-attack maps. Nothing in Fractal calls them (§3.3 item 5) |
-| check | 621 | Check status (R1) and submission legality, by a scan for royal captures |
+| check | 621 | Check status (R1) and submission legality. A set scan from the royals answers under the default rules, held equal to the copied line scan, which answers under the alternatives and wherever a witness is wanted (§3.3 item 8) |
 | search, legal | 1,740 | Legal-action listing and mate detection, including the depth-first detector. legal holds the per-move legality tiers and comes only because search includes it; the engine's search never calls it [NF13] |
 | hypercuboid, turngen | 2,423 | Best-first legal-turn generator (§5) |
 | fen, pgn | 2,722 | 5DFEN reader and writer; 5DPGN reader and replay. There is no 5DPGN writer |
@@ -88,6 +88,8 @@ Also copied:
 - the rulebook with rulings R1–R11 [NR4]. Register IDs inside it (H36, I11 and the like) are Temporal-5D's; where a ruling leans on a Temporal-5D convention, such as R5's turn cap, Fractal's own decision replaces it [ND13];
 - data/t0database with its MIT licence.
 
+Copied files that nothing uses stay until G1 closes: `certificate`, `attacks`, the 21 test files for modules that were not copied, and the four headers only those tests include. Whatever is still unused then is removed in one recorded change, and its rows in `PROVENANCE.md` are marked removed (G1a ruling 5).
+
 ### 3.2 Not copied
 
 Transformer and MCTS code, and the verification layer built around Temporal-5D's search [NR2, NF11]:
@@ -99,23 +101,24 @@ Transformer and MCTS code, and the verification layer built around Temporal-5D's
 
 ### 3.3 Review checklist
 
-G0 reviewed the copied code against this list, one finding per item: expected gain, risk and the tests affected (`docs/gates/G0.md`). The items below are what the review left standing. Changes to copied code land one at a time, each followed by the copied test suite, the gate (§3.5) and a speed measurement [NR3, P8, NM6].
+G0 reviewed the copied code against this list, one finding per item: expected gain, risk and the tests affected (`docs/gates/G0.md`). Items 1 to 7 are what the review left standing; item 8 was added at G1a (ruling 1). Changes to copied code land one at a time, each followed by the copied test suite, the gate (§3.5) and a speed measurement [NR3, P8, NM6].
 
-1. **Board storage.** Boards, timelines and chunk lists are reference-counted handles; one physical move on a copied position costs three heap allocations and 2T + 2t + 2c count updates (T timelines, t the touched timeline's tail, c one for a full chunk), and on MinGW each update is a locked instruction. First each search thread builds its own root, which changes no copied code. Then allocation moves to per-thread pools behind the same handle types. Non-atomic handles come last, and only if pooling leaves 3% or more of node time [NB2].
+1. **Board storage.** Boards, timelines and chunk lists are reference-counted handles; one physical move on a copied position costs three heap allocations and 2T + 2t + 2c count updates (T timelines, t the touched timeline's tail, c one for a full chunk), and on MinGW each update is a locked instruction. Copying a position also allocates its timeline table. First each search thread builds its own root, which changes no copied code. Then allocation moves to per-thread pools behind the same handle types. The position's timeline table holds up to four timelines inside the position, and beyond four it comes from the same pools. A board, a timeline or a table goes back to a pool on whichever thread releases it. No pool frees memory that a live object still uses, whichever thread ends first. Each thread's pools keep a bounded amount, counted against the engine's memory setting, as the generator's tables are. Non-atomic handles come last, and only if pooling leaves 3% or more of node time [NB2]. As worded before 29 November, without the timeline table, it would have reached about 61 heap allocations in the eight-turn node under 50 boards; with the table, about 41 (`docs/gates/G1a-item-1-estimate.md`).
 2. **Board state built lazily.** New code, outside the copied board: a per-thread record per board, built at first use from the board's lineage parent by comparing square codes (§8.2). `BoardBuilder` needs no change [NN9].
 3. **Cached embedding.** The 256 → 32 embedding and the material sums are kept in the same record, so pooling reads 32 cached numbers per board [NN2, NN13].
 4. **Relation facts.** A Fractal-owned source over the unchanged movegen API gives every relation of §7.3: captures from moves, defences from movegen's defence records, the other colour through passed copies. It is the reference for NM2 and NM3. A dedicated scan inside the rules engine may replace it for speed, held equal to it by test, as the check scan is held equal to the generator [NI3, P2].
 5. **Attack maps: not extended.** The royal-attack maps' update rule rests on boards never changing and appearing only where there was none. The relation reading's passed copies break both, and 70% of head boards are mandatory and so replaced every turn. The maps stay as copied and unused.
-6. **Turn generator.** Construction applies every non-branching candidate to a fresh copy of the position only to read which squares change. In order: change sets without allocation or publishing; per-thread pooled working memory; boards built at construction reused when a turn is realised. The search's scores are already integers (§5.3). The target is 90% fewer heap allocations per node, counted by a test [NT2].
+6. **Turn generator.** Construction applied every non-branching candidate to a fresh copy of the position only to read which squares change. In order: (6a) change sets without allocation or publishing; (6b) per-thread pooled working memory; (6d) the realised state moved into the record, not copied, with the record's vectors reserved at first use. G0's 6c, integer scores, needs no change: the search's scores are already integers (§5.3). 6a is done (G1a): `move_edits` lists the squares a move changes without building a board, where G0 proposed stack builders. On t0database turn starts under 50 boards it took construction from 181 heap allocations to 37, and a node that builds a generator and takes eight turns from 519 to 318 (MEASUREMENTS entry 3). 6b is done (G1a, `docs/gates/G1a-item-6b.md`): the search's bit sets and boxes held inline, its working memory kept for the generator's life, and its tables lent by a pool kept per thread, at most 64 sets; construction 3.15 and the eight-turn node 107.43 (MEASUREMENTS entry 5). **Target,** on the same positions and asserted by test [NT2]: construction 18 or fewer; the eight-turn node 95 or fewer when item 6 is done, and 51 or fewer when item 1 is done. What is left above 51 is mostly the successor states the generator returns, which item 1's storage serves. **The pool's memory:** once the engine's search exists, the bytes the pool keeps a thread count against the engine's memory setting, and a set above a size bound is freed when its search ends instead of kept. Nothing that can stop or steer a search reads the pool's lent capacity; if one comes to read the generator's reported memory, the lent part is split out first.
 7. **Move lists.** Buffers reserved once per thread and reused, growing when a position overflows them. One t0database position has at least 626 moves, so a fixed size cannot hold.
+8. **Royal-capture scan.** Done (G1a, `ea9419e`). Check status and the submission test's scan go board by board from the royals with bitboards, under the default readings of Q18 and Q19, and check status reads the passed boards in place instead of building the passed multiverse. On human positions under 50 boards check status fell from 1.6 µs to 0.15–0.3 µs and the scan from 2.5 µs to 0.3–0.6 µs. The copied line scan stays as the reference [NR7]: it answers under the alternatives and wherever a witness is wanted, and tests hold the two equal on random multiverses, along seeded games and on a multiverse wider than the scan's pass table. Two more tests, the condition of G1a ruling 1, hold check status read in place equal to the line scan on the passed multiverse (`tests/test_legality.cpp`): (i) at 65 to 256 timelines, with passed timelines at table index 64 and above; (ii) with Q8 or Q20 off its default. Each fails with its fault planted, and nothing else in either suite did: (i) the pass table read from word 0 only; (ii) the passed copy of a board flagged as history (`docs/gates/G1a-tests-owed.md`).
 
-**Order of work:** the safety net of §3.5 and §3.6 first; then 7, 6, 1; then 2 and 3 with the net plumbing; then 4. Item 6 comes before item 1 because most of item 1's traffic comes from the copies item 6 removes.
+**Order of work:** the safety net of §3.5 and §3.6 first; then 8 and 6a, done in that order at G1a and ratified (ruling 1); then 7, 6b to 6d, and 1; then 2 and 3 with the net plumbing; then 4. Item 6 comes before item 1 because most of item 1's traffic comes from the copies item 6 removes. ftxi's pin moves before the next change to copied code (§3.5).
 
 ### 3.4 Copy process
 
 Steps 1 to 3 were Phase 0 and are done (G0).
 
-1. Pin one Temporal-5D commit. Copy the files above into the new repo. Every copied file has a row in `PROVENANCE.md` with its source path, commit and hash, and carries a five-line provenance header unless something pins its bytes or its format has no comments (39 of the 221 files) [NR5]. CI checks every row.
+1. Pin one Temporal-5D commit. Copy the files above into the new repo. Every copied file has a row in `PROVENANCE.md` with its source path, commit and hash, and carries a five-line provenance header unless something pins its bytes or its format has no comments (39 of the 221 files) [NR5]. CI checks every row. Temporal-5D's history was rewritten after the copy, to replace an e-mail address: `c8a9c49` is now `03eca7a` upstream, with the same tree. The tree ids in `PROVENANCE.md` are the pins of record, and the headers keep `c8a9c49` (G1a ruling 3).
 2. Remove capi's expansion and label entry points and the record types only they use. Change nothing else yet.
 3. Build, then run the copied tests and the gate unchanged [NM1].
 4. Apply the review checklist one item at a time (§3.3).
@@ -129,17 +132,19 @@ Licensing: Temporal-5D is yours outright (GPL-3.0 at the pinned commit, AGPL-3.0
 
 - **Oracles are test fixtures.** The five repositories pinned in `oracles/oracles.lock.toml` are checked out as git submodules under `oracles/third_party/` and run as separate programs, in tests only. Nothing outside `oracles/` reads, includes, links or fetches anything under it, and a clone without submodules builds the engine and passes the engine's own tests. One CI job keeps proving that [NS2, NF10].
 - **Kairos is pinned and never built.** The harness's copy check then compares every file in this repository against Kairos's source, which is how NF12 is policed against the one outside engine most like this one. The same check refuses Kairos's name in scripts and workflows outside `oracles/`, so the yardstick runner of NM11 lives there.
-- **What runs when.** `selftest`, `verify` and `gate --tier commit` run in CI on every push. `gate --tier nightly` runs on the desktop before each change to copied code merges, and at each gate report. At the pin, Temporal-5D's own CI ran the commit tier in 12 minutes and nightly in 25.
+- **A Fractal-owned copy check covers the engines the harness doesn't pin** [NR8]. A tool under `tools/`, in place before part b's first commit (G1a ruling 4), compares the tree with Stockfish, YaneuraOu, Lc0, KataGo, dlshogi and the parts of Temporal-5D that §3.2 leaves out. Their sources sit at pinned commits in a cache outside the tree, read by the tool and never by an agent. It matches exact lines, and runs of tokens with identifiers ignored, so that a paste with the names changed is caught. Any commit a reading pass opens is checked too. Nothing under `oracles/` changes for it.
+- **What runs when.** `selftest`, `verify` and `gate --tier commit` run in CI on every push, in the `gate` job, the one job that checks out the submodules. `gate --tier nightly` runs on the desktop before each change to copied code merges, and at each gate report. At the pin, Temporal-5D's own CI ran the commit tier in 12 minutes and nightly in 25.
 - **The release tier is not used.** It fails on 17 findings inherited from Temporal-5D's recordings, and no budget fixes them.
-- **What it covers.** Until the checkouts are in place CI compares the engine with an oracle at no position. With them, the commit tier checks about 1,000 positions against ftxi. Even nightly gates only Half Reflected among the gen-1 variants: Standard and Turn Zero are compared everywhere but stay ungated for corpus reasons, and Defended Pawn has no record. Growing the corpus from t0database is an open item.
+- **What it covers.** In place since G1a's first part: the checkouts are submodules, `verify` passes all eight sections, and the commit tier compares the engine with ftxi and the notation parser on 41 records. That tier gates no ruleset: it fails an engine on a disagreement, or on a record the engine read on the last green run and now declines. The nightly tier gates Standard - Half Reflected and Standard - Reversed Royalty, one record each. Standard and Turn Zero are compared everywhere but stay ungated for corpus reasons, and Defended Pawn has no record. ftxi at v0.5.2 checks nothing on Half Reflected: it sets that variant up with White's king and queen exchanged, where the rulebook exchanges Black's (KD-0171 and KD-0172 in `oracles/known-divergences.toml`). Growing the corpus from t0database is an open item; its first step, ruled on 28 November 2026, adds the 739 t0database games that ftxi's checkout carries, to the nightly tier, as a change of its own.
 - **The oracle driver for ftxi** carries code adapted from ftxi under its BSD 2-Clause notice. It stays, as a test-only program the engine never links [NF12].
+- **ftxi's pin** moved from v0.4.10 to v0.5.2 (`e6cf824`) on 28 November 2026, as a change of its own by the procedure in `CONTRIBUTING.md` (G1a ruling 2; `docs/gates/G1a-ftxi-pin.md`). Three of ftxi's commits since v0.4.10 bear on rules the commit tier compares: Black's pawn and brawn moves, the boards check status passes, and royal safety on a checked submission. With them ftxi moved to the engine's answers: its check test now passes only the active boards at the present, as R1 rules, and 151 divergence entries retired on the gate's report that they no longer occur. No answer of the engine's moved, and both tiers passed again on the engine as copied and after each change of G1a's first part.
 
 ### 3.6 Tests of copied code
 
-- **Recovered tests.** 24 copied test sources cannot build because they include an uncopied module. Three of them test copied code: `test_search` (22 tests, among them the three that hold "never mate on a budget stop"), `test_turn_state` (3) and `test_capi_game` (12). `test_search` is recovered by trimming its one case that calls uncopied code, the trim recorded in the file's provenance line and in `PROVENANCE.md`. The copied-code cases of the other two are covered by new Fractal-owned tests, since nothing built today exercises the C API's game calls.
-- **Pins added before any copied code changes:** a hash of the best-first generator's output, node counts included, on every CI target; allocation counts per generated turn; a split of generator time into construction and `next()`; a test that stops a generator mid-run.
-- **New Fractal-owned tests:** relations equal an independent reading through movegen before anything relies on them; generator exhaustion equals the depth-first detector on every t0database turn start.
-- **Test inventory.** CI asserts the number of tests run per suite, so a test cannot drop out silently. `main` takes changes only through pull requests with green CI: branch protection, with the CI jobs as required checks.
+- **Recovered tests.** 24 copied test sources cannot build because they include an uncopied module. Three of them test copied code: `test_search` (22 tests, among them the three that hold "never mate on a budget stop"), `test_turn_state` (3) and `test_capi_game` (12). `test_search` was recovered at G1a by trimming its one case that calls uncopied code (34 lines), the trim recorded in the file's provenance line and in `PROVENANCE.md`. The copied-code cases of the other two are covered by Fractal-owned tests written from the C API's header and the rulebook, `tests/test_capi_game.cpp` and `tests/test_turn_state.cpp`; nothing else that is built exercises the C API's game calls.
+- **Pins, added at G1a before any copied code changed** (`tests/test_legality.cpp`): a hash of the best-first generator's output with its node counts, and a hash of the check verdicts, the same on every CI target; a test that stops a generator mid-run. `fractal-legality` splits generator time into construction and `next()` and counts heap allocations per turn; the allocation target of §3.3 item 6 is asserted by test.
+- **Fractal's own tests** are in `tests/` and build as `fractal-tests`, beside the copied suite, `t5d-tests`. In place: the set scan equals the line scan, with check status read in place (§3.3 item 8); the C API's game calls and the turn state; the generator's output on tables kept per thread equals its output on fresh tables, nested and in any order (§3.3 item 6); generator exhaustion equals the depth-first detector, on the pins' samples in `fractal-tests` and on every t0database turn start in CI's `fractal-legality --verify`. Still to come, in part b: relations equal an independent reading through movegen before anything relies on them.
+- **Test inventory.** CI asserts the number of tests run per suite (`tools/inventory/`), so a test cannot drop out silently. `main` takes changes only through pull requests with green CI: branch protection, with the CI jobs as required checks.
 
 ## 4. Position and boards
 
@@ -168,19 +173,21 @@ Temporal-5D's hypercuboid generator, copied [NT2]. Its contract, as the search u
 - **Legality.** It yields only legal turns, each once, and each carries its successor position. The search never applies moves to find out whether they are legal [NF13].
 - **End.** `exhausted()` means every legal turn has been emitted; with none emitted, it proves the mover has no legal turn. `stopped()` means the budget ended the search first, and proves nothing (§5.4).
 
-Phase 0 measured the copied generator before any change (G0; MEASUREMENTS entries 1 and 2; one thread of a Ryzen 9 9900X). Buckets are human positions with under 50, 50–99 and 100–199 boards.
+Phase 0 measured the copied generator before any change (G0; MEASUREMENTS entries 1 and 2; one thread of a Ryzen 9 9900X). G1a measured it again on the same machine after §3.3 item 8, item 6a and two smaller savings (entry 3). Buckets are human positions with under 50, 50–99 and 100–199 boards.
 
-| Measurement | Result |
-| --- | --- |
-| Pseudo-legal movegen | 1.6 / 2.5 / 3.5 µs per position |
-| First legal turn (construction plus the first `next()`), median | 16.6 / 40.0 / 73.5 µs |
-| Each further turn, median | 2.8 / 4.7 / 6.9 µs |
-| First legal turn on synthetic positions of 100 to 600 boards, median | 0.7 to 15.5 ms; one position took 101 ms |
-| Turn starts with at least 1,000 legal turns, among those with any | 12% / 46% / 70% |
-| Near mate on 5 timelines, depth-first detector (`detect_mate`) | 184 nodes in 75 µs; naive enumeration 817,875 nodes |
-| The same proof by the best-first generator | 796 nodes in 464 µs |
+| Measurement | As copied (G0) | After G1a's first part |
+| --- | --- | --- |
+| Pseudo-legal movegen | 1.6 / 2.5 / 3.5 µs per position | Unchanged |
+| Check status (R1); measured on the engine as copied in entry 3 | 1.6 / 2.3 / 3.3 µs | 0.15–0.3 / 0.26 / 0.28 µs |
+| The submission test's scan, on a generated successor; likewise | 2.5 / 3.2 / 4.3 µs | 0.3–0.6 / 0.40 / 0.43 µs |
+| First legal turn (construction plus the first `next()`), median | 16.6 / 40.0 / 73.5 µs | 6.7 / 18.4 / 36.0 µs |
+| Each further turn, median | 2.8 / 4.7 / 6.9 µs | 1.7 / 2.7 / 3.7 µs |
+| First legal turn on synthetic positions of 100 to 600 boards, median | 0.7 to 15.5 ms; one position took 101 ms | 0.34 to 14.3 ms |
+| Turn starts with at least 1,000 legal turns, among those with any | 12% / 46% / 70% | — |
+| Near mate on 5 timelines, depth-first detector (`detect_mate`) | 184 nodes in 75 µs; naive enumeration 817,875 nodes | 184 nodes in 59 µs |
+| The same proof by the best-first generator | 796 nodes in 464 µs | 796 nodes in 433 µs |
 
-Construction dominates: the first turn costs as much as six to eleven further ones, because the generator applies every non-branching candidate to a copy of the position to read which squares change (§3.3 item 6).
+Construction dominated: the first turn cost as much as six to eleven further ones, because the generator applied every non-branching candidate to a copy of the position to read which squares change (§3.3 item 6). After item 6a it costs as much as four to ten.
 
 **Width is set by playable boards.** In 692 human games the mover had one mandatory board in 94% / 73% / 36% of turns, but more than one playable board in 15% / 65% / 99%, and played an optional board in only 1.2% / 2.5% / 1.1% (Temporal-5D's measurement log; the last bucket is 175 turns from 13 games). Most of a wide position's thousands of legal turns differ only in quiet moves on optional boards. An all-node therefore cannot be enumerated: what the search leaves out is decided by the option scores (§5.3) and the candidate set (§5.5).
 
@@ -490,7 +497,7 @@ The attack channel is the risk. Kairos dropped its own at about 3 µs per eval, 
 
 | Decision | Choice | Status |
 | --- | --- | --- |
-| Records [ND1] | Games, never features: a game's start and its turns, with one annotation per searched position (§9.1) | Committed |
+| Records [ND1] | Games, never features: a game's start and its turns, with one annotation per searched position, which has room for a list of search-tree samples, empty in gen 1 (§9.1) | Committed |
 | Gen 1 [ND2] | Self-play with the bootstrap net: at least 10M positions that pass the quiet filter, from at least 250,000 games; more if G2's learning curve is still falling | Provisional, G2 |
 | Gen 2 on [ND3] | Self-play with the latest promoted net. Training uses every generation so far until a size budget binds, then drops the oldest | Provisional, G4 |
 | Starts [ND4] | The engine's own opening generator for every variant, plus positions from t0database's start games, which are all Turn Zero (§9.2) | Provisional, G2 |
@@ -510,6 +517,8 @@ The attack channel is the risk. Kairos dropped its own at about 3 µs per eval, 
 A record is a game: its variant or initial boards, then its turns in the protocol's move form (§11). This is the only lossless form. 5DFEN board strings cannot carry the side to move, an en-passant square or who created a timeline, and a position rebuilt from them can differ in legal moves and in its key.
 
 Each position the engine searched carries: the score from the mover's side, depth and nodes, the best turn, the static eval, and flags: in check, best turn captures or promotes, the node budget class, and whether the score is proven, unproven or a mate. The game carries its result, how it ended (mate, stalemate or which cap) and its provenance [ND7].
+
+Each searched position also has room for a list of search-tree samples: turn starts from the principal variations of its search, each stored as the line of turns that reaches it, with its own score, depth and flags. The list is optional and stays empty in gen 1. Whether to fill it is arm NX31's question at G4; the room is reserved now because the format is expensive to change once gen-1 data exists.
 
 Positions are stored, never features, because features change with the net and positions don't [NF7]. Filters read the flags at load time, so one data set serves every filter and every input arm.
 
@@ -654,7 +663,7 @@ Each is written down before its test runs. Those stated in Elo are measured by a
 
 ### 13.1 Temporal-5D
 
-The code copied under §3, at commit `c8a9c49`. Designs and measurements cited from its engine manual, build log and measurement log, read from a clone at the pin: turn width and how often optional boards are played, the best-first generator's failure on a wide position, the legality worst cases, and its proof-number mate solver's results in 5D.
+The code copied under §3, at commit `c8a9c49`: `03eca7a` upstream since Temporal-5D's history was rewritten, with the same tree, `ce35e1e5`, which is the pin of record (§3.4). Designs and measurements cited from its engine manual, build log and measurement log, read from a clone at the pin: turn width and how often optional boards are played, the best-first generator's failure on a wide position, the legality worst cases, and its proof-number mate solver's results in 5D.
 
 ### 13.2 Kairos's test record
 
@@ -685,11 +694,11 @@ Its standard test is an SPRT on (0, 5) in normalised Elo over pentanomial pairs,
 
 ### 13.3 Ideas from other engines
 
-Ideas only, no code [NF12]. Each enters as a provisional decision or an arm.
+Ideas only: no code, copied or ported [NF12]. Each enters as a provisional decision or an arm.
 
 | Engine | Idea | Used here |
 | --- | --- | --- |
-| Stockfish 18–19 | Threat inputs: pairs of attacker piece-square and victim piece-square, both colours, own and enemy victims, mutual pairs counted once, updated from the attacks that changed. About +30 Elo at fixed nodes for a net 5–15% slower on x86, and +13.9 ± 1.9 in an ARM long-time-control estimate. The first port, without incremental updates, lost 90 Elo. Stockfish 19 dropped king victims and pawn pairs (79,856 → 59,808 features) | Relations and their cost [NI3, NI4, NN3] |
+| Stockfish 18–19 | Threat inputs: pairs of attacker piece-square and victim piece-square, both colours, own and enemy victims, mutual pairs counted once, updated from the attacks that changed. About +30 Elo at fixed nodes for a net 5–15% slower on x86, and +13.9 ± 1.9 in an ARM long-time-control estimate. The first port, without incremental updates, lost 90 Elo. Between 18 and 19 the threat set dropped threats to and from kings and, once a separate pawn-pair family covered them, its pawn-on-pawn rows (79,856 → 59,808 features) | Relations and their cost [NI3, NI4, NN3] |
 | Stockfish | Threat rows stored in 8 bits; accumulators that wrap | [NN11] |
 | Stockfish 2021–2026 | Piece-square totals fed straight to the score, until the path was removed in September 2026 at no measured loss | Material path, kept for the bootstrap [NN13] |
 | Stockfish | Lazy accumulator updates | Board state built at first use [NN9] |
@@ -698,6 +707,13 @@ Ideas only, no code [NF12]. Each enters as a provisional decision or an arm.
 | Stockfish 2026 | Its second, smaller net dropped as a simplification, though the removal tested slightly negative | NF2 rests on P4, not on this |
 | Stockfish | The first dense layer factorised across output buckets in training; starved buckets rerouted | Output stacks [NN7] |
 | Stockfish, KataGo | Correction history; KataGo's subtree value bias correction, a relative for MCTS in Go, gained 30–60 Elo there | NX7 |
+| Stockfish main, October–November 2026 | Output stacks keyed by several coarse facts (piece count, queens, pawn layout, officers), 8 → 32 → 192 classes, factorised in training, rare classes rerouted | Output stacks [NN7]; NX28 |
+| Stockfish main, October 2026 | Piece inputs conditioned on the king's bucket and on whether the opponent has a queen; every input row in 8 bits | NX14, NX29 |
+| Stockfish, April and July 2026 | "A pawn facing a pawn" as threat rows, then pairs of pawns on the same or neighbouring files, which replaced every pawn-on-pawn row | NX30; pawn pairs not taken |
+| Stockfish's trainer, November 2026 | Search-tree positions trained on score alone; decided positions thinned at load | NX31, NX32 |
+| Viridithas, August 2026 | A small net trained on a large teacher's scores | NX33, with Fractal's own teacher [NF5] |
+| Stockfish main, October 2026 | Legal-only move generation from a kept map of attacked squares, reused to order quiet moves | Legal turns only, from the generator [NT2, NF13]; NX34 for the ordering |
+| Stockfish main, November 2026 | Optimism, the correlation term and the material helper removed from the evaluation | One evaluator [P1, NF1] |
 | Lc0 | Learned attention biases, a static one and smolgen, each reported to play like a 50% larger net. Smolgen emits a fixed 64 × 64 table, and the authors' 2024 preprint finds far smaller gains for value than for policy | NX10, in a form that takes any number of boards |
 | KataGo | Auxiliary targets: ownership and score targets sped learning 1.65× in ablation; all its methods together about 9× | [NL8] |
 | KataGo | Cheap searches for most self-play moves and full ones for a quarter, with only the full ones recorded, because its policy and value targets pull apart | Depth caps, with every position recorded [ND10] |
@@ -715,7 +731,7 @@ Not taken: training on other engines' evaluations, MCTS or policy-led search, GP
 
 ### 13.4 Data and oracles
 
-- t0database (MageOfficial), MIT licence: 761 human games, 93% of them from 2021–2022, all recorded as Standard - Turn Zero. 692 replay to the end, 691 under the check ruling, with 27,097 turns. ftxi's audit of the same file finds 22 rows whose recorded winner contradicts the final position.
+- t0database (MageOfficial), MIT licence: 761 human games, 93% of them from 2021–2022. `Data.csv` has no variant column, and `data/t0database/to_5dpgn.py` labels every game Standard - Turn Zero, as the source's own server does; ftxi's analysis of the same file finds 19 played under other set-ups, 15 Defended Pawn, 2 Two Timelines and 2 custom positions (`docs/gates/G1a-corpus.md`). Before G2, each of the 69 records that stop early is replayed under the other set-ups and labelled by the one it replays under, with ftxi's list as the cross-check; the 2 custom-position games stay out. 692 replay to the end, 691 under the check ruling, with 27,097 turns. ftxi's audit of the same file finds 22 rows whose recorded winner contradicts the final position.
 - Differential oracles in the copied harness: ftxi, cwmtt, Chess in 5D and the notation parser, each run as an outside program in tests only; Kairos is pinned there but in no tier (§3.5).
 
 Sources:
@@ -736,7 +752,18 @@ Sources:
 - [Stockfish 19 full_threats.cpp](https://github.com/official-stockfish/Stockfish/blob/sf_19/src/nnue/features/full_threats.cpp)
 - [Stockfish, removal of the piece-value path](https://github.com/official-stockfish/Stockfish/commit/a17c0ce28d5a4cc40e3f2d0e8892cb1cb4234730)
 - [Stockfish, removal of the small net](https://github.com/official-stockfish/Stockfish/commit/ab8f901d25def6c17f83b7a1b4b84eaec404c0f4)
+- [Stockfish main since Stockfish 19](https://github.com/official-stockfish/Stockfish/compare/sf_19...master)
+- [SFNNv18](https://github.com/official-stockfish/Stockfish/commit/5c4cef0bfe61fb3249178b2bcf21f5673557efe7), [SFNNv19](https://github.com/official-stockfish/Stockfish/commit/ff7cee4244ec96ea488c402669e3674c0574dce6) and [SFNNv20](https://github.com/official-stockfish/Stockfish/commit/26647279081cdc39d72ef9f10c33289a7da4a5e9)
+- [SFNNv14, a pawn facing a pawn](https://github.com/official-stockfish/Stockfish/commit/5eeca7392ee90b7a43da69e647e3d596e42992fd) and [SFNNv16, pawn pairs](https://github.com/official-stockfish/Stockfish/commit/f4bcd40409f94bd397a083c5d6243bac6dcc6d85)
+- [Stockfish, legal-only move generation](https://github.com/official-stockfish/Stockfish/commit/400c23f978897b34d4a5ed5c4c6c6f858d40f976)
+- [Stockfish, optimism removed](https://github.com/official-stockfish/Stockfish/commit/aa49a249a7898eccb3d538943873b9dd2e930219) and [the correlation term removed](https://github.com/official-stockfish/Stockfish/commit/88337401b7a4d5724611cd1ac32bdacf9e778ebd)
+- [Stockfish, training with AdamW](https://github.com/official-stockfish/Stockfish/commit/f21610e51a436b69fabdcc89d8fe25ff0c2d5731)
+- [Stockfish, 21-bit hash keys](https://github.com/official-stockfish/Stockfish/commit/ff3a6c508ed731f0dcf253f4ddf646df19a62f84)
+- [Stockfish, paired 8-bit rows](https://github.com/official-stockfish/Stockfish/commit/e08dfa8049ead33b64d92c874bda59f213702b42)
 - [nnue-pytorch: NNUE in Stockfish](https://github.com/official-stockfish/nnue-pytorch/blob/master/docs/nnue.md)
+- [nnue-pytorch: architecture history](https://github.com/official-stockfish/nnue-pytorch/blob/master/docs/nnue_architecture_history.md)
+- [nnue-pytorch: search-tree samples](https://github.com/official-stockfish/nnue-pytorch/commit/8d30ed74a1dbcb9670f400fbd1c712f940c20198) and [the skip for decided positions](https://github.com/official-stockfish/nnue-pytorch/commit/0a71e649bdcccee5fab0cfb51ea08a34c8776ec4)
+- [nnue-pytorch: the SFNNv20 trainer](https://github.com/official-stockfish/nnue-pytorch/commit/0a1c697da5e76096c556b991013042f64c17ad4f) and [weight averaging](https://github.com/official-stockfish/nnue-pytorch/commit/77038253250ee9d672e29cc9fb75ab4971e09ce0)
 - [NNUE, Chessprogramming wiki](https://www.chessprogramming.org/NNUE)
 - [Lc0: Transformer Progress](https://lczero.org/blog/2024/02/transformer-progress/)
 - [Lc0 preprint on chess transformers](https://arxiv.org/abs/2409.12272)
@@ -746,6 +773,7 @@ Sources:
 - [YaneuraOu HalfKP](https://github.com/yaneurao/YaneuraOu/blob/master/source/eval/nnue/features/half_kp.h)
 - [Kaneko, parallel df-pn (AAAI-10)](https://ojs.aaai.org/index.php/AAAI/article/view/7551)
 - [Viridithas, with its net log](https://github.com/cosmobobak/viridithas)
+- [Viridithas, distilling from a large teacher](https://github.com/cosmobobak/viridithas/commit/5fd7d6ed1b549864bdf67bb7afe9b58964175946)
 - [Normalised Elo in practice (Van den Bergh)](https://www.cantate.be/Fishtest/normalized_elo_practical.pdf)
 - [OpenBench](https://github.com/AndyGrant/OpenBench)
 - [GitHub Actions billing and usage](https://docs.github.com/en/actions/concepts/billing-and-usage)
@@ -762,7 +790,7 @@ Sources:
 | Phase | Work | Gate: passes when |
 | --- | --- | --- |
 | 0 · Copy and review | Done, 15 November 2026 (§14.1) | G0: merged. The gate criterion was unmet for want of oracle checkouts and is ruled on in §3.5 |
-| 1 · Optimise and build | In three parts. (a) The safety net of §3.5 and §3.6, then the review checklist one item at a time. (b) Net plumbing with the bootstrap and test nets: board records, relations, pooling, the integer pipeline on every target. (c) Search v1, 5DUCI and `bench` | G1, one report per part. **G1a:** NM1 holds after every item, with the commit tier in CI and nightly on the desktop; every pin is unchanged or re-recorded on purpose; the allocation target of §3.3 item 6 is met; speed is recorded after each item. **G1b:** NM2, NM4, NM14, NM17, NM18; microseconds per evaluation recorded, with the attack channel's cost for attacks alone and with defences [NM6]. **G1c:** NM15, NM16; determinism [NE4]; eval within NN12 |
+| 1 · Optimise and build | In three parts. (a) The safety net of §3.5 and §3.6, then the review checklist one item at a time. (b) Net plumbing with the bootstrap and test nets: board records, relations, pooling, the integer pipeline on every target. (c) Search v1, 5DUCI and `bench` | G1, one report per part. **G1a:** NM1 holds after every item, with the commit tier in CI and nightly on the desktop; every pin is unchanged or re-recorded on purpose; the two tests of §3.3 item 8 pass, and fail with their faults planted; the allocation target of §3.3 item 6 is met, or its measured figures and a proposed target are ruled on; speed is recorded after each item. **G1b:** NM2, NM4, NM14, NM17, NM18; microseconds per evaluation recorded, with the attack channel's cost for attacks alone and with defences [NM6]. **G1c:** NM15, NM16; determinism [NE4]; eval within NN12 |
 | 2 · Gen 1 | Bootstrap self-play; trainer, featuriser and integer reference; the offline checks | G2: the data floor of ND2 met, with §9.2's report and the cap rate under one game in five [NQ9]; parity [NM3]; a learning curve at a quarter, a half and all of the data; the family check run and applied [NM12]; the first four screens run (§15.1); the offline gate passed [NM9]; trainer throughput recorded |
 | 3 · Integrate | Gen-1 net in the search; the test-match runner, locally and on Actions; ablations of the imported heuristics; the quiescence arm; time management; board-only control; mate sets | G3: gen 1 beats the bootstrap net by measurement [NQ1]; each imported heuristic confirmed or dropped by its test (§12.3); board-only control measured [NQ2, NQ3]; NM5, NM7 |
 | 4 · Generations | Self-play with the latest net on a growing window; test matches on Actions; training on the desktop; arms | G4, each generation: the promotion test (§12.3) and the anchor matches; NETS.md updated [NL6] |
@@ -787,11 +815,11 @@ For the coding agent. One branch and one gate report per part; nothing trains un
 
 **Part a, the rules engine.**
 
-1. Add the five oracle checkouts as submodules under `oracles/third_party/`, build ftxi and the notation parser, and run `selftest`, `verify` and the commit tier in a second CI job. Keep the first job free of submodules. Run the nightly tier on the desktop and record what it gates (§3.5).
-2. Recover `test_search`, cover the copied-code cases of `test_turn_state` and `test_capi_game`, add the pins and the new tests of §3.6, and pin the test inventory in CI.
-3. Apply §3.3 in its order: item 7, item 6 step by step, item 1. After each: the copied tests, the commit tier, the pins and the bench, with the result in `docs/MEASUREMENTS.md`. Run the nightly tier before each merge.
+1. Add the five oracle checkouts as submodules under `oracles/third_party/`, build ftxi and the notation parser, and run `selftest`, `verify` and the commit tier in a second CI job. Keep the first job free of submodules. Run the nightly tier on the desktop and record what it gates (§3.5). Done (`docs/gates/G1a-rules-review.md`).
+2. Recover `test_search`, cover the copied-code cases of `test_turn_state` and `test_capi_game`, add the pins and the new tests of §3.6, and pin the test inventory in CI. Done, with the two tests of §3.3 item 8 (`docs/gates/G1a-tests-owed.md`), but for the allocation test of §3.3 item 6, which lands with items 6b to 6d.
+3. Apply §3.3 in its order. Items 8 and 6a are done, ftxi's pin is at v0.5.2 and both tiers have run again on those items (§3.5), the tests owed under step 2 are in, and item 7's first step and 6b are done. Next: 6d; the corpus change of §3.5, recorded when no timing runs; then item 1. After each: the copied tests, the commit tier, the pins and the bench, with the result in `docs/MEASUREMENTS.md`. Run the nightly tier before each merge.
 
-**Part b, the net.**
+**Part b, the net.** The copy check of §3.5 is in place before its first commit [NR8].
 
 4. The relation-fact source through the unchanged movegen API (§3.3 item 4), with its tests.
 5. Board records and the content cache (§8.2, §8.3), the relation and placement inputs (§7), pooling, the head and the integer pipeline (§8.4) with scalar, AVX2, AVX-512 and NEON paths, and the net file [NL5].
@@ -807,7 +835,12 @@ For the coding agent. One branch and one gate report per part; nothing trains un
 ### 14.3 Rulings and revisions
 
 - **Every gate report ends with a rulings section:** each question the phase could not settle inside the hard rules, with the options and a recommendation. Fergus rules. A gate with an open ruling has not passed, and its pull request stays open.
-- **G0 was merged with one criterion unmet and five rulings open.** They are answered in `docs/gates/G0-rulings.md`, with the evidence for every decision this revision changed.
+- **G0 was merged with one criterion unmet and five rulings open.** They are answered in `docs/gates/G0-rulings.md`, with the evidence for every decision the first revision changed.
+- **G1a's first part report ended with six rulings,** answered on 27 November 2026 in `docs/gates/G1a-rulings.md`, which records the second revision. Pull request #2 stays open until G1a passes.
+- **An ideas pass of 27 November 2026** (`docs/gates/ideas-2026-11-27.md`) read Stockfish's main branch since Stockfish 19, its trainer and the other engines in development, through their commit notes and documents. Its three rulings, given on 28 November in `docs/gates/ideas-2026-11-27-rulings.md`, make the third revision: arms NX28 to NX34, room for search-tree samples in the record [ND1], and a correction to §13.3.
+- **Two more G1a reports of 28 November 2026,** on ftxi's pin change (`docs/gates/G1a-ftxi-pin.md`) and on the tests owed (`docs/gates/G1a-tests-owed.md`), ended with seven rulings. All were answered the same day in `docs/gates/G1a-rulings-2026-11-28.md`, which records the fourth revision.
+- **Item 6b's report of 29 November 2026** (`docs/gates/G1a-item-6b.md`) ended with three rulings, answered the same day with the ideas pass's three open fixes in `docs/gates/G1a-rulings-2026-11-29.md`, which records the fifth revision.
+- **The reports on the corpus change and on item 1 of 29 November 2026** (`docs/gates/G1a-corpus.md`, `docs/gates/G1a-item-1-estimate.md`) ended with four rulings, answered the same day in `docs/gates/G1a-rulings-corpus-and-item-1.md`, which records the sixth revision.
 - **The spec and the register change only at Fergus's request,** and each revision is recorded in `docs/gates/`. Coding sessions propose changes in gate reports; they do not edit either file.
 - **1 December 2026: the licence.** GPL-3.0 to AGPL-3.0 at Fergus's request, with Temporal-5D the same day: NE5, §11 and §3.4, recorded in `docs/gates/licence-2026-12-01.md`.
 
@@ -820,7 +853,7 @@ Each arm is one change tested against v1 [P5]. There are two kinds:
 - **Screens** are input, network and data arms. Records store games (ND1), so a variant is trained on the same data and compared on held-out loss and eval cost for a few CPU-hours, as NM12 does. A screen is a filter, not a verdict: Kairos's offline measures disagreed with play three times. A variant that passes its screen still needs a gainer match (§12.3), on the wall clock if it changes speed.
 - **Matches** are search arms. They run after G3, bucketed by active timelines [NM8].
 
-Screens run in this order: NX4 (inside NM12), NX23, NX24, NX15, NX19, NX25, NX13, NX26, NX12, NX11, NX17, NX20, NX3, NX14, NX10, NX5, NX27. G2 requires the first four; the rest follow as data and time allow. Matches run in this order: NX1, NX22, NX21, NX18, NX7, NX9, NX6, NX8. Both orders follow expected gain, with Kairos's results as priors.
+Screens run in this order: NX4 (inside NM12), NX23, NX24, NX15, NX19, NX28, NX25, NX13, NX26, NX12, NX11, NX17, NX20, NX3, NX14, NX29, NX10, NX5, NX32, NX27, NX30. G2 requires the first four; the rest follow as data and time allow. NX31 and NX33 sit outside that order, at G4. Matches run in this order: NX1, NX22, NX21, NX18, NX34, NX7, NX9, NX6, NX8. Both orders follow expected gain, with Kairos's results as priors.
 
 | ID | Arm | Changes | Kind | Why |
 | --- | --- | --- | --- | --- |
@@ -836,8 +869,8 @@ Screens run in this order: NX4 (inside NM12), NX23, NX24, NX15, NX19, NX25, NX13
 | NX10 | Attention over head boards: a learned bias by ΔL class, ΔT class and role pair, then a position-dependent mix of several bias tables | NN5 | Screen | Links between boards beyond direct attacks. Needs an integer softmax [NN11] |
 | NX11 | Widths: relations 64 or 256, pieces 512, embedding 64 | NN1–NN3 | Screen | Size against speed |
 | NX12 | Full victim squares across boards | NI4 | Screen | Finer than 2×2 zones |
-| NX13 | The attacker's square in the relation index, same-board rows first | NI4 | Screen | Stockfish's threat inputs index both squares |
-| NX14 | King buckets for piece features; a board with no king of a colour, or several, takes its own bucket | NI2 | Screen | Stockfish and YaneuraOu index pieces by king square |
+| NX13 | The attacker's square in the relation index, same-board rows first | NI4 | Screen | Stockfish's threat inputs index both squares. With both squares indexed, a same-board row whose attacker's geometry lies inside its victim's repeats the reverse row and is dropped. |
+| NX14 | King buckets for piece features; a board with no king of a colour, or several, takes its own bucket; or buckets also split by whether the enemy has a queen on the board (run with NX29) | NI2 | Screen | Stockfish and YaneuraOu index pieces by king square |
 | NX15 | Squared clipped ReLU, or pairwise products, instead of clipped ReLU | NN2, NN3, NN6 | Screen | Standard in chess NNUE |
 | NX16 | WDL head | NN6 | Retired | Draws are 0.25% of Kairos's games and 2 of 761 human games: a draw output has nothing to learn |
 | NX17 | Signed ΔL | NI5 | Screen | Whether the victim sits on your timelines or theirs |
@@ -851,6 +884,13 @@ Screens run in this order: NX4 (inside NM12), NX23, NX24, NX15, NX19, NX25, NX13
 | NX25 | Branch priority as two inputs to the head: whether each side's next timeline would be active | NI8 | Screen | Players price a timeline of branching credit at about a queen |
 | NX26 | Cross-timeline attack rows split by whether the capture would branch | NI4 | Screen | A capture onto a history board creates a timeline; one onto another head does not |
 | NX27 | Sample weights by search surprise: at most half the weight, capped, each game keeping its total | ND11 | Screen | KataGo for its policy target; Lc0 by the gap between search and net value |
+| NX28 | A second output-stack key beside the active-timeline count: which sides have a queen on a head board, or a three-way piece-count class; or either key on the head's later layers only | NN7 | Screen | Stockfish went from 8 stacks to 192 classes in October and November 2026 and reroutes the rare ones. Fractal's one key leaves most human positions in two stacks. Free at evaluation |
+| NX29 | Piece rows in 8 bits | NN1, NN11 | Screen | Stockfish stores every input row in 8 bits since October 2026. Run with NX14, whose buckets multiply the piece table |
+| NX30 | Facing pawns on relation rows of their own: a pawn whose forward step, along its rank or across timelines, is blocked by a pawn of either colour | NI3, NI8 | Screen | These rows passed Stockfish's gain tests at both time controls in April 2026. No 5D evidence that pawn structure matters. §7.5 excludes pawn-structure terms [NI8]. Adopting the arm needs a ruling that facing-pawn rows, rule facts read like relations, are not one |
+| NX31 | Search-tree samples: turn starts from the search's principal variations, stored as the lines that reach them and trained on score alone | ND1, ND10 | Screen | Positions per result are the scarce input (§9.5). Stockfish's trainer takes such samples since November 2026. Runs at G4, on data recorded from gen 2 |
+| NX32 | Decided positions thinned at load: beyond ±2.5 K a position is kept three times in ten | ND6 | Screen | Stockfish's trainer, November 2026. Needs no new data |
+| NX33 | A wider teacher behind the scores: stored positions re-searched with a net several times wider than the playing net | ND5, ND9 | Screen | Stockfish 19 relabelled its data once with a stronger net; Viridithas distils from a large teacher. Fractal's own net and data [NF5], and the teacher never ships [NF2]. Runs at G4 |
+| NX34 | Quiet order from the relation scan: a quiet move of a piece an enemy relation reaches, by a lower-valued attacker or undefended, scores above history | NT4 | Match | The scan runs at the node (§6.1); the board record would also keep, per colour, the squares the other side's relations reach, the lowest attacker on each, and the squares its own relations defend (§8.2). Stockfish orders quiet moves by its attack maps |
 
 ### 15.2 Refusals
 
@@ -867,5 +907,5 @@ Screens run in this order: NX4 (inside NM12), NX23, NX24, NX15, NX19, NX25, NX13
 | NF9 | GPU inference | CPU only [NS1] |
 | NF10 | Any dependency of the engine's build, or of the running engine, on Temporal-5D, Kairos or an oracle | NS2. The harness's pinned checkouts are test fixtures (§3.5) |
 | NF11 | Copying Temporal-5D code built for the transformer or MCTS | NS3 |
-| NF12 | Copying or porting code from Kairos, Stockfish, Lc0, KataGo, dlshogi, YaneuraOu or the oracles into the engine, its tools or its trainer | Ideas only. The harness's own test drivers keep the notices they came with (§3.5) |
+| NF12 | Code from Kairos, Stockfish, Lc0, KataGo, dlshogi, YaneuraOu or the oracles in the engine, its tools, its tests or its trainer, copied or ported | Ideas only: retyping another engine's logic, or pasting it with the names changed, is copying. The harness's own test drivers keep the notices they came with, and two copy checks police the rule (§3.5) |
 | NF13 | Exact per-move legality in the search loop | It has taken up to 200 s for one position at 600 boards. A turn is legal because the generator yielded it, the detector returned it, or it was replayed whole and passed the submission test |

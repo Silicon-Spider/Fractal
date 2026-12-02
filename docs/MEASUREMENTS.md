@@ -273,3 +273,293 @@ Notes:
 - `fractal-legality --verify`, 2.3 s: 22,761 positions; 604,020 comparisons of the set scan with the line scan, 3,198 of them with a capture; 3,184 positions in check; 256,488 generated turns replayed through the state machine; 597 positions with no turn, 596 checkmate and 1 stalemate by the detector; none undecided within 2,000,000 nodes; 0 differences. The engine as copied gives the same line, figure for figure.
 - The copied tests: 366 pass, 3 skipped, 21 s. Fractal's own: 8 pass, 1.3 s.
 - The harness: `selftest` 687 run, 5 skipped (4 need Kairos built, which it never is; 1 needs symlinks), 466 s; `gate --tier commit` 33 s; `gate --tier nightly` 7 minutes.
+
+## 4. The turn generator's move buffers, reserved once and reused: item 7 (2026-11-28)
+
+The fourth change to copied code (spec §3.3 item 7; `docs/gates/G1a-item-7.md`), measured against the engine just before it with the same tool on the same day.
+
+- **Machine:** the desktop of entry 1. **It was not quiet.** Two jobs of other projects were running on about six of its 24 logical processors, and the counter of entry 1 read 33% busy just before the runs. One thread, pinned, priority above normal.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commit:** *before* is `8e82eb3`, whose engine is entry 3's state C. *After* is the commit that adds this entry. The two binaries differ only in `engine/src/hypercuboid.cpp`.
+- **Commands:**
+
+  ```
+  fractal-legality --records build/t0db --passes 5 --json FILE        (each binary, twice, in the order before, after, before, after)
+  python -I tools/bench/legality_table.py LABEL=FILE ...
+  fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+  fractal-legality --records build/t0db --verify
+  ```
+
+- **What changed.** The generator lists its candidate moves in one buffer that it keeps, reserved once at 256 moves, and realisation's pseudo-legality test reuses that buffer. The move table and each axis's values are reserved from the candidate list before they are filled. The sequence a point's realisation plays is a member, cleared for each point.
+
+Nanoseconds per position, with heap allocations per position in brackets, as in entry 3.
+
+| Under 50 boards (19,410 positions) | Before, run 1 | After, run 1 | Before, run 2 | After, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| build | 6,022 (36.9) | 5,241 (18.2) | 5,677 (36.9) | 5,486 (18.2) |
+| first | 12,876 (95.2) | 11,105 (72.2) | 11,602 (95.2) | 11,712 (72.2) |
+| K turns | 30,564 (318.2) | 29,928 (286.4) | 31,101 (318.2) | 29,786 (286.4) |
+| First turn after the build | 6,854 (58.3) | 5,863 (53.9) | 5,925 (58.3) | 6,227 (53.9) |
+| Each further turn | 2,668 (33.6) | 2,839 (32.3) | 2,941 (33.6) | 2,726 (32.3) |
+
+| 50-99 boards (3,162 positions) | Before, run 1 | After, run 1 | Before, run 2 | After, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| build | 9,595 (47.6) | 9,297 (25.6) | 10,204 (47.6) | 9,172 (25.6) |
+| first | 27,399 (182.9) | 26,722 (154.7) | 27,479 (182.9) | 27,664 (154.7) |
+| K turns | 80,279 (736.0) | 81,151 (697.9) | 80,737 (736.0) | 82,018 (697.9) |
+| Each further turn | 8,454 (88.4) | 8,702 (86.9) | 8,515 (88.4) | 8,690 (86.9) |
+
+| 100-199 boards (189 positions) | Before, run 1 | After, run 1 | Before, run 2 | After, run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| build | 14,673 (65.6) | 13,831 (38.9) | 14,395 (65.6) | 13,847 (38.9) |
+| first | 45,359 (275.8) | 44,231 (241.8) | 44,107 (275.8) | 45,537 (241.8) |
+| K turns | 144,835 (1,111.3) | 145,533 (1,064.2) | 141,676 (1,111.3) | 144,547 (1,064.2) |
+| Each further turn | 15,589 (130.9) | 15,876 (128.9) | 15,291 (130.9) | 15,516 (128.9) |
+
+Notes:
+
+- **The allocation counts are exact,** and the same in both runs: they are the program's own count and do not depend on the machine. Under 50 boards construction goes from 36.88 to 18.24 allocations, and a node that builds a generator and takes eight turns from 318.16 to 286.36. Against the engine as copied that is 181 to 18.24 and 519 to 286.36. The targets are 18 and 51.
+- **The times are not a clean measurement,** because of the load. What they support: construction is faster, by 3% to 13% in every pair of runs; the whole node under 50 boards is 2% to 4% faster; and at 50 boards and more the node reads 0.5% to 2% slower in all four pairs. That is inside the spread between runs here, but it has the same sign each time, so it is not settled. The before runs here read 8% to 10% above entry 3's column C on *K turns* under 50 boards, which is the load. The runs are to be repeated when the machine is quiet, and the result appended here.
+- **The generator did the same work:** the same nodes and the same points judged per bucket in all four runs, and no successor failed the scan.
+- **Before, by another reading:** the before binary's counts are entry 3's column C to the last digit (36.9, 95.2 and 318.2 under 50 boards).
+
+Checks:
+
+- `fractal-legality --ceilings`: build 18.24 against a ceiling of 19, *K turns* 286.36 against 290. Run on the engine before the change, it fails on both (36.88 and 318.16).
+- `fractal-legality --verify`, with the default eight turns: 22,761 positions; 435,884 comparisons of the set scan with the line scan, 3,195 of them with a capture; 3,184 positions in check; 172,420 generated turns replayed through the state machine; 597 positions with no turn, 596 checkmate and 1 stalemate; no difference.
+- The copied tests: 366 pass, 3 skipped. Fractal's own: 23 pass. The pins of `tests/test_legality.cpp` did not move.
+
+### Entry 4 again, on a quiet machine (2026-11-29)
+
+The same two binaries, the next morning. The machine was quiet: the counter read 1.8% busy just before the runs, and no other project's job was running. Three pairs, alternating before and after, nine passes each.
+
+```
+fractal-legality --records build/t0db --passes 9 --json FILE        (each binary, three times, in the order before, after, ...)
+```
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 5,145 (36.9) | 4,654 (18.2) | 5,111 (36.9) | 4,685 (18.2) | 5,182 (36.9) | 4,627 (18.2) |
+| first | 10,510 (95.2) | 9,690 (72.2) | 10,530 (95.2) | 9,688 (72.2) | 10,514 (95.2) | 9,747 (72.2) |
+| K turns | 27,665 (318.2) | 26,462 (286.4) | 27,707 (318.2) | 26,505 (286.4) | 27,663 (318.2) | 26,456 (286.4) |
+| Each further turn | 2,588 (33.6) | 2,530 (32.3) | 2,591 (33.6) | 2,537 (32.3) | 2,587 (33.6) | 2,520 (32.3) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 8,381 (47.6) | 7,686 (25.6) | 8,347 (47.6) | 7,732 (25.6) | 8,381 (47.6) | 7,747 (25.6) |
+| first | 24,870 (182.9) | 23,789 (154.7) | 24,886 (182.9) | 23,914 (154.7) | 24,642 (182.9) | 23,717 (154.7) |
+| K turns | 73,630 (736.0) | 72,356 (697.9) | 73,517 (736.0) | 72,335 (697.9) | 73,342 (736.0) | 72,414 (697.9) |
+| Each further turn | 7,795 (88.4) | 7,765 (86.9) | 7,775 (88.4) | 7,741 (86.9) | 7,786 (88.4) | 7,785 (86.9) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 13,313 (65.6) | 12,842 (38.9) | 13,326 (65.6) | 12,777 (38.9) | 13,358 (65.6) | 12,697 (38.9) |
+| first | 40,908 (275.8) | 39,531 (241.8) | 41,003 (275.8) | 39,814 (241.8) | 40,973 (275.8) | 41,751 (241.8) |
+| K turns | 133,620 (1,111.3) | 130,710 (1,064.2) | 132,276 (1,111.3) | 131,494 (1,064.2) | 133,360 (1,111.3) | 130,461 (1,064.2) |
+| Each further turn | 14,530 (130.9) | 14,289 (128.9) | 14,304 (130.9) | 14,368 (128.9) | 14,479 (130.9) | 13,902 (128.9) |
+
+- **The change is faster in every bucket.** Taking the middle run of each binary, under 50 boards construction goes from 5.15 to 4.65 µs (−10%), and the eight-turn node from 27.67 to 26.46 µs (−4.3%). At 50 to 99 boards they go from 8.38 to 7.73 µs and from 73.5 to 72.4 µs (−1.6%). At 100 to 199 boards they go from 13.33 to 12.78 µs and from 133.4 to 130.7 µs (−2.0%).
+- **The three runs of each binary agree within 1% on every generator row under 50 boards,** and within 1.5% at 50 to 99 boards. The 189 positions of 100 to 199 boards spread more, as one would expect of so few; one *after* run's *first* row there reads above the *before* runs.
+- **The slower reading at 50 boards and more in the first runs was the load.** Here the eight-turn node is faster there in all three pairs.
+- **Against entry 3,** the before binary reads 2% below its column C under 50 boards (27,665 against 28,268 for *K turns*): entry 3's machine was 10.5% busy.
+
+## 5. The turn generator's working memory: item 6b (2026-11-29)
+
+Item 6b of spec §3.3, in steps; each step is measured against the one before with the same tool on the same day. This entry is added to as the steps land.
+
+- **Machine:** the desktop of entry 1, quiet: the counter read 3.1% busy just before the runs, and no other project's job was running. One thread, pinned, priority above normal.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commands:**
+
+  ```
+  fractal-legality --records build/t0db --passes 9 --json FILE        (each binary, three times, alternating)
+  python -I tools/bench/legality_table.py LABEL=FILE ...
+  fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+  fractal-legality --records build/t0db --verify
+  ```
+
+### Step 1: bit sets and boxes held inline
+
+*Before* is `193b311`, whose engine is entry 4's *after*. *After* is the commit that adds this section. The search's bit sets (one axis's subset of values) and boxes (a subset per axis) hold up to four and eight 64-bit words inside the object, where they were `std::vector`s (`engine/src/small_words.hpp`). Nothing else changed.
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 4,587 (18.2) | 4,565 (16.0) | 4,573 (18.2) | 4,574 (16.0) | 4,608 (18.2) | 4,568 (16.0) |
+| first | 9,740 (72.2) | 9,535 (57.8) | 9,730 (72.2) | 9,511 (57.8) | 9,808 (72.2) | 9,514 (57.8) |
+| K turns | 26,814 (286.4) | 25,669 (210.7) | 26,770 (286.4) | 25,640 (210.7) | 26,850 (286.4) | 25,585 (210.7) |
+| Each further turn | 2,575 (32.3) | 2,434 (23.1) | 2,570 (32.3) | 2,433 (23.1) | 2,571 (32.3) | 2,424 (23.1) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 7,696 (25.6) | 7,688 (22.6) | 7,651 (25.6) | 7,630 (22.6) | 7,704 (25.6) | 7,707 (22.6) |
+| first | 23,662 (154.7) | 23,122 (112.0) | 23,694 (154.7) | 23,141 (112.0) | 23,747 (154.7) | 22,982 (112.0) |
+| K turns | 72,310 (697.9) | 67,737 (445.6) | 72,338 (697.9) | 67,802 (445.6) | 72,349 (697.9) | 67,799 (445.6) |
+| Each further turn | 7,778 (86.9) | 7,133 (53.3) | 7,777 (86.9) | 7,140 (53.3) | 7,770 (86.9) | 7,165 (53.3) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 12,678 (38.9) | 12,691 (34.6) | 12,614 (38.9) | 12,731 (34.6) | 12,698 (38.9) | 12,798 (34.6) |
+| first | 39,882 (241.8) | 38,546 (177.9) | 39,946 (241.8) | 38,414 (177.9) | 39,851 (241.8) | 38,650 (177.9) |
+| K turns | 130,619 (1,064.2) | 123,475 (722.1) | 129,897 (1,064.2) | 122,617 (722.1) | 129,245 (1,064.2) | 124,305 (722.1) |
+| Each further turn | 14,220 (128.9) | 13,310 (85.3) | 14,097 (128.9) | 13,196 (85.3) | 14,009 (128.9) | 13,424 (85.3) |
+
+- **Allocations,** under 50 boards: construction 18.24 → 15.99, the eight-turn node 286.36 → 210.69. At 50 to 99 boards the node goes from 697.94 to 445.59, and at 100 to 199 from 1,064.16 to 722.06.
+- **Time:** the eight-turn node is 4.3% faster under 50 boards, 6.3% at 50 to 99 and 5.5% at 100 to 199, in all three pairs. Construction is unchanged within the spread.
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+- **Checks:** both pins of `tests/test_legality.cpp` hold. The copied tests pass (366, 3 skipped), and Fractal's own (24, with the new type's test). `fractal-legality --verify` agrees on all 22,761 turn starts. `harness.py verify` is ok and the commit tier passes, 0 declined. The ceilings are lowered to 17 and 215.
+
+### Step 2: the search's working memory kept for the generator's life
+
+*Before* is step 1's commit, `e51fd6f`. *After* is the commit that adds this section. The working memory of a best-first step (its point, region and remainder), of a judgement (the orders' region), of a realisation (the plan of a point and its flags) and of the abstract check (its lists, and its options and memo key per depth of its recursion) is kept in the generator and cleared where each local it replaces was made. A plain move's one or two axes are held inline in the plan. The machine read 7.6% busy just before the runs.
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 4,656 (16.0) | 4,698 (16.0) | 4,646 (16.0) | 4,634 (16.0) | 4,673 (16.0) | 4,686 (16.0) |
+| first | 9,683 (57.8) | 9,790 (57.3) | 9,656 (57.8) | 9,694 (57.3) | 9,622 (57.8) | 9,717 (57.3) |
+| K turns | 25,997 (210.7) | 24,795 (144.2) | 25,997 (210.7) | 24,538 (144.2) | 26,072 (210.7) | 24,179 (144.2) |
+| Each further turn | 2,461 (23.1) | 2,263 (13.1) | 2,465 (23.1) | 2,239 (13.1) | 2,481 (23.1) | 2,181 (13.1) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 8,010 (22.6) | 8,194 (22.6) | 7,662 (22.6) | 7,657 (22.6) | 8,167 (22.6) | 7,670 (22.6) |
+| first | 23,873 (112.0) | 23,238 (91.6) | 23,620 (112.0) | 23,164 (91.6) | 23,906 (112.0) | 22,728 (91.6) |
+| K turns | 68,096 (445.6) | 62,729 (221.7) | 68,874 (445.6) | 63,048 (221.7) | 68,535 (445.6) | 61,718 (221.7) |
+| Each further turn | 7,070 (53.3) | 6,314 (20.8) | 7,235 (53.3) | 6,376 (20.8) | 7,135 (53.3) | 6,234 (20.8) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 12,933 (34.6) | 12,678 (34.6) | 13,088 (34.6) | 12,739 (34.6) | 13,221 (34.6) | 12,663 (34.6) |
+| first | 38,966 (177.9) | 38,979 (152.1) | 39,468 (177.9) | 38,740 (152.1) | 39,612 (177.9) | 38,677 (152.1) |
+| K turns | 126,127 (722.1) | 117,900 (354.3) | 125,384 (722.1) | 117,918 (354.3) | 125,212 (722.1) | 114,864 (354.3) |
+| Each further turn | 13,660 (85.3) | 12,368 (31.7) | 13,464 (85.3) | 12,409 (31.7) | 13,415 (85.3) | 11,940 (31.7) |
+
+- **Allocations,** under 50 boards: construction stays at 15.99, and the eight-turn node goes from 210.69 to 144.22. At 50 to 99 boards the node goes from 445.59 to 221.70, and at 100 to 199 from 722.06 to 354.25. Each further turn under 50 boards now costs 13.1 allocations, where the engine as copied spent 41.0.
+- **Time:** the eight-turn node is 5.6% faster under 50 boards, 8.5% at 50 to 99 and 6% at 100 to 199, taking the middle runs; every pair agrees. Construction and the first turn are unchanged within the spread.
+- **A first attempt** kept the abstract check's per-depth lists in `std::deque`s. Construction rose from 15.99 to 21.99 allocations: in this standard library an empty `std::deque` allocates when it is made. The lists are `std::vector`s, sized before the recursion to the most depths it can reach (the axes plus one).
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+- **Checks:** both pins of `tests/test_legality.cpp` hold. The copied tests pass (366, 3 skipped; with `--long`, 372), and Fractal's own (24). `fractal-legality --verify` agrees on all 22,761 turn starts with eight turns taken and with twelve. The commit tier passes, 0 declined. The ceilings are lowered to 17 and 150.
+
+### Step 3: the search's tables kept per thread
+
+*Before* is step 2's commit, `2b14874`. *After* is the commit that adds this section. The tables a search builds (its axes and their value lists, the move table, the scores) and its working memory are lent by a pool kept per thread, one set for each search that has ended on it, and given back emptied with the room they had grown to. The queue and the resume cursor are not lent: the budget counts their capacity, so a stop would otherwise depend on what ran before on the thread. The machine read 2.7% busy just before the runs.
+
+| Under 50 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 4,569 (16.0) | 4,052 (3.2) | 4,605 (16.0) | 4,032 (3.2) | 4,574 (16.0) | 4,059 (3.2) |
+| first | 9,547 (57.3) | 8,474 (23.2) | 9,553 (57.3) | 8,481 (23.2) | 9,562 (57.3) | 8,508 (23.2) |
+| K turns | 24,259 (144.2) | 22,917 (107.4) | 24,240 (144.2) | 22,912 (107.4) | 24,268 (144.2) | 22,956 (107.4) |
+| Each further turn | 2,219 (13.1) | 2,179 (12.7) | 2,215 (13.1) | 2,177 (12.7) | 2,218 (13.1) | 2,180 (12.7) |
+
+| 50-99 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 7,691 (22.6) | 6,870 (3.6) | 7,661 (22.6) | 6,838 (3.6) | 7,640 (22.6) | 6,801 (3.6) |
+| first | 22,628 (91.6) | 20,790 (43.0) | 22,672 (91.6) | 20,774 (43.0) | 22,759 (91.6) | 20,807 (43.0) |
+| K turns | 61,884 (221.7) | 60,383 (169.9) | 62,008 (221.7) | 60,263 (169.9) | 62,154 (221.7) | 60,251 (169.9) |
+| Each further turn | 6,276 (20.8) | 6,330 (20.3) | 6,289 (20.8) | 6,313 (20.3) | 6,298 (20.8) | 6,306 (20.3) |
+
+| 100-199 boards | Before | After | Before | After | Before | After |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build | 12,577 (34.6) | 11,000 (4.9) | 12,633 (34.6) | 11,040 (4.9) | 12,749 (34.6) | 11,002 (4.9) |
+| first | 38,601 (152.1) | 35,056 (81.0) | 38,686 (152.1) | 34,975 (81.0) | 38,788 (152.1) | 35,260 (81.0) |
+| K turns | 115,228 (354.3) | 112,450 (279.2) | 115,247 (354.3) | 111,843 (279.2) | 115,449 (354.3) | 112,747 (279.2) |
+| Each further turn | 12,009 (31.7) | 12,129 (31.1) | 11,998 (31.7) | 12,047 (31.1) | 12,014 (31.7) | 12,143 (31.1) |
+
+- **Allocations,** under 50 boards: construction 15.99 → 3.15, the eight-turn node 144.22 → 107.43. At 50 to 99 boards construction goes from 22.60 to 3.61 and the node from 221.70 to 169.88; at 100 to 199, from 34.57 to 4.94 and from 354.25 to 279.18. The tool measures many generators in a row on one thread, as the engine's search will make them, so the pool is warm: the figures are what a search pays once its thread has run a few. A thread's first search pays the old figure.
+- **Time:** construction is 11% to 13% faster in every bucket, and the eight-turn node 5.5% faster under 50 boards and 2.7% to 2.8% above. Each further turn is unchanged within the spread.
+- **A fault found on the way:** as first written, the spare value lists were emptied a second time when the tables went back, which destroyed them, so the axes' value lists were never reused (construction read 6.15). A planted fault, value lists handed back without being emptied, failed no test, and that showed it. Fixed, the same fault fails the generator pin and crashes the new test.
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+- **Checks:** both pins hold. A new test holds each of 41 samples' output equal three ways: alone on a new thread (fresh tables), all in order on one thread, and in reverse order on another with a second generator alive at once. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The ceilings are lowered to 5 and 112.
+
+## 6. The realised state moved into the record: item 6d (2026-11-29)
+
+Item 6d of spec §3.3, as ruled on 29 November 2026, in two steps. Heap allocations are the program's own count and do not depend on the machine. Times are added when the machine is quiet.
+
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commands:**
+
+  ```
+  fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+  fractal-legality --records build/t0db --verify                (and with --turns 12)
+  ```
+
+### Step 1: a legal realised state moved into the record
+
+*Before* is `8cb2623`, whose engine is entry 5's step 3. *After* is the commit that adds this section. When a realisation reaches a legal action, the realised state is moved into the record instead of copied. Only the realisation's visit moves: the detector's own start (`s0_`) and the naive detector, the reference, record by copy as before, and the general regime's walk, which can stand on the turn start, hands the visit a copy.
+
+| Heap allocations per position | Before | After |
+| --- | ---: | ---: |
+| Under 50 boards: build | 3.15 | 3.15 |
+| Under 50 boards: first | 23.19 | 22.15 |
+| Under 50 boards: K turns | 107.43 | 99.42 |
+| 50-99 boards: K turns | 169.88 | 161.09 |
+| 100-199 boards: K turns | 279.18 | 267.57 |
+
+- **One state copy fewer per recorded action:** 8.0 fewer allocations in the eight-turn node under 50 boards, the profile's figure for that copy.
+- **Times: not yet taken.** Two attempts on 29 November were spoiled by another project's test run, which started during them: in some runs both binaries read 30% to 40% above the others.
+- **Checks:** both pins hold. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The commit tier passes, 0 declined. The ceilings are lowered to 5 and 104.
+
+### Step 2: the record's tables reserved at its first action
+
+*Before* is step 1's commit, `407d5be`. *After* is the commit that adds this section. At its first action the record reserves its tables for 16 actions (the states, and the kept actions with their texts and results), where each grew from one. The budget counts what the record holds, not its room, so no stop moves.
+
+| Heap allocations per position | Before | After |
+| --- | ---: | ---: |
+| Under 50 boards: build | 3.15 | 3.15 |
+| Under 50 boards: first | 22.15 | 22.11 |
+| Under 50 boards: K turns | 99.42 | 87.88 |
+| 50-99 boards: K turns | 161.09 | 150.01 |
+| 100-199 boards: K turns | 267.57 | 256.16 |
+
+- **Item 6's target is met:** the eight-turn node under 50 boards is at 87.88, against 95 for item 6 (ruling of 29 November). The target of 51 is judged after item 1.
+- **More than the profile's estimate** of about 8.6, which counted the growth of three of the four tables (the states, the texts, the results). The fourth, the kept actions, grew the same way. (A state's move cannot throw, so growing the states' table moved them; it did not copy them.)
+- **Times: not yet taken,** as for step 1.
+- **Checks:** both pins hold. The copied tests pass (366; with `--long`, 372), and Fractal's own (25; with `--long`, 26). `fractal-legality --verify` agrees on all 22,761 turn starts at eight turns and at twelve. The commit tier passes, 0 declined. With the results table resized instead of reserved, the generator pin and 11 of the copied suite's turn-generator tests fail. The ceilings are lowered to 5 and 92.
+
+## 7. What the turn generator's pool keeps a thread (2026-11-29)
+
+The first condition of the ruling of 29 November on the pool of spec §3.3 item 6: measure what it keeps, with the bench tool, and record it here. Bytes are the program's own count and do not depend on the machine.
+
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commit:** the commit that adds this entry, whose engine is entry 6's step 2.
+- **Command:**
+
+  ```
+  fractal-legality --records build/t0db --pool-bytes --no-pin
+  ```
+
+- **How it measures.** The tool's `operator new` keeps each block's size in its header and counts the bytes live. Each case runs on a thread of its own, whose pool starts empty. The pool is freed when the thread ends, so what it kept is the drop in live bytes from just before the thread ends to just after it is joined, less what a thread that runs no search frees (24 bytes, its own bookkeeping).
+  - *In turn:* a generator on each turn start of the buckets named, one after another, each taking up to eight turns, as entries 4 to 6 make them. One set is kept, grown to the largest position it served.
+  - *Nested:* 64 generators alive at once, on the 64 turn starts with the most boards (130 to 186), each taking up to eight turns, then all ended, the last opened first. 64 sets are kept, each grown to its own position.
+
+| Case | Turn starts | Sets | Bytes kept |
+| --- | ---: | ---: | ---: |
+| In turn, under 50 boards | 19,410 | 1 | 136,740 |
+| In turn, through 50-99 boards | 22,572 | 1 | 206,557 |
+| In turn, all buckets | 22,761 | 1 | 228,577 |
+| Nested, the 64 largest turn starts | 64 | 64 | 2,890,374 |
+
+- **Two runs agree to the byte.**
+- **One set** holds 137 KB after the turn starts under 50 boards and 229 KB after all of them, about the figures of Fergus's review (130 KB and 220 KB).
+- **64 sets kept 2.9 MB** when each served one of the 64 largest turn starts. That is less than the review's 7.8 MB, which I read as 64 sets of about 122 KB each: a set is as large as the largest position it served, so the figure depends on each set's history. If every one of 64 sets had served the largest turn start in the database, they would keep at most 64 × 229 KB, 14.6 MB. The engine's search will bound this by the size bound and memory setting the ruling asks for (spec §3.3 item 6).
+
+### Entry 6's times (2026-11-29)
+
+The times entry 6 left owed, taken later the same day once the other project's test runs had ended. The machine read 3% busy just before the runs and 7% just after, and it was not as steady as for entry 5. In three rounds the same binary varied by up to 8% under 50 boards, more than the change measures, so the runs were repeated in five rounds, and the median of the five is reported.
+
+- **Binaries:** *after 6b* is entry 5's step 3 (`1717a8a`), *step 1* is `407d5be`, *step 2* is `eb74faa`. All three were built with the bench tool as it stood before `--pool-bytes` was added, so they measure the same way.
+- **Command:** `fractal-legality --records build/t0db --passes 9 --json FILE`, each binary five times, in the order after 6b, step 1, step 2.
+
+Nanoseconds per position, median of five runs, with the lowest and highest run in brackets:
+
+| | After 6b | Step 1 | Step 2 |
+| --- | ---: | ---: | ---: |
+| Under 50 boards: build | 4,166 (4,155-4,207) | 4,159 (4,147-4,194) | 4,171 (4,153-4,199) |
+| Under 50 boards: first | 8,588 (8,533-8,657) | 8,520 (8,494-8,560) | 8,534 (8,496-8,591) |
+| Under 50 boards: K turns | 23,933 (23,076-24,154) | 23,712 (22,988-24,274) | 23,183 (22,421-23,382) |
+| 50-99 boards: K turns | 62,511 (62,044-70,050) | 62,172 (60,675-62,828) | 62,356 (59,846-63,072) |
+| 100-199 boards: K turns | 116,726 (115,175-119,569) | 114,644 (112,790-119,147) | 114,841 (113,377-116,411) |
+
+- **Under 50 boards the eight-turn node is about 3% faster after both steps:** 23,933 to 23,183 ns. Most of it comes with step 2: each of step 2's five runs (22,421 to 23,381) is faster than four of the five runs before 6d (23,692 to 24,153; the fifth read 23,076).
+- **At 50 boards and more the difference is within the spread:** under 1% at 50 to 99 boards and 1.6% at 100 to 199.
+- **Construction and the first turn are unchanged,** as they should be: 6d changes only what is recorded.
+- **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.

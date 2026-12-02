@@ -44,7 +44,7 @@ The spec lists the modules, the 64 test files, the harness, the rulebook and t0d
 
 ## Changes since the copy
 
-Each changed file's header says so in its `state:` line. The tables give the SHA-256 of the bytes below each header now; `python tools/check_provenance.py --hash PATH` prints it.
+Each changed file's header says so in its `state:` line. The tables give the SHA-256 of the bytes below each header now, or of the whole file for a record-only one, which has no header to say so; `python tools/check_provenance.py --hash PATH` prints it.
 
 ### Before G0
 
@@ -68,9 +68,28 @@ Recorded in `docs/gates/G1a-rules-review.md`, with the tests and measurements be
 | `engine/tests/test_search.cpp` | Recovered (spec §3.6): the include of `t5d/expand.hpp` and the second half of `search_legal_moves_are_those_that_begin_a_legal_action_r1`, which calls the uncopied expansion, are removed. The other 21 tests and that test's first half are as copied. 34 lines removed. | `0f6e08c3767e35fdc8f962ceb52bf943a375535f521a4606ce96e04b2d718d7a` |
 | `engine/src/check.cpp` | Adds the set scan: `royal_capture_exists` and `in_check` are answered board by board from bitboards under the default readings of Q18 and Q19, and `in_check` reads the passed boards in place instead of building a multiverse. The copied line scan is unchanged and still answers every other entry point, and both of those under the alternatives. 362 lines added, 2 removed. | `c168c210914e851306f17a3b1938d02a676038914cd0f4c6558407f450d665f0` |
 | `engine/src/state.cpp` | Adds `detail::move_edits`, the squares a move changes on the boards it plays, and has `GameState::apply` build its new boards from it. What `apply` checks and what it builds are unchanged. | `c12507aedea65248207f9e1b91343096625b062d2c3a3158da9e87061a16354f` |
-| `engine/src/hypercuboid.cpp` | Construction reads each candidate's changes from `move_edits` instead of applying the candidate to a copy of the turn start; a node of the budget is spent per candidate as before. `j6_cycle_region` skips an axis that makes no J6 branch before allocating, and the realisation is handed its visitor by reference. | `6553ebf77a332aab389c579883b9109d14cb1aff849cba5fdd622a34135ddaee` |
-| `engine/src/search.cpp` | Counting successors, a kept action's canonical text is written when a second action reaches its state, not for every state; its bytes are counted by an estimate. `PositionSet::insert` takes its state by value. | `243cba1014489b08ec53aa9253360d8b4a7a7e1c286cd8d40f6aacc430899e46` |
-| `engine/src/search_internal.hpp` | `PositionSet::insert` takes its state by value; a comment on the late text. | `23cf3c87865e5f4f1dcaf94e224461a6ad9703f6b868f99ecf1096cd9c862660` |
+| `engine/src/hypercuboid.cpp` | Construction reads each candidate's changes from `move_edits` instead of applying the candidate to a copy of the turn start; a node of the budget is spent per candidate as before. `j6_cycle_region` skips an axis that makes no J6 branch before allocating, and the realisation is handed its visitor by reference. Item 7: the candidates are listed in the generator's one move buffer, reserved once and reused by realisation's pseudo-legality test; the move table and each axis's values are reserved from the list before they are filled; and the sequence a point's realisation plays is a member, cleared for each point. Item 6b: the bit sets and boxes of the search (`Bits`, `Box`) hold up to four and eight words inside the object, where they were `std::vector`s (`small_words.hpp`); their contents and uses are unchanged. The working memory of a best-first step (its point, region and remainder), of a judgement (the orders' region), of a realisation (the plan, with each plain move's one or two axes held inline, and its flags) and of the abstract check (its lists, and its options and memo key per depth of its recursion) is kept for the generator's life and cleared where each local it replaces was made; the best point is written into the caller's vector. The tables a search builds (its axes and their value lists, the move table, the scores) and that working memory are lent by a pool kept per thread, one set per search that has ended on it (at most 64), and given back emptied with the room they had grown to; the queue and the resume cursor are not lent, since the budget counts their capacity. Item 6d: a legal realised state is moved into the record, not copied; the visit takes the realisation's final state as the realisation's to give away, and the general regime, whose walk can stand on the turn start, gives it a copy. | `7b77b2312585c22f5568ee777b088044f49a8e00a487b94c35457a010a3c765a` |
+| `engine/src/search.cpp` | Counting successors, a kept action's canonical text is written when a second action reaches its state, not for every state; its bytes are counted by an estimate. `PositionSet::insert` takes its state by value. Item 6d: `SearchRun::record` has an overload that takes the state by move, reading what it needs of the state first; the overload by reference copies and calls it, so the naive detector records as before. At its first action the record reserves its tables for 16 actions, where each grew from one. | `64455d8ccafa3300ee8bc0244227903293a5867660ca94c097505b5115e49142` |
+| `engine/src/search_internal.hpp` | `PositionSet::insert` takes its state by value; a comment on the late text. Item 6d: the declaration of `record`'s overload by move. | `ffd961d0ca9bc58cc0437cb20baa9c4eacc1a17b34b17a3e73382108ca497974` |
+
+### The ftxi pin change (G1a ruling 2)
+
+Recorded in `docs/gates/G1a-ftxi-pin.md`. ftxi moved from v0.4.10 to v0.5.2 by `CONTRIBUTING.md`'s procedure, as a change of its own. Nothing outside `oracles/` changed with it but this file. For a record-only file the hash is of the whole file.
+
+| File | Change | SHA-256 now |
+| --- | --- | --- |
+| `oracles/oracles.lock.toml` | ftxi's `commit`, `tree`, `ref` and `committed` are v0.5.2's (`e6cf824`). Its first note is rewritten for the new pin, and a note is added on the 795 games under its `test/pgn/online`. | `c25f66c9f29956da9f99adf8f5039dcb1c7b3c5a8c85c431edb847f56d1c70ca` |
+| `oracles/drivers/ftxi/ftxi_driver.cpp` | Built against v0.5.2's interface. An action is applied and submitted as the oracle's own replay tool does it at that tag, with the oracle's test for an exposed royal in place of the driver's own. Turns are read through its `turn` class, and a board is asked for at the record's board size. The adapted part follows `tools/position_tools.cpp` at v0.5.2, under the same licence notice. | `1a947155ae64e9d154c7b489f2c3ae1d6533a01366175b5d8d30b54da815115e` |
+| `oracles/known-divergences.toml` | 151 ftxi entries removed that both gate tiers reported as no longer occurring. The ten that still occur carry the new pin. KD-0171 and KD-0172 added: ftxi's set-up of Standard - Half Reflected. A paragraph of the preamble records all of it. | `6b0359c7a8277a0486fd471e829d0300518cdd1dbf8349577ad16459a4665625` |
+| `oracles/golden/ftxi.json` | Recorded again at the new pin by `golden --write --repeat 2 --jobs 8 --source ftxi --source ftxi:naive`. | `f8ab19f820633564a116d555f9694fe0b1536ce0aac121f63c892cbb18840836` |
+| `oracles/golden/ftxi.cost.json` | Written by the same recording. | `686ae4fcfae138df4b75eba7ce52f7b2c649f50c71d7593ca513372d9f12aad7` |
+| `oracles/golden/ftxi-naive.json` | Written by the same recording. | `e4fe96598066285aac69a58804dc7fb9c749b6146a8df9a76ab8d24677838d17` |
+| `oracles/golden/ftxi-naive.cost.json` | Written by the same recording. | `0c30d911169b6de74d74f5721c093a03f9134ead865c9874e750f05cc60454cc` |
+| `oracles/golden/calibration.json` | The calibration probe, whose source is `ftxi:naive`, timed again by the same recording. | `6d45c293adbf3651bca0f4f5c8057a45c6cd21925473f8904f33df9203e2d505` |
+| `oracles/golden/MANIFEST` | Written by the same recording. | `129ee87cfa8aaefce3f4fbe20d1c87ae32b825f7ed11ed804ea48f5924cb447f` |
+| `oracles/DISAGREEMENTS.md` | Rendered again from the golden files by the same recording. | `f3e63e4abe49ecd80c0a32acd1663f6eae4e95dcbdc955bfb9fbc4589c5b58a3` |
+| `oracles/README.md` | Three passages follow the pin: what "accepted" means for ftxi, now that its own tools test royal exposure; the check disagreement between ftxi and Chess in 5D, gone since v0.5.2; and the upstream drafts for the retired entries. | `ddbfac14b76bb27594b16752912efe8bd794384e6ff0a454fd2d3625576af17d` |
+| `oracles/tests/test_repository.py` | `test_every_check_disagreement_is_at_an_optional_timeline` asserted that ftxi and Chess in 5D disagree on check, and failed with "update oracles/README.md" once they no longer did. It is replaced by `test_ftxi_and_chessin5d_give_the_same_check_verdicts`, which holds the manual's new statement: no disagreement at the positions where both give a verdict, and more than 500 such positions. The two imports only the old test used are removed. | `9de59fb0796c452598969c1a00932f8f2fac11579333b294aafa9f307a527952` |
 
 ## Fractal's own files
 
@@ -79,6 +98,7 @@ Files in directories that hold copied files, written for Fractal and not copied 
 | File | What it is |
 | --- | --- |
 | `engine/src/move_edits.hpp` | The internal header of `detail::move_edits`, shared by `state.cpp` and `hypercuboid.cpp`. |
+| `engine/src/small_words.hpp` | The run of words the turn generator keeps its bit sets and boxes in, inside the object up to a fixed size (spec §3.3 item 6b). Tested by `tests/test_small_words.cpp`. |
 
 ## Licences
 
@@ -87,6 +107,7 @@ Files in directories that hold copied files, written for Fractal and not copied 
 - t0database: MIT. The licence, `data/t0database/LICENSE`, stays with the data.
 - `oracles/drivers/ftxi/ftxi_driver.cpp` adapts code from ftxi's `tools/position_tools.cpp` under the BSD 2-Clause licence. The notice is inside the file. It stays as a test-only program the engine never links (G0's ruling 2, `docs/gates/G0-rulings.md`).
 - `AGENTS.md`, `CONTRIBUTING.md` and `.github/CODEOWNERS` restate Temporal-5D's rules and procedures for the oracle harness in Fractal's terms. They are written for Fractal, not copied.
+- `.claude/settings.json` holds the eleven deny rules of Temporal-5D's `.claude/settings.json` at the pin (force-pushes, and three GitHub tools that write files without a pull request), and Fractal's own rules after them: `gh pr merge --admin`, and `gh api` writes to branch protection and rulesets (G1a ruling 6). Nothing else in that file came across: its hooks, status line and allow list belong to Temporal-5D's tooling.
 
 ## Copied files
 
@@ -324,7 +345,7 @@ The copied harness checks that this block matches its lock file and corpus manif
 
 | Id | Upstream | Pinned commit | Licence | Role | CI tier |
 |---|---|---|---|---|---|
-| `ftxi` | [ftxi/5dchess_engine](https://github.com/ftxi/5dchess_engine) | `2ea9f1b82880f08faa9400d1ac20b20102604187` (v0.4.10, 2026-09-15) | BSD-2-Clause | oracle | commit |
+| `ftxi` | [ftxi/5dchess_engine](https://github.com/ftxi/5dchess_engine) | `e6cf82403c3580ebad4b385f24d610a87438d322` (v0.5.2, 2026-10-20) | BSD-2-Clause | oracle | commit |
 | `cwmtt` | [penteract/cwmtt](https://github.com/penteract/cwmtt) | `9632e9969dd455c6e3d6c27c57c1936c251d7e97` (master, 2026-05-18) | GPL-3.0 (LICENSE file); cwmtt.cabal declares BSD3 - treated as GPL-3.0 until upstream resolves the conflict | oracle | nightly |
 | `chessin5d` | [5d-chess/5d-chess-js](https://gitlab.com/5d-chess/5d-chess-js.git) | `ee403c80e8c132fc4d168f5b99ddd9b8fe5cc17b` (master, 2022-06-15) | AGPL-3.0-or-later | oracle | nightly |
 | `kairos` | [FirePlank/5d-chess-engine](https://github.com/FirePlank/5d-chess-engine) | `8bfea4a6e8d1cec2cc27cafa387b1bd78c0c94e0` (main, 2026-10-23) | GPL-3.0-only (LICENSE file: GitHub's GPL-3.0 template text; Cargo.toml: GPL-3.0-only); NOTICE: parts derived from ftxi/5dchess_engine under BSD-2-Clause | oracle | nightly |
@@ -336,7 +357,8 @@ The copied harness checks that this block matches its lock file and corpus manif
 - **How it is used:** Built from an export of the pinned commit. Queried through oracles/drivers/ftxi (links its core library; part of that driver is adapted from its tools/position_tools.cpp and carries its licence notice) and cross-checked against its stock 5dtools CLI.
 - **Where:** `oracles/third_party/ftxi` (submodule `oracle-ftxi`)
 - **Licence file:** `LICENSE`, SHA-256 `c36ba7d9587abbf62264a9e096f35b9c9c57805e6a4ae169cfe6e03de5b79e5f`
-- Pinned at the latest release tag rather than main: the eight commits after v0.4.10 rework the hypercuboid hot path and have not been released.
+- Pinned at the release tag v0.5.2 (Fractal G1a ruling 2, 2026-11-27), for three rules fixes after v0.4.10: 18df77d (pawn and brawn moves for Black), f66c4ee (which boards the check test passes) and 52469a2 (royal safety at submission, now inside the oracle's own submit). Its main branch was 25 commits further on that day, at 664277d.
+- v0.5.2 adds test/pgn/online: 795 games, 739 of them t0database's (MIT) and 56 from a collection whose README states no licence. None is in the corpus.
 - Its own submodules (extern/pybind11, extern/client) are not needed and are never initialised; extern/client is declared with an SSH URL, so never update submodules recursively.
 - Its test/pgn/README.txt lists twelve of its sixteen test records as taken from cwmtt, under the GPL-3.0. A thirteenth (100timelines) is cwmtt's 100_timelines again under another name, and is left out of the corpus; the other three are its own. All are read in place through the corpus manifest, never copied.
 - At the pin a coordinate packs into 32 bits: 12 for the timeline, 12 for the turn, 4 each for rank and file (src/misc/vec4.h), so timelines and turns each span -2048..2047. The register's 'its 8-bit coordinate packing' (H24) describes an earlier tree.
