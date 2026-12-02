@@ -1,0 +1,195 @@
+# The engines tools/copy_check.py holds this repository against (decision NR8, spec 3.5), each at
+# a pinned commit. The tool fetches them into a cache outside the repository and is the only
+# reader of that cache: nobody opens these sources to write Fractal's code.
+#
+# The engines the oracle harness pins are not here: its own copy check covers them, and this
+# file may not name them (the boundary).
+#
+# Two kinds of pin:
+#   * the engines NR8 names, at a recent commit, and Temporal-5D at the commit of the copy;
+#   * every commit a reading pass opened ("Any commit a reading pass opens is checked too",
+#     G1a ruling 4): the head of each project a pass read, as its note in docs/gates/ records it.
+#     Several commits of one engine carry the same `engine`, so that what they share stays that
+#     engine's and is not taken for common ground.
+# A pin is added or moved on purpose, with the reason in a gate report: when a reading pass opens
+# a commit, or when a newer commit of an engine is wanted.
+
+[match]
+lines = 6        # consecutive lines of logic, compared without comments or spacing
+long_line = 100  # one line of logic this long, the spaces between its tokens not counted
+tokens = 60      # a run of tokens with every identifier ignored
+line_width = 12  # a line with fewer characters than this is not logic
+distinct = 40    # a run of tokens with fewer different four-token sequences than this only repeats itself
+
+# ---- the engines NR8 names -----------------------------------------------------------------
+
+[[source]]
+name = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "96b1f64ec4b4bf725e6e5443fe99d14bac003f81"
+licence = "GPL-3.0"
+note = "its default branch on 2 December 2026 (tag stockfish-dev-20261130-96b1f64e)"
+
+[[source]]
+name = "yaneuraou"
+url = "https://github.com/yaneurao/YaneuraOu"
+commit = "550a822a8e87ea893f4e78fc40d8f0cd5aefa80e"
+licence = "GPL-3.0"
+note = "its default branch on 2 December 2026"
+
+[[source]]
+name = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "fd41ee6be74fb8715b60ac5cc34082d650cb856e"
+licence = "GPL-3.0"
+note = "its default branch on 2 December 2026, and the head the ideas pass of 27 November read"
+
+[[source]]
+name = "katago"
+url = "https://github.com/lightvector/KataGo"
+commit = "1adb34313ebc1305bdee2c6ff807474819b8febf"
+licence = "MIT, with other notices in its tree"
+note = "its default branch on 2 December 2026"
+
+[[source]]
+name = "dlshogi"
+url = "https://github.com/TadaoYamaoka/DeepLearningShogi"
+commit = "11ef1162a736b79e7c02f9d0688d0fc2427552ce"
+licence = "GPL-3.0"
+note = "its default branch on 2 December 2026"
+
+# Temporal-5D at the commit Fractal copied from (PROVENANCE.md, "Source": cited there by its
+# id before the history was rewritten, c8a9c49; the tree is the same). Only the files
+# PROVENANCE.md does not list as copied are held against the repository: the parts spec 3.2
+# leaves out. In a file that was copied, only what Fractal changed is compared with them.
+[[source]]
+name = "temporal-5d"
+url = "https://github.com/Silicon-Spider/temporal-5d"
+commit = "03eca7a28e0ee54e9c576cbec984eec9437000a4"
+tree = "ce35e1e57556add8c6cb550a1a08f9128247538a"
+licence = "GPL-3.0, by Fractal's author"
+note = "the pin of the copy"
+uncopied_only = true
+
+# ---- what the ideas pass of 27 November 2026 read (docs/gates/ideas-2026-11-27.md) ---------
+# It read commit notes, release notes and documents, and opened no engine source file. The head
+# of each project when it read is pinned all the same.
+
+[[source]]
+name = "stockfish-2026-11-26"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "88337401b7a4d5724611cd1ac32bdacf9e778ebd"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "nnue-pytorch"
+url = "https://github.com/official-stockfish/nnue-pytorch"
+commit = "0a71e649bdcccee5fab0cfb51ea08a34c8776ec4"
+licence = "GPL-3.0"
+note = "Stockfish's trainer: the head the ideas pass of 27 November read"
+
+[[source]]
+name = "yaneuraou-2026-11-27"
+engine = "yaneuraou"
+url = "https://github.com/yaneurao/YaneuraOu"
+commit = "26687082fadffca71b964aec3b30461d84dafe77"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "dlshogi-2026-11-23"
+engine = "dlshogi"
+url = "https://github.com/TadaoYamaoka/DeepLearningShogi"
+commit = "1535960daa07d21de2ecdfb63f68354230c26988"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "katago-2026-11-27"
+engine = "katago"
+url = "https://github.com/lightvector/KataGo"
+commit = "864d4448d89141faae3625317779dbe76849f025"
+licence = "MIT, with other notices in its tree"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "bullet"
+url = "https://github.com/jw1912/bullet"
+commit = "5d70177680437b7c0ddf958bd4722d95afa78b0c"
+licence = "MIT"
+note = "a trainer: the head the ideas pass of 27 November read"
+
+[[source]]
+name = "viridithas"
+url = "https://github.com/cosmobobak/viridithas"
+commit = "495d5d65267fc553bfc4a044886e8691fc7a1b54"
+licence = "AGPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "plentychess"
+url = "https://github.com/Yoshie2000/PlentyChess"
+commit = "fb2e2b2bb34d49dc934c85e14d05828429c0534d"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "reckless"
+url = "https://github.com/codedeliveryservice/Reckless"
+commit = "8d7d1dd88eef69182b16fc10cfda0fc1daabac75"
+licence = "AGPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "stormphrax"
+url = "https://github.com/Ciekce/Stormphrax"
+commit = "2b33a5c91cbf7ff30ae2a7b6cebfbb14e6846269"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+[[source]]
+name = "pawnocchio"
+url = "https://github.com/JonathanHallstrom/pawnocchio"
+commit = "bd860905d38bcf4293d66845ad79ce21764abc40"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 27 November read"
+
+# ---- what the spec itself links to ------------------------------------------------------------
+# Spec 13.4 links Stockfish's full_threats.cpp at its release 19, and G0 drew on that file for the
+# relation inputs' design (delegate's ruling of 2 December 2026 on the copy check, question 8).
+
+[[source]]
+name = "stockfish-19"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "edb0d9db6731067ec50ce619ff372b463bc4dd5d"
+licence = "GPL-3.0"
+note = "the release tag sf_19, which spec 13.4 links to"
+
+# ---- waivers ---------------------------------------------------------------------------------
+# A match that is not a copy is excused here by the id the tool prints for it, with the reason.
+# The id names the kind of match, the file and the matched lines as they stand, so it stops
+# excusing them when they change. A waiver that excuses nothing, or gives no reason, fails the run.
+#
+# The three below are in the gate report that brought this check in
+# (docs/gates/G1a-copy-check.md), each for Fergus's ruling.
+
+[[waiver]]
+id = "d8a254ccceabb426a0ff99446c01eb0ec263ef195ae5c9b212f1d088e20c9740"
+path = "engine/src/md5.cpp"
+source = "katago"
+reason = "the table T of RFC 1321, section 3.4: MD5's 64 constants, which every implementation of it holds in this order. The file is copied from Temporal-5D and says so in its header, with the RFC."
+
+[[waiver]]
+id = "0537fd0f7da0409c69bec6fe0da74c835bb6b6eee2278c0215311a3d651c55a1"
+path = "tools/bench/fractal_bench.cpp"
+source = "temporal-5d"
+reason = "class_seed: the seed of game g of a synthetic class, as Temporal-5D's register M9 defines its movegen positions. fractal-bench measures the same positions so that its figures compare with M9's (docs/MEASUREMENTS.md, entry 1), and the definition is this one formula with its three constants."
+
+[[waiver]]
+id = "2020d6e2fb9cb8661ce2e123ea07d4f2116a8fe05c394abfcb1a477691ce8689"
+path = "tools/bench/fractal_bench.cpp"
+source = "temporal-5d"
+reason = "the timed stream of M9's movegen configuration: a base position's pseudo-legal moves in a seeded shuffle. The order of the shuffle is part of the definition, so the same positions need the same steps (docs/MEASUREMENTS.md, entry 1)."
