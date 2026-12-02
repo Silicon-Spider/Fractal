@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/cli.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: `observe` notes every record not read as stored, the Variant header rewrite included (Fractal G1a corpus rulings); see PROVENANCE.md
 """Command line of the oracle harness: `python oracles/harness.py <command>`."""
 
 from __future__ import annotations
@@ -131,9 +131,10 @@ def cmd_observe(args: argparse.Namespace) -> int:
     options = RunOptions(cap=cfg.cap, timeout_s=args.timeout, mate_budget_ms=args.mate_budget_ms,
                          explain=args.explain, actions_at=args.actions)
     given = corpus.feed(record, lock)
-    if given.converted:
-        print(f"note: {record.id} is {record.reading} ({given.converted} moves rewritten); the source reads that",
-              file=sys.stderr)
+    if record.reading and not given.unsupported:
+        # Fractal (G1a corpus rulings): said of every record not read as stored, the Variant header rewrite included.
+        count = f" ({given.converted} moves rewritten)" if given.converted else ""
+        print(f"note: {record.id} is {record.reading}{count}; the source reads that", file=sys.stderr)
     observation = runner.observe(source, record.id, given, options)
     print(json.dumps({"source": observation.source, "record": observation.record, "cap": observation.cap,
                       "elapsed_s": round(observation.elapsed_s, 3), **observations.to_json(observation)}, indent=1))

@@ -2,7 +2,7 @@
 #   source: oracles/tests/test_repository.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  changed: the check-disagreement test follows ftxi's pin to v0.5.2 (Fractal G1a ruling 2); see PROVENANCE.md
+#   state:  changed: the check-disagreement test follows ftxi's pin to v0.5.2 (Fractal G1a ruling 2); a test of the notation driver's two misread forms (G1a corpus ruling 1); see PROVENANCE.md
 """Checks against this repository itself: its configuration, and (when the
 oracles have been built) the oracles' answers to questions with known answers."""
 
@@ -256,6 +256,65 @@ class LiveOracleTests(unittest.TestCase):
             self.assertEqual((observation.status, observation.actions_accepted), ("ok", 4), name)
         refused = self.ask("ftxi", ending("*"))
         self.assertEqual((refused.status, refused.reason, refused.positions), ("unsupported", "parse_error", []))
+
+    def test_notation_reports_unsupported_at_the_two_forms_it_misreads(self):
+        # Fractal, G1a ruling of 29 November 2026 on the corpus: the notation
+        # parser misreads a pawn move written with its source square and a
+        # castling written as the king's move to its square, both of which the
+        # notation specification allows ("Omission", "Castling"). Its driver
+        # reports such a record unsupported from that move, under a reason of its
+        # own for each form, and recognises each from the position and the text,
+        # never from the parser's message alone, so that an ordinary move the
+        # parser refuses is still refused. Every expected value here is read from
+        # the specification and the position, not from the driver.
+        def game(moves: str, board: str = "Standard", headers: str = "") -> str:
+            return f'[Board "{board}"]\n[Mode "5D"]\n{headers}\n' + moves + "\n"
+
+        def outcome(record: str):
+            said = self.ask("notation", record)
+            return said.status, said.reason, said.actions_accepted
+
+        pawn, castling = ("unsupported", "pawn_source_square"), ("unsupported", "castling_king_move")
+        refused = ("rejected", "no_matching_move")
+        opening = "1. e4 / e5\n2. Nf3 / Nc6\n3. Bc4 / Bc5\n"
+
+        # The pawn form, for either colour, with and without its board written.
+        white = self.ask("notation", game("1. (0T1)e2e4 / (0T1)e7e5"))
+        self.assertEqual((white.status, white.reason, white.actions_accepted), (*pawn, 0))
+        self.assertIn("source square", white.detail)
+        self.assertIn('"Omission"', white.detail)
+        self.assertEqual(outcome(game("1. Nf3 / (0T1)e7e5")), (*pawn, 1))
+        self.assertEqual(outcome(game("1. e2e4 / e7e5")), (*pawn, 0))
+        # Not that form: a push onto the mover's own pawn, with no square after it.
+        self.assertEqual(outcome(game("1. e4 / e5\n2. e4")), (*refused, 2))
+        # Not that form: a square off the board (file i of eight), though another follows.
+        self.assertEqual(outcome(game("1. i1a3")), (*refused, 0))
+
+        # The castling form: White and Black, king's side and queen's side, with and
+        # without its board written.
+        short = self.ask("notation", game(opening + "4. Kg1 / Nf6"))
+        self.assertEqual((short.status, short.reason, short.actions_accepted), (*castling, 6))
+        self.assertIn("castling", short.detail)
+        self.assertIn('"Castling"', short.detail)
+        self.assertEqual(outcome(game(opening + "4. (0T4)Kg1 / Nf6")), (*castling, 6))
+        self.assertEqual(outcome(game("1. e4 / e5\n2. Nf3 / Nf6\n3. Bc4 / Be7\n4. d3 / Kg8")), (*castling, 7))
+        self.assertEqual(outcome(game("1. d4 / d5\n2. Nc3 / Nc6\n3. Bf4 / Bf5\n4. Qd2 / Qd7\n5. Kc1")), (*castling, 8))
+        # Not a castling: a king move the parser cannot place, two squares from no king.
+        self.assertEqual(outcome(game("1. e4 / e5\n2. Kh3 / Nc6")), (*refused, 2))
+        # Not a castling: the king stands two files from g1, but it has moved (Ke2, Ke1).
+        self.assertEqual(outcome(game(opening + "4. Ke2 / Nf6\n5. Ke1 / d6\n6. Kg1 / a6")), (*refused, 10))
+        # Not a castling: the rook on that side has moved (Rg1, Rh1).
+        self.assertEqual(outcome(game(opening + "4. Rg1 / Nf6\n5. Rh1 / d6\n6. Kg1")), (*refused, 10))
+        # Not a castling: the text names a file the king is not on.
+        self.assertEqual(outcome(game(opening + "4. Kdg1 / Nf6")), (*refused, 6))
+        # Not a castling: the king moved on the first turn (c1 to b1), and d1 is two
+        # files from where it stands now. The first turn's boards count.
+        self.assertEqual(outcome(game("1. Kb1 / Kd5\n2. Kd1", "Focused - Just Rooks", '[Size "5x5"]\n')), (*refused, 2))
+        # Not a castling: g5 is off a board five files wide, two files past the king on e5.
+        self.assertEqual(outcome(game("1. a3 / Kg5", "Small - Flipped", '[Size "5x5"]\n')), (*refused, 1))
+        # Not a castling the driver can tell: a position from 5DFEN, where the parser
+        # keeps no unmoved marker - these kings and rooks are written as having moved.
+        self.assertEqual(outcome(game("1. Kg1", "custom", "[r3k2r/8/8/8/8/8/8/R3K2R:0:1:w]\n")), (*refused, 0))
 
     def test_ftxi_and_chessin5d_give_the_same_check_verdicts(self):
         # oracles/README.md says that since ftxi's v0.5.2 ftxi and Chess in 5D give

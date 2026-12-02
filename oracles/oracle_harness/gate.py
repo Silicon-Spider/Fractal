@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/gate.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: two comments name the Variant header rewrite beside the export form (Fractal G1a corpus rulings); see PROVENANCE.md
 """The gate: static verification, tiered oracle runs, and the engine differential.
 
 Tiers (design spec 11.0):
@@ -226,7 +226,8 @@ class GateResult:
     margin: float = 1.0
     calibration: Probe | None = None
     # record id -> how every source read it, for the records not read as stored:
-    # converted from the official client's export form, or given to no source (export_form.py).
+    # converted from the official client's export form, or given to no source (export_form.py);
+    # in Fractal, also ftxi's online games, read with their Variant header written as Board (variant_header.py).
     converted: dict[str, str] = field(default_factory=dict)
     # The engine as this run ran it - its command, the file that ran and that file's SHA-256, its time limit
     # (engine_program) - or None where no engine ran.
@@ -1110,7 +1111,7 @@ def _write_report(result: GateResult, results: runner.Results, cfg: config.GateC
         "baseline": result.baseline_note,
         "parse_agreement": asdict(result.parse) if result.parse is not None else None,
         "proof_channel": result.proof_channel,
-        # The records every source read other than as stored (export_form.py).
+        # The records every source read other than as stored (export_form.py; in Fractal, variant_header.py too).
         "converted": result.converted,
         # What a reader needs to tell a slow runner from a regression (H32).
         "budgets": budgets,

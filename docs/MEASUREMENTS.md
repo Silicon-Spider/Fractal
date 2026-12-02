@@ -563,3 +563,25 @@ Nanoseconds per position, median of five runs, with the lowest and highest run i
 - **At 50 boards and more the difference is within the spread:** under 1% at 50 to 99 boards and 1.6% at 100 to 199.
 - **Construction and the first turn are unchanged,** as they should be: 6d changes only what is recorded.
 - **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+
+## 8. The oracle harness's times after the corpus change (2026-12-02)
+
+The corpus change (`docs/gates/G1a-corpus-recorded.md`) took the oracle corpus from 41 records to 768. Its review predicted that `verify`, every gate run and the selftest would slow down, because the corpus check asks git four times about every pinned record. These are the times, so that the fix owed for it can be measured against them. No engine code changed.
+
+- **Machine:** the desktop of entry 1, quiet: no other project's job running, and each command run alone.
+- **Commit:** the commit that adds this entry; the one before it is `b923598`.
+- **Interpreter:** Python 3.12 (`py -3.12`).
+
+| Command | Before | After |
+| --- | ---: | ---: |
+| The corpus check alone (`corpus.verify`), on HEAD's manifest and on the new one, the same checkouts, two runs each | 2.0 s and 2.3 s, 158 git launches | 41.5 s and 42.1 s, 3,066 git launches |
+| `harness.py verify` | not timed | 54 s |
+| `harness.py gate --tier commit` | 33 s (entry 3) | 73 s |
+| `harness.py selftest` | 459 s, 687 tests (28 November) | 1,091 s, 697 tests |
+| of which `test_gate_live.py`, ten tests | not timed | 902 s |
+| `harness.py gate --tier nightly` | about 7 minutes (entry 3) | 1,659 s |
+
+- **The corpus check accounts for the growth of `verify` and of the commit tier:** about 40 s each. The commit tier runs it once in its static checks, as `verify` does, though it runs only the 41 commit records.
+- **`test_gate_live.py` runs the gate 14 times,** each with the corpus check, which is most of the selftest's growth.
+- **The nightly tier's growth is mostly real work:** every oracle search and the engine over 727 more games.
+- **The fix is owed as the next change:** ask git once per pin whether its checkout is at the locked commit, and take each record's blob from one listing of the pinned tree.
