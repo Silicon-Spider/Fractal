@@ -196,9 +196,14 @@ target_compile_definitions(t5d-tests PRIVATE
 #   relations  the relation-fact source of spec 3.3 item 4 and 7.3
 #   features   the feature index of spec 7: views, piece and relation rows, the live-row
 #              map, roles and placement
+#   net        the net in memory (spec 8, 8.1, 8.4): its weights, its validation, the
+#              bootstrap net and the seeded test nets
+#   eval       a position's inputs and the scalar integer evaluation from scratch (spec 8)
 
 add_library(fractal_core STATIC
+  src/eval.cpp
   src/features.cpp
+  src/net.cpp
   src/relations.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fractal_core PUBLIC t5d_core)
@@ -207,9 +212,9 @@ target_link_libraries(fractal_core PUBLIC t5d_core)
 #
 # The copied runner and framework (engine/tests/test_main.cpp, test_framework.hpp),
 # unchanged, with test sources written for Fractal in tests/: tests of the copied code,
-# and test_relations and test_features of Fractal's own (which share the random games of
-# tests/relation_games.hpp). A second runner, so the copied suite stays exactly the
-# copied suite.
+# and test_relations, test_features and test_eval of Fractal's own (which share the random
+# games and the colour swap of tests/relation_games.hpp). A second runner, so the copied
+# suite stays exactly the copied suite.
 #
 # test_capi_game and test_turn_state cover the copied-code cases of the two copied
 # test files of those names, which cannot be built (above). They need the C API's
@@ -218,6 +223,7 @@ target_link_libraries(fractal_core PUBLIC t5d_core)
 add_executable(fractal-tests
   engine/tests/test_main.cpp
   tests/test_capi_game.cpp
+  tests/test_eval.cpp
   tests/test_features.cpp
   tests/test_inline_vector.cpp
   tests/test_legality.cpp

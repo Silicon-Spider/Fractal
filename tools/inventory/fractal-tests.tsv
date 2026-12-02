@@ -1,4 +1,5 @@
 test_capi_game.cpp	11	0
+test_eval.cpp	20	0
 test_features.cpp	21	0
 test_inline_vector.cpp	12	0
 test_legality.cpp	11	0

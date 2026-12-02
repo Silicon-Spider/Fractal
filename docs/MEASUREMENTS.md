@@ -824,3 +824,32 @@ Spec §8.4 bounds the relations one board and view adds to its accumulator at 25
 - **No human position reaches the bound.** The largest count is two thirds of it, and one board-view in 1,900 passes 150.
 - **The three maxima are each a column's own:** the board-view with 168 in all is not the one with 69 on the board or the one with 119 leaving it.
 - **These are t0database's games,** whose multiverses reach 186 boards (entry 2). Self-play may go wider; the search's own positions are measured at G1c.
+
+## 15. The evaluation from scratch over t0database: positions a stack, and what it costs (2026-12-03)
+
+The scalar integer evaluation of spec §8 (`docs/gates/G1b-eval.md`) is run by `fractal-relhist --check-source` on every turn start, with the bootstrap net and with the test net of seed 1. It is the reference path: every board's record is rebuilt at every call and nothing is cached.
+
+- **Engine:** `359458c`'s, with the evaluation added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Machine:** the desktop of entry 1, with nothing else of this project running; one run of each command. The time is the tool's own clock around the evaluations, and is a rough figure.
+- **Records:** the `--as-source` records for G0's start games, and the relabelled ones (entry 10).
+- **Commands:** entry 13's two.
+
+| | G0's 507 start games, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: |
+| Turn starts evaluated | 15,387 | 23,308 |
+| With 1 active timeline (stack 1) | 10,643 | 16,125 |
+| With 2 | 2,239 | 3,460 |
+| With 3-4 | 2,089 | 3,066 |
+| With 5-8 | 401 | 612 |
+| With 9 or more | 15 | 45 |
+| Relation rows cut by the bound of 250 | 0 | 0 |
+| Bootstrap net: lowest and highest score | −2,669 and 2,150 | −2,669 and 2,150 |
+| Scores at the clamp of ±32,000, either net | 0 | 0 |
+| Checksum of the bootstrap net's scores | 6824496340402541888 | 16000372583468422575 |
+| Checksum of test net 1's scores | 18438877201470782539 | 16538610305817644518 |
+| Microseconds a position: the inputs read once, then both nets | 123.5 | 123.4 |
+
+- **69% of human turn starts have one active timeline** and 0.2% have nine or more: 45 positions in all for the fifth stack. §8 expects this, and has G2 re-cut the stacks' edges from gen-1 data.
+- **The checksums** are FNV-1a over the scores in the order the tool visits the positions. They are for a later path, the board records or a SIMD one, to meet on the same records.
+- **The time is not NM6's.** It is the cost of reading a position's inputs and running this reference twice, about 62 µs a net.

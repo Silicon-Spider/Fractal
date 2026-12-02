@@ -72,6 +72,7 @@ using fractal::RowFate;
 using fractal::Side;
 using fractal::TimelineState;
 using fractal_test::brief;
+using fractal_test::colour_swapped;
 using fractal_test::facts_of;
 using fractal_test::fail_at;
 using fractal_test::Fnv;
@@ -81,6 +82,7 @@ using fractal_test::play_on;
 using fractal_test::Played;
 using fractal_test::sq;
 using fractal_test::standard_after;
+using fractal_test::swapped_position;
 using fractal_test::variant_named;
 
 namespace {
@@ -297,73 +299,7 @@ std::uint64_t g0_same(PieceKind k, Colour c) {
   return ~std::uint64_t{0};
 }
 
-// ---- the colour swap -----------------------------------------------------------------------
-
-// Timeline p's position in the swapped game: negated, -0 and +0 exchanged in an even one.
-int swapped_position(int p, bool even) { return even ? -p - 1 : -p; }
-
-// The board with every piece's colour exchanged and the ranks mirrored within its height.
-BoardRef swapped_board(const Board& b) {
-  BoardBuilder nb(b.size());
-  const int h = b.height();
-  for (std::uint64_t bits = b.occupied(); bits != 0; bits &= bits - 1) {
-    const int s = std::countr_zero(bits);
-    const Piece p = b.at(s);
-    nb.put(make_square(file_of(s), h - 1 - rank_of(s)), Piece(p.kind(), opposite(p.colour()), p.unmoved()));
-  }
-  if (b.en_passant() != kNoSquare) {
-    nb.set_en_passant(make_square(file_of(b.en_passant()), h - 1 - rank_of(b.en_passant())));
-  }
-  return nb.publish();
-}
-
-// The game with the colours exchanged: every board swapped and one half-turn later (so
-// that it keeps its mover's colour), every timeline negated with its creator exchanged,
-// the other player to move. The timelines go in so that positions stay contiguous and
-// every origin is there before the timeline that emanated from it.
-GameState colour_swapped(const GameState& s) {
-  const Multiverse& mv = s.multiverse();
-  const bool even = mv.even();
-  Multiverse out(mv.board_size(), even);
-  out.set_to_move(opposite(mv.to_move()));
-  const auto add = [&](int p) {
-    const Timeline& t = *mv.timeline(p);
-    NewTimeline nt;
-    nt.position = swapped_position(p, even);
-    nt.first_half_turn = t.first_half_turn() + 1;
-    for (const BoardRef& b : t.boards()) nt.boards.push_back(swapped_board(*b));
-    if (t.creator()) {
-      nt.creator = opposite(*t.creator());
-      nt.creation_order = t.creation_order();
-    }
-    if (t.origin()) nt.origin = BoardCoord{swapped_position(t.origin()->timeline, even), t.origin()->half_turn + 1};
-    out.add_timeline(std::move(nt));
-  };
-  int lo = mv.min_timeline();
-  for (const TimelineRef& t : mv.timelines()) {
-    if (!t->creator()) {
-      lo = t->position();
-      break;
-    }
-  }
-  int hi = lo;
-  add(lo);
-  const auto ready = [&](int p) {
-    if (!mv.has_timeline(p)) return false;
-    const std::optional<BoardCoord> origin = mv.timeline(p)->origin();
-    return !origin || (origin->timeline >= lo && origin->timeline <= hi);
-  };
-  while (out.timeline_count() < mv.timeline_count()) {
-    if (ready(hi + 1)) {
-      add(++hi);
-    } else if (ready(lo - 1)) {
-      add(--lo);
-    } else {
-      throw std::runtime_error("no order of the timelines keeps them contiguous with their origins");
-    }
-  }
-  return GameState(std::move(out), s.rules());
-}
+// ---- the colour swap: tests/relation_games.hpp -------------------------------------------
 
 // Everything the index says of a position in one view, keyed by the coordinates of the
 // unswapped position (for a swapped one: its timelines mapped back, half-turns one less).

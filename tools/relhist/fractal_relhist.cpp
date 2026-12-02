@@ -64,6 +64,8 @@
 #include <vector>
 
 #include "fractal/features.hpp"
+#include "fractal/eval.hpp"
+#include "fractal/net.hpp"
 #include "fractal/relations.hpp"
 #include "t5d/board.hpp"
 #include "t5d/fingerprint.hpp"
@@ -590,7 +592,48 @@ struct SourceCheck {
   int most_across = 0;
   std::array<std::uint64_t, 4> over{};         // more than 100, 150, 200, 250
   std::map<int, std::array<int, 2>> per_board;  // working: timeline -> {same board, across}
+  // The evaluation from scratch (include/fractal/eval.hpp, spec 8) of every turn start,
+  // with the bootstrap net and one test net: that it runs on real play, how the positions
+  // fall into the five output stacks, and a checksum of the scores for a later path to meet.
+  std::optional<fractal::Net> bootstrap;
+  std::optional<fractal::Net> test;
+  fractal::EvalInputs eval_inputs;
+  std::array<std::uint64_t, fractal::kStacks> by_class{};
+  std::uint64_t evaluated = 0;
+  std::uint64_t relation_overflow = 0;
+  std::array<std::uint64_t, 2> clamped{};        // scores at +-32,000: bootstrap, test net
+  std::array<std::uint64_t, 2> score_hash{14695981039346656037ULL, 14695981039346656037ULL};
+  std::int64_t bootstrap_low = 0;
+  std::int64_t bootstrap_high = 0;
+  double eval_seconds = 0;  // both nets' evaluations, the inputs read once
 };
+
+void mix(std::uint64_t& h, std::uint64_t v) {
+  for (int i = 0; i < 8; ++i) {
+    h ^= (v >> (8 * i)) & 0xFFU;
+    h *= 1099511628211ULL;
+  }
+}
+
+void add_evaluation(const GameState& s, SourceCheck& check) {
+  const auto start = std::chrono::steady_clock::now();
+  // The facts are the ones add_from_source just read for this position.
+  fractal::eval_inputs(s, check.facts, check.eval_inputs);
+  const std::array<const fractal::Net*, 2> nets = {&*check.bootstrap, &*check.test};
+  for (std::size_t n = 0; n < nets.size(); ++n) {
+    const fractal::Evaluation e = fractal::evaluate(*nets[n], check.eval_inputs);
+    mix(check.score_hash[n], static_cast<std::uint64_t>(static_cast<std::int64_t>(e.score)));
+    if (e.score == fractal::kScoreClamp || e.score == -fractal::kScoreClamp) ++check.clamped[n];
+    if (n == 0) {
+      check.bootstrap_low = std::min<std::int64_t>(check.bootstrap_low, e.score);
+      check.bootstrap_high = std::max<std::int64_t>(check.bootstrap_high, e.score);
+      ++check.by_class[static_cast<std::size_t>(e.count_class)];
+      check.relation_overflow += e.counters.relation_overflow;
+    }
+  }
+  ++check.evaluated;
+  check.eval_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
 
 /// visit()'s role of a head, in the library's terms.
 fractal::HeadRole tool_role(const GameState& s, int timeline, int half_turn) {
@@ -852,6 +895,8 @@ int run_records(const Options& opt) {
     const fractal::LiveRowMap& map = fractal::live_row_map();  // derived from movegen on first use
     source.map_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - map_start).count();
     source.fired.assign(static_cast<std::size_t>(map.live_count()), false);
+    source.bootstrap.emplace(fractal::bootstrap_net());
+    source.test.emplace(fractal::test_net(1));
   }
   std::set<std::pair<std::uint64_t, int>> seen;
   std::set<std::pair<std::string, int>> seen_fp;
@@ -940,6 +985,7 @@ int run_records(const Options& opt) {
       if (opt.check_source) {
         add_from_source(s, n, source);
         add_placement_from_source(s, source);
+        add_evaluation(s, source);
       }
       const Multiverse& mv = s.multiverse();
       Bucket& b = buckets[bucket_of(mv.board_count())];
@@ -1264,6 +1310,23 @@ int run_records(const Options& opt) {
                 static_cast<unsigned long long>(source.over[1]),
                 static_cast<unsigned long long>(source.over[2]),
                 static_cast<unsigned long long>(source.over[3]));
+    std::printf("evaluation from scratch: %llu turn starts; by active timelines 1: %llu, 2: %llu, 3-4: %llu, "
+                "5-8: %llu, 9+: %llu; relation rows cut by the bound %llu; bootstrap scores %lld to %lld, "
+                "%llu at the clamp, checksum %llu; test net 1: %llu at the clamp, checksum %llu; %.1f us a "
+                "position for the two nets\n",
+                static_cast<unsigned long long>(source.evaluated),
+                static_cast<unsigned long long>(source.by_class[0]),
+                static_cast<unsigned long long>(source.by_class[1]),
+                static_cast<unsigned long long>(source.by_class[2]),
+                static_cast<unsigned long long>(source.by_class[3]),
+                static_cast<unsigned long long>(source.by_class[4]),
+                static_cast<unsigned long long>(source.relation_overflow),
+                static_cast<long long>(source.bootstrap_low), static_cast<long long>(source.bootstrap_high),
+                static_cast<unsigned long long>(source.clamped[0]),
+                static_cast<unsigned long long>(source.score_hash[0]),
+                static_cast<unsigned long long>(source.clamped[1]),
+                static_cast<unsigned long long>(source.score_hash[1]),
+                source.evaluated > 0 ? 1e6 * source.eval_seconds / static_cast<double>(source.evaluated) : 0.0);
     if (!equal || !no_dead || !placed) return 1;
   }
   return 0;
