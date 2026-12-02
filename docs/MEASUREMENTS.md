@@ -853,3 +853,37 @@ The scalar integer evaluation of spec §8 (`docs/gates/G1b-eval.md`) is run by `
 - **69% of human turn starts have one active timeline** and 0.2% have nine or more: 45 positions in all for the fifth stack. §8 expects this, and has G2 re-cut the stacks' edges from gen-1 data.
 - **The checksums** are FNV-1a over the scores in the order the tool visits the positions. They are for a later path, the board records or a SIMD one, to meet on the same records.
 - **The time is not NM6's.** It is the cost of reading a position's inputs and running this reference twice, about 62 µs a net.
+
+## 16. Board records and the content cache over t0database: NM2, hits, and what it costs (2026-12-03)
+
+The `Evaluator` of spec §8.2 and §8.3 (`docs/gates/G1b-evaluator.md`) is run by `fractal-relhist --check-source` on every turn start, one evaluator a net kept across every record, and each result is held to the evaluation from scratch of entry 15. The run fails if one differs.
+
+- **Engine:** `63a9264`'s, with the evaluator added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Machine:** the desktop of entry 1, with nothing else of this project running; one run. The times are the tool's own clock around the calls, and are rough.
+- **Records:** the relabelled ones (entry 10), every record in file order.
+- **Command:** `fractal-relhist --records build/t0db --check-source`.
+- **Cache:** 16,384 entries a net, about 29 MB.
+
+| | |
+| --- | ---: |
+| Turn starts | 23,308 |
+| Differing from the evaluation from scratch, bootstrap net or test net 1 | 0 |
+| Lookups of a board's record (test net 1) | 168,811 |
+| Hits | 142,175 (84.2%) |
+| Records built from the lineage parent's | 26,634 |
+| Records built from scratch | 2 |
+| Evictions | 10,982 |
+| Squares changed from the parent: 1 | 3,414 |
+| 2 | 22,879 |
+| 3 | 7 |
+| 4 | 334 |
+| More than 4 | 0 |
+| Microseconds a position, both nets, from scratch (entry 15's measure) | 126.1 |
+| Microseconds a position, both nets, through the evaluators | 62.6 |
+
+- **NM2 holds on human play:** no turn start of 23,308 differs, with either net.
+- **A record is built from its parent by changing at most four squares,** as §8.2 says of the default rules, and two in 86% of cases.
+- **The evaluator takes half the reference's time** here. Its lookups are 7.2 a position: each head board and up to four past boards of each active timeline.
+- **The times are not NM6's.** Both include reading the position's facts through movegen, which the evaluator does not cache.
+- **Entry 15's checksums are unchanged** by the royal flags added to the reference: 16000372583468422575 and 16538610305817644518.

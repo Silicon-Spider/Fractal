@@ -2,7 +2,8 @@
 //
 // The evaluation from scratch of include/fractal/eval.hpp (docs/SPEC.md 7, 8, 8.4): a
 // turn start's inputs, from the relation facts, the feature index and the engine's state;
-// the bound on relations; the scalar integer evaluation, as defined there.
+// the bound on relations; whether a royal of each colour is attacked; the scalar integer
+// evaluation, as defined there.
 //
 // New code written for Fractal, from the spec's text and ordinary integer arithmetic. No
 // rule: roles, placement and rows are features.hpp's, the facts relations.hpp's. No
@@ -238,6 +239,16 @@ void eval_inputs(const t5d::GameState& s, std::span<const RelationFact> facts, E
       out.relation_overflow += hv.overflow;
     }
   }
+  out.royal_attacked = royals_attacked(facts);
+}
+
+std::array<bool, 2> royals_attacked(std::span<const RelationFact> facts) noexcept {
+  std::array<bool, 2> attacked{};
+  for (const RelationFact& f : facts) {
+    if (f.defence() || !f.victim.royal()) continue;
+    attacked[static_cast<std::size_t>(t5d::index_of(f.victim.colour()))] = true;
+  }
+  return attacked;
 }
 
 void eval_inputs(const t5d::GameState& s, EvalInputs& out, InputScratch& scratch) {
@@ -281,6 +292,7 @@ Evaluation evaluate(const Net& net, const EvalInputs& in) {
   check_inputs(in);
   const NetParams& p = net.params();
   Evaluation e;
+  e.royal_attacked = in.royal_attacked;
   e.count_class = in.count_class;
   e.stack = p.stack_map[static_cast<std::size_t>(in.count_class)];
   const auto stack = static_cast<std::size_t>(e.stack);

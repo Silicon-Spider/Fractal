@@ -2,9 +2,10 @@
 // (include/fractal/net.hpp, include/fractal/eval.hpp; spec 8, 8.1, 8.4; NM4, NM14).
 //
 // New code, written for Fractal. It reads the copied engine through its public headers,
-// the copied test helpers (the framework, the test Rng, random pieces) and the random
-// games and colour swap of tests/relation_games.hpp; it implements no rule, and takes no
-// test position or test from any other implementation.
+// the copied test helpers (the framework, the test Rng, random pieces), the random games
+// and colour swap of tests/relation_games.hpp and the hand-built positions of
+// tests/eval_positions.hpp (moved there unchanged from this file); it implements no rule,
+// and takes no test position or test from any other implementation.
 //
 //  - Bootstrap scores worked by hand from spec 8.1, the fixed-point rounding written out.
 //  - A SECOND EVALUATOR, written here from spec 8's table and 8.4 and sharing no code with
@@ -14,7 +15,8 @@
 //    from the feature index (relation_row, piece_rows, head_role, past_role, placement)
 //    and the engine's state. It must equal the library's score, pooled vectors and hidden
 //    layers on every position of the set, with the bootstrap net, two test nets and a test
-//    net whose stacks are served by their neighbours.
+//    net whose stacks are served by their neighbours; and the library's royal flags (spec
+//    6.1 step 3), which it reads from the facts itself.
 //  - A position and its colour swap score the same (NM4's second half).
 //  - Every clip meets both of its bounds with the test nets; the pooled sum meets 8,191
 //    with 65 head boards in one role and not with 64; every stack and role is exercised.
@@ -42,6 +44,7 @@
 #include "fractal/features.hpp"
 #include "fractal/net.hpp"
 #include "fractal/relations.hpp"
+#include "eval_positions.hpp"
 #include "relation_games.hpp"
 #include "t5d/board.hpp"
 #include "t5d/multiverse.hpp"
@@ -103,187 +106,16 @@ const Net& net1_mapped() {
   return n;
 }
 
-// ---- hand-built positions ------------------------------------------------------------------
+// ---- hand-built positions: tests/eval_positions.hpp --------------------------------------
 
-struct Line {
-  int position = 0;
-  std::optional<Colour> creator;
-  int order = 0;
-  int first = 2;
-  int last = 2;
-};
-
-// A game state of the given timelines (listed so that each extends the range by one),
-// every board from board_for(position, half-turn).
-template <class F>
-GameState build(bool even, Colour to_move, const std::vector<Line>& lines, F board_for) {
-  Multiverse mv(BoardSize{}, even);
-  for (const Line& l : lines) {
-    NewTimeline nt;
-    nt.position = l.position;
-    nt.first_half_turn = l.first;
-    for (int h = l.first; h <= l.last; ++h) nt.boards.push_back(board_for(l.position, h));
-    nt.creator = l.creator;
-    nt.creation_order = l.order;
-    mv.add_timeline(std::move(nt));
-  }
-  mv.set_to_move(to_move);
-  return GameState(std::move(mv));
-}
-
-// A random 8x8 board of all twelve kinds, with no pawn or brawn on the first or last rank
-// (a victim there would stand on a row that can never fire).
-BoardRef clean_board(t5d_test::Rng& rng, int density) {
-  BoardBuilder b(BoardSize{});
-  for (int rank = 0; rank < 8; ++rank) {
-    for (int file = 0; file < 8; ++file) {
-      if (!rng.chance(density)) continue;
-      Piece p = t5d_test::random_piece(rng);
-      const bool promotes = p.kind() == PieceKind::Pawn || p.kind() == PieceKind::Brawn;
-      if (promotes && (rank == 0 || rank == 7)) p = Piece(PieceKind::Knight, p.colour());
-      b.put(file, rank, p);
-    }
-  }
-  return b.publish();
-}
-
-BoardRef start_board() {
-  static const BoardRef b = variant_start(variant_named("Standard")).multiverse().timeline(0)->head();
-  return b;
-}
-
-// Standard's start with the pieces on `squares` removed.
-BoardRef start_without(std::initializer_list<const char*> squares) {
-  BoardBuilder b(*start_board());
-  for (const char* s : squares) b.remove(fractal_test::sq(s));
-  return b.publish();
-}
-
-BoardRef kings_only() {
-  BoardBuilder b(BoardSize{});
-  b.put(fractal_test::sq("e1"), Piece(PieceKind::King, Colour::White));
-  b.put(fractal_test::sq("e8"), Piece(PieceKind::King, Colour::Black));
-  return b.publish();
-}
-
-// One timeline holding `board` at half-turn 2 (White to move) or 3 (Black to move).
-GameState one_timeline(const BoardRef& board, Colour to_move) {
-  const int h = to_move == Colour::White ? 2 : 3;
-  return build(false, to_move, {{0, std::nullopt, 0, h, h}}, [&](int, int) { return board; });
-}
-
-// 1.1's two-timeline position: timeline 0 from half-turn 2 to its head at 4 (White to move,
-// mandatory), White's rook a1 gone; +1, White's first branch, from 3 to its head at 5
-// (Black to move there: the opponent's), Black's queen d8 and pawn h7 gone.
-GameState two_timelines() {
-  const BoardRef rook_down = start_without({"a1"});
-  const BoardRef queen_up = start_without({"d8", "h7"});
-  return build(false, Colour::White, {{0, std::nullopt, 0, 2, 4}, {1, Colour::White, 1, 3, 5}},
-               [&](int p, int) { return p == 0 ? rook_down : queen_up; });
-}
-
-// Three timelines, 0 and the first branch of each player, every head at one half-turn with
-// `mover` to move (all mandatory); Black's pawn h7 gone from timeline 0.
-GameState three_timelines(Colour mover) {
-  const int h = mover == Colour::White ? 2 : 3;
-  const BoardRef pawn_up = start_without({"h7"});
-  return build(false, mover, {{0, std::nullopt, 0, h, h}, {1, Colour::White, 1, h, h}, {-1, Colour::Black, 1, h, h}},
-               [&](int p, int) { return p == 0 ? pawn_up : start_board(); });
-}
-
-// Timeline 0 and White's branches +1 and +2, Black having made none: +2 is inactive. Black's
-// knight b8 gone from +2.
-GameState with_inactive() {
-  const BoardRef knight_up = start_without({"b8"});
-  return build(false, Colour::White,
-               {{0, std::nullopt, 0, 2, 2}, {1, Colour::White, 1, 2, 2}, {2, Colour::White, 2, 2, 2}},
-               [&](int p, int) { return p == 2 ? knight_up : start_board(); });
-}
-
-// `count` single-board timelines, all active (both players have made the same number of
-// branches), every head at half-turn 2 with White to move: every head mandatory. Odd for
-// an odd count, even (-0 and +0 initial) for an even one.
-GameState mandatory_boards(int count) {
-  const bool even = count % 2 == 0;
-  std::vector<Line> lines;
-  if (even) {
-    lines.push_back({-1, std::nullopt, 0, 2, 2});
-    lines.push_back({0, std::nullopt, 0, 2, 2});
-  } else {
-    lines.push_back({0, std::nullopt, 0, 2, 2});
-  }
-  const int each = (count - (even ? 2 : 1)) / 2;
-  for (int k = 1; k <= each; ++k) {
-    lines.push_back({k, Colour::White, k, 2, 2});
-    lines.push_back({(even ? -1 : 0) - k, Colour::Black, k, 2, 2});
-  }
-  const BoardRef kings = kings_only();
-  return build(even, Colour::White, lines, [&](int, int) { return kings; });
-}
-
-// Sixty-four white queens on one board, White to move: 420 defences on the board itself.
-GameState queens_everywhere() {
-  BoardBuilder b(BoardSize{});
-  for (int s = 0; s < kSquareCount; ++s) b.put(s, Piece(PieceKind::Queen, Colour::White));
-  return one_timeline(b.publish(), Colour::White);
-}
-
-// Timeline 0 and White's first branch, both at half-turn 2 with White to move, each board
-// holding white queens on ranks 1 to 4: on each board 94 neighbouring pairs, so 188
-// defences on the board itself, and more onto the other timeline's board.
-GameState queens_on_two_timelines() {
-  BoardBuilder b(BoardSize{});
-  for (int s = 0; s < 32; ++s) b.put(s, Piece(PieceKind::Queen, Colour::White));
-  const BoardRef half = b.publish();
-  return build(false, Colour::White, {{0, std::nullopt, 0, 2, 2}, {1, Colour::White, 1, 2, 2}},
-               [&](int, int) { return half; });
-}
-
-// The hand-built part of the position set, with what each is for.
-std::vector<std::pair<std::string, GameState>> hand_built() {
-  std::vector<std::pair<std::string, GameState>> out;
-  t5d_test::Rng rng(8128);
-  // Ten timelines (tests/test_features.cpp's multiverse A): branches of both players, two
-  // inactive (White made 6, Black 3), heads behind and ahead of the present: every head
-  // role, near and far boards, 8 active timelines (class 3, its upper edge).
-  {
-    const std::vector<Line> a = {
-        {0, std::nullopt, 0, 2, 10},    {1, Colour::White, 1, 10, 11}, {-1, Colour::Black, 1, 8, 12},
-        {2, Colour::White, 2, 12, 13},  {-2, Colour::Black, 2, 13, 14}, {3, Colour::White, 3, 14, 15},
-        {-3, Colour::Black, 3, 17, 18}, {4, Colour::White, 4, 19, 19},  {5, Colour::White, 5, 8, 9},
-        {6, Colour::White, 6, 10, 10},
-    };
-    out.emplace_back("ten timelines, two inactive", build(false, Colour::White, a, [&](int, int) {
-                       return clean_board(rng, 25);
-                     }));
-  }
-  // Five active timelines (class 3, its lower edge): mandatory, optional and opponent heads.
-  {
-    const std::vector<Line> five = {
-        {0, std::nullopt, 0, 2, 10}, {1, Colour::White, 1, 10, 11}, {-1, Colour::Black, 1, 9, 12},
-        {2, Colour::White, 2, 11, 13}, {-2, Colour::Black, 2, 12, 14},
-    };
-    out.emplace_back("five timelines", build(false, Colour::White, five, [&](int, int) { return clean_board(rng, 25); }));
-  }
-  // Nine active timelines (class 4, its lower edge).
-  {
-    const std::vector<Line> nine = {
-        {0, std::nullopt, 0, 2, 10},    {1, Colour::White, 1, 9, 11},   {-1, Colour::Black, 1, 9, 10},
-        {2, Colour::White, 2, 10, 12},  {-2, Colour::Black, 2, 8, 11},  {3, Colour::White, 3, 11, 13},
-        {-3, Colour::Black, 3, 11, 12}, {4, Colour::White, 4, 12, 14},  {-4, Colour::Black, 4, 12, 13},
-    };
-    out.emplace_back("nine timelines", build(false, Colour::White, nine, [&](int, int) { return clean_board(rng, 25); }));
-  }
-  out.emplace_back("64 mandatory boards", mandatory_boards(64));
-  out.emplace_back("65 mandatory boards", mandatory_boards(65));
-  out.emplace_back("64 queens", queens_everywhere());
-  out.emplace_back("32 queens on each of two timelines", queens_on_two_timelines());
-  out.emplace_back("two timelines (8.1)", two_timelines());
-  out.emplace_back("three timelines, White to move (8.1)", three_timelines(Colour::White));
-  out.emplace_back("three timelines, Black to move (8.1)", three_timelines(Colour::Black));
-  out.emplace_back("an inactive branch (8.1)", with_inactive());
-  return out;
-}
+using fractal_test::hand_built;
+using fractal_test::one_timeline;
+using fractal_test::queens_everywhere;
+using fractal_test::start_board;
+using fractal_test::start_without;
+using fractal_test::three_timelines;
+using fractal_test::two_timelines;
+using fractal_test::with_inactive;
 
 // ---- the second evaluator ------------------------------------------------------------------
 
@@ -338,6 +170,8 @@ struct Inputs {
   int active = 0;
   std::vector<Head> heads;
   std::vector<Past> pasts;
+  // By colour, White then Black: a fact whose victim is an enemy royal of that colour.
+  std::array<bool, 2> royal{};
 };
 
 // Straight from the feature index and the engine's state.
@@ -375,6 +209,10 @@ Inputs read(const GameState& s, const std::vector<RelationFact>& facts) {
       Head& h = in.heads[at.at(f.attacker_timeline)];
       (f.dl == 0 && f.dt == 0 ? h.on : h.leaving)[v].push_back(r.live);
     }
+    // Spec 6.1 step 3: an attack (the victim the attacker's enemy) on a king or royal queen.
+    if (f.victim.colour() != f.attacker.colour() && is_royal(f.victim.kind())) {
+      in.royal[f.victim.colour() == Colour::White ? 0 : 1] = true;
+    }
   }
   return in;
 }
@@ -390,6 +228,7 @@ struct Result {
   std::vector<I> input;
   std::vector<I> hidden1;
   std::vector<I> hidden2;
+  std::array<bool, 2> royal{};
 };
 
 std::size_t at(std::int32_t row, int width, std::size_t column) {
@@ -416,6 +255,7 @@ std::vector<I> embedding(const NetParams& p, const std::vector<std::int32_t>& ro
 
 Result run(const NetParams& p, const Inputs& in) {
   Result res;
+  res.royal = in.royal;
   const int n = in.active;
   if (n < 1) throw std::logic_error("no active timeline");
   res.count_class = n == 1 ? 0 : n == 2 ? 1 : n <= 4 ? 2 : n <= 8 ? 3 : 4;
@@ -506,6 +346,11 @@ std::string difference(const Evaluation& e, const ref::Result& r) {
   if (e.material != r.material) return pair("material term", e.material, r.material);
   if (e.count_class != r.count_class) return pair("count class", e.count_class, r.count_class);
   if (e.stack != r.stack) return pair("stack", e.stack, r.stack);
+  for (std::size_t c = 0; c < 2; ++c) {
+    if (e.royal_attacked[c] != r.royal[c]) {
+      return pair(c == 0 ? "White's royal flag" : "Black's royal flag", e.royal_attacked[c], r.royal[c]);
+    }
+  }
   if (static_cast<ref::I>(e.counters.relation_overflow) != r.overflow) {
     return pair("relation overflow", static_cast<long long>(e.counters.relation_overflow), r.overflow);
   }
@@ -806,6 +651,7 @@ TEST(eval_equals_a_second_evaluator_on_every_position) {
   // stack, overflow, capped sums, 2,944 head inputs and hidden layers.
   std::size_t compared = 0;
   std::set<int> stacks_mapped;
+  std::array<std::size_t, 2> royal_flags{};
   for (const Net* n : {&boot(), &net1(), &net2(), &net1_mapped()}) {
     for (const Prepared& x : position_set()) {
       const Evaluation e = fractal::evaluate(*n, x.inputs);
@@ -813,10 +659,16 @@ TEST(eval_equals_a_second_evaluator_on_every_position) {
       const std::string what = difference(e, r);
       if (!what.empty()) t5d_test::record_failure(__FILE__, __LINE__, x.name + ": " + what);
       if (n == &net1_mapped()) stacks_mapped.insert(e.count_class * 10 + e.stack);
+      for (std::size_t c = 0; c < 2; ++c) royal_flags[c] += e.royal_attacked[c] ? std::size_t{1} : std::size_t{0};
       ++compared;
     }
   }
   CHECK(compared > 3000);
+  // Both royal flags are met set (and, every position having been compared, met clear).
+  CHECK(royal_flags[0] > 100);
+  CHECK(royal_flags[1] > 100);
+  CHECK(royal_flags[0] < compared);
+  CHECK(royal_flags[1] < compared);
   // The mapping served every class: (class, stack) = (0,0) (1,0) (2,1) (3,2) (4,3).
   CHECK(stacks_mapped == (std::set<int>{0, 10, 21, 32, 43}));
 }

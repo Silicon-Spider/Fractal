@@ -65,6 +65,7 @@
 
 #include "fractal/features.hpp"
 #include "fractal/eval.hpp"
+#include "fractal/evaluator.hpp"
 #include "fractal/net.hpp"
 #include "fractal/relations.hpp"
 #include "t5d/board.hpp"
@@ -606,7 +607,21 @@ struct SourceCheck {
   std::int64_t bootstrap_low = 0;
   std::int64_t bootstrap_high = 0;
   double eval_seconds = 0;  // both nets' evaluations, the inputs read once
+  // The same through board records and the content cache (include/fractal/evaluator.hpp,
+  // spec 8.2 and 8.3; NM2): one Evaluator a net, kept across every game, each result held
+  // to the evaluation from scratch.
+  std::array<std::optional<fractal::Evaluator>, 2> evaluators;
+  std::uint64_t evaluator_differing = 0;
+  double evaluator_seconds = 0;
 };
+
+constexpr std::size_t kCheckCacheEntries = 16384;
+
+bool same_evaluation(const fractal::Evaluation& a, const fractal::Evaluation& b) {
+  return a.score == b.score && a.output == b.output && a.material == b.material &&
+         a.count_class == b.count_class && a.stack == b.stack && a.head_input == b.head_input &&
+         a.hidden1 == b.hidden1 && a.hidden2 == b.hidden2 && a.royal_attacked == b.royal_attacked;
+}
 
 void mix(std::uint64_t& h, std::uint64_t v) {
   for (int i = 0; i < 8; ++i) {
@@ -617,11 +632,16 @@ void mix(std::uint64_t& h, std::uint64_t v) {
 
 void add_evaluation(const GameState& s, SourceCheck& check) {
   const auto start = std::chrono::steady_clock::now();
+  double cached_seconds = 0;
   // The facts are the ones add_from_source just read for this position.
   fractal::eval_inputs(s, check.facts, check.eval_inputs);
   const std::array<const fractal::Net*, 2> nets = {&*check.bootstrap, &*check.test};
   for (std::size_t n = 0; n < nets.size(); ++n) {
     const fractal::Evaluation e = fractal::evaluate(*nets[n], check.eval_inputs);
+    const auto cached_start = std::chrono::steady_clock::now();
+    const fractal::Evaluation cached = check.evaluators[n]->evaluate(s);
+    cached_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - cached_start).count();
+    if (!same_evaluation(e, cached)) ++check.evaluator_differing;
     mix(check.score_hash[n], static_cast<std::uint64_t>(static_cast<std::int64_t>(e.score)));
     if (e.score == fractal::kScoreClamp || e.score == -fractal::kScoreClamp) ++check.clamped[n];
     if (n == 0) {
@@ -632,7 +652,9 @@ void add_evaluation(const GameState& s, SourceCheck& check) {
     }
   }
   ++check.evaluated;
-  check.eval_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  check.eval_seconds +=
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() - cached_seconds;
+  check.evaluator_seconds += cached_seconds;
 }
 
 /// visit()'s role of a head, in the library's terms.
@@ -897,6 +919,8 @@ int run_records(const Options& opt) {
     source.fired.assign(static_cast<std::size_t>(map.live_count()), false);
     source.bootstrap.emplace(fractal::bootstrap_net());
     source.test.emplace(fractal::test_net(1));
+    source.evaluators[0].emplace(*source.bootstrap, kCheckCacheEntries);
+    source.evaluators[1].emplace(*source.test, kCheckCacheEntries);
   }
   std::set<std::pair<std::uint64_t, int>> seen;
   std::set<std::pair<std::string, int>> seen_fp;
@@ -1327,7 +1351,26 @@ int run_records(const Options& opt) {
                 static_cast<unsigned long long>(source.clamped[1]),
                 static_cast<unsigned long long>(source.score_hash[1]),
                 source.evaluated > 0 ? 1e6 * source.eval_seconds / static_cast<double>(source.evaluated) : 0.0);
-    if (!equal || !no_dead || !placed) return 1;
+    const fractal::EvaluatorStats& es = source.evaluators[1]->stats();
+    std::uint64_t more = 0;
+    for (std::size_t i = 5; i < es.squares_changed.size(); ++i) more += es.squares_changed[i];
+    std::printf("evaluator: board records and a cache of %zu entries a net; turn starts differing from the "
+                "evaluation from scratch %llu; test net 1: %llu of %llu lookups hit, %llu records built from a "
+                "parent and %llu from scratch, %llu evictions; squares changed 0: %llu, 1: %llu, 2: %llu, 3: %llu, "
+                "4: %llu, more: %llu; %.1f us a position for the two nets\n",
+                kCheckCacheEntries, static_cast<unsigned long long>(source.evaluator_differing),
+                static_cast<unsigned long long>(es.hits), static_cast<unsigned long long>(es.lookups),
+                static_cast<unsigned long long>(es.built_from_parent),
+                static_cast<unsigned long long>(es.built_from_scratch),
+                static_cast<unsigned long long>(es.evictions),
+                static_cast<unsigned long long>(es.squares_changed[0]),
+                static_cast<unsigned long long>(es.squares_changed[1]),
+                static_cast<unsigned long long>(es.squares_changed[2]),
+                static_cast<unsigned long long>(es.squares_changed[3]),
+                static_cast<unsigned long long>(es.squares_changed[4]),
+                static_cast<unsigned long long>(more),
+                source.evaluated > 0 ? 1e6 * source.evaluator_seconds / static_cast<double>(source.evaluated) : 0.0);
+    if (!equal || !no_dead || !placed || source.evaluator_differing != 0) return 1;
   }
   return 0;
 }
