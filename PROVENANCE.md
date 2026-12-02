@@ -138,7 +138,8 @@ Files in directories that hold copied files, written for Fractal and not copied 
 
 ## Licences
 
-- Temporal-5D: GPL-3.0, by the same author as Fractal (NE5).
+- Fractal: AGPL-3.0 (`LICENSE`) since 1 December 2026, GPL-3.0 before (NE5).
+- Temporal-5D: by the same author as Fractal; GPL-3.0 at the pinned commit the rules engine was copied from, AGPL-3.0 since 1 December 2026. The copied files are under Fractal's licence (NE5).
 - t0database: MIT. The licence, `data/t0database/LICENSE`, stays with the data.
 - `oracles/drivers/ftxi/ftxi_driver.cpp` adapts code from ftxi's `tools/position_tools.cpp` under the BSD 2-Clause licence. The notice is inside the file. It stays as a test-only program the engine never links (G0's ruling 2, `docs/gates/G0-rulings.md`).
 - `AGENTS.md`, `CONTRIBUTING.md` and `.github/CODEOWNERS` restate Temporal-5D's rules and procedures for the oracle harness in Fractal's terms. They are written for Fractal, not copied.
