@@ -35,6 +35,15 @@
 // Ascending row order makes the cut the same for a position and its colour swap, and the
 // on-board part depends on the board alone.
 //
+// Whether a royal is attacked (6.1 step 3, 8.2; EvalInputs::royal_attacked): for each
+// colour, whether some input fact that is an ATTACK (its victim the attacker's enemy)
+// reaches a royal piece of that colour (t5d::is_royal: a king or a royal queen), on any
+// board, a passed copy included. Defences never set it. It is read from the same facts as
+// the relation rows, at every evaluation, and it is not a net input: the search reads it
+// to decide whether to ask the rules engine for check status. Spec 8.2 puts it in the
+// per-board record; here it comes from the facts read at every call instead, so no record
+// holds it (a ruling).
+//
 // The evaluation (8, 8.4; evaluate). Every number is an integer. A right shift rounds
 // toward minus infinity; CLIP is a clamp to 0..127; WRAPPING arithmetic keeps the low 16
 // bits as a two's-complement value.
@@ -120,7 +129,14 @@ struct EvalInputs {
   std::vector<PastBoard> pasts;  // ascending timeline, then half-turn
   /// Relation rows the bound cut, over every head board and both views.
   std::int64_t relation_overflow = 0;
+  /// By colour, White then Black: some input attack fact reaches a royal of that colour
+  /// (header comment).
+  std::array<bool, 2> royal_attacked{};
 };
+
+/// Whether a royal of each colour is attacked, from a turn start's facts (header
+/// comment): White, then Black.
+std::array<bool, 2> royals_attacked(std::span<const RelationFact> facts) noexcept;
 
 /// The bound on relations (header comment): sorts both lists ascending, keeps the first
 /// up to 250 rows on the board, then rows leaving it up to what is left, and returns how
@@ -162,6 +178,8 @@ struct BoardRecord {
   std::array<std::int16_t, kAccumulatorWidth> accumulator{};
   std::array<std::int32_t, kStacks> material{};
   std::array<std::uint8_t, kEmbeddingWidth> embedding{};
+
+  friend bool operator==(const BoardRecord&, const BoardRecord&) noexcept = default;
 };
 
 struct Evaluation {
@@ -175,6 +193,8 @@ struct Evaluation {
   std::array<std::uint8_t, kHidden1> hidden1{};
   std::array<std::uint8_t, kHidden2> hidden2{};
   EvalCounters counters;
+  /// The inputs' royal_attacked, by colour: White, then Black. Not read by the net.
+  std::array<bool, 2> royal_attacked{};
 };
 
 /// The piece accumulator of `rows`: the piece bias, then each row in the order given,
