@@ -664,3 +664,49 @@ Nanoseconds per position, median of five runs, with the lowest and highest run i
 - **The ceilings,** lowered at each step from 5 and 92: build 4, and the eight-turn node 72, 46 and 45.
 - **Both pins of `tests/test_legality.cpp` hold.** The copied tests pass (366, 3 skipped), and Fractal's own (33 at step 1, 50 at step 2, 54 at step 3).
 - **The copied memory estimate:** `sizeof(GameState)` is 64 bytes larger, 192 to 256, and the searches' estimate of a held position with it. The naive detector on fractal-bench's n = 3 near-mate case stops at its memory ceiling after 997,118 nodes from step 1 on, where the before binary stopped after 1,007,435, as in entry 1: 1.0% fewer. Its verdict, unknown, is the same, and no pin depends on it.
+
+## 10. The records relabelled: which positions later entries measure (2026-12-03)
+
+`data/t0database/to_5dpgn.py` now labels 18 games by the set-up they replay under (`docs/gates/G1a-t0database-labels.md`), so the records it writes by default are not the ones entries 1 to 9 were taken on. This entry puts the two sets side by side at one engine, so that a later figure can be held against an earlier one. Nothing is timed here: the counts are the program's own and do not depend on the machine.
+
+- **The two sets.** `to_5dpgn.py OUT --as-source` writes every game as the source's server labels it, Standard - Turn Zero: the records of entries 1 to 9, byte for byte. `to_5dpgn.py OUT` writes the relabelled records: 15 games as Standard - Defended Pawn, 2 as Standard - Two Timelines and 1 as Standard.
+- **From this entry on, every entry names its records.** A figure compared with entries 1 to 9, or with a baseline they give, is taken on the `--as-source` records, or beside its baseline on the same records.
+- **Engine:** `86d1fd6`'s, item 1 done. The last row of the second table is the engine before item 1 (`1d35471`'s).
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commands:**
+
+  ```
+  python -I data/t0database/to_5dpgn.py build/t0db                          (relabelled)
+  python -I data/t0database/to_5dpgn.py build/t0db-as-source --as-source    (as entries 1 to 9)
+  fractal-legality --records DIR --passes 1 --no-pin
+  fractal-legality --records DIR --verify --no-pin
+  ```
+
+### The positions
+
+| | As the source labels the games | Relabelled |
+| --- | ---: | ---: |
+| Records that replay to the end in parse mode | 716 | 733 |
+| Turn starts under 50 boards | 19,410 | 19,927 |
+| Turn starts at 50-99 boards | 3,162 | 3,192 |
+| Turn starts at 100-199 boards | 189 | 189 |
+| All distinct turn starts | 22,761 | 23,308 |
+| Of them with no legal turn (checkmate, stalemate) | 597 (596, 1) | 612 (611, 1) |
+
+- **The 17 more records** are the Defended Pawn and Two Timelines games, which stop within their first actions under the Turn Zero label. Game 115 replays to the end in parse mode under either label; relabelled as Standard its positions have no turn-zero board.
+- **`--verify` finds 0 differences on both sets:** 435,884 scans compared on the first and 446,424 on the second.
+
+### Allocations
+
+| Heap allocations per position | As the source labels the games | Relabelled |
+| --- | ---: | ---: |
+| Under 50 boards: build | 2.15 | 2.15 |
+| Under 50 boards: K turns | 40.82 | 40.81 |
+| 50-99 boards: build | 2.61 | 2.61 |
+| 50-99 boards: K turns | 86.71 | 86.53 |
+| 100-199 boards: build | 3.93 | 3.93 |
+| 100-199 boards: K turns | 164.79 | 164.79 |
+| Before item 1, under 50 boards: build, K turns | 3.15, 87.88 | 3.15, 87.90 |
+
+- **The two sets differ by at most 0.2 of an allocation in any band.** The first column is entry 9's step 3, to the last digit.
+- **CI's ceilings** (build 4, the eight-turn node 45) are held on the relabelled records from this change on: 2.15 and 40.81.
