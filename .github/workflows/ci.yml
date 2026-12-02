@@ -66,6 +66,8 @@ jobs:
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+      - name: t0database's set-ups, held to the table recorded from the engine's replay
+        run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
       - name: Harness self-test
@@ -138,6 +140,8 @@ jobs:
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+      - name: t0database's set-ups, held to the table recorded from the engine's replay
+        run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
       - name: Harness self-test

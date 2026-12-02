@@ -51,7 +51,7 @@ Each of Fractal's 761 records and the ftxi file for its game number were replaye
   - **13 where ftxi corrected a transcription.** Fractal's record stops on an illegal or unreadable move, and ftxi's file plays on (games 35, 193, 615, 725, 728, 734, 737, 740, 747, 748, 752, 758, 760). `import.json` lists ftxi's corrections, such as game 35's reconstructed turn 5.
   - **12 where ftxi's file is unreadable at its last action.** ftxi keeps an unfinished final action in a comment that holds a clock comment of its own: `{unfinished final turn: / {0:00}(-1T23)Qh2f4 (1T23)Nf6e4}`. The braces nest. The engine ends the comment at the first `}`, and then finds a `}` without a `{`. Fractal's record of the same game has the unfinished action as moves, and stops one action later on a submission the rules refuse, its obligations unmet.
 
-**What this means for Fractal's own data.** The 19 mislabelled games are among the 69 of Fractal's 761 records that do not replay to the end. Two things follow:
+**What this means for Fractal's own data.** ~~The 19 mislabelled games are among the 69 of Fractal's 761 records that do not replay to the end.~~ *Corrected on 2 December: 69 is 761 less G0's 692 usable games, and counts the 24 duplicates. 46 records do not replay to the end in full, 45 in parse mode, and the 19 games ftxi lists are among them (`docs/gates/G1a-t0database-labels.md`).* Two things follow:
 
 - Spec §13.4's "all recorded as Standard - Turn Zero" describes the converter's output, not the games.
 - Nothing trains on them yet: the openings from t0database (ND4) start at G2.

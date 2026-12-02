@@ -128,6 +128,15 @@ Proposed in `docs/gates/G1a-corpus.md`, ruled in `docs/gates/G1a-rulings-corpus-
 | `oracles/golden/MANIFEST` | Written by the same recording. | `67054238501196420b95c1e4c78fd41cef90fd90f9d86be6d9bbdfe53a9d2855` |
 | `oracles/DISAGREEMENTS.md` | Rendered again from the golden files by the same recording, and once more by `golden --render` after `golden.py`'s paragraph changed. | `12902285ec78877cd15e31d526229ecbeb7b1c641a5a698c48fd34d80354a193` |
 
+### t0database's labels (G1a ruling 3 of 29 November)
+
+Recorded in `docs/gates/G1a-t0database-labels.md`. `Data.csv` has no variant column; the games that were not played on Standard - Turn Zero are found by the engine's own replay and listed in `data/t0database/variants.tsv`.
+
+| File | Change | SHA-256 now, below the header |
+| --- | --- | --- |
+| `data/t0database/to_5dpgn.py` | A game with no headers that `variants.tsv` lists gets the `Board` that table names, in place of the source server's `Standard - Turn Zero`; `--as-source` leaves the table out and writes every game as before, byte for byte. The conversion is split into `labels()`, `games()` and `main()` so that `tools/t0db_labels.py` reads the same records; a table that labels a game twice, with the server's board, or a game that is not a row without headers is refused. No move is read or rewritten, as before. | `bd8e146ba392eab033ad2c3697c4a6c77a948e2d1902fdc6f23093bc212e77a2` |
+| `data/t0database/README.md` | "Reading it" says how the set-up of 18 games is labelled, where the table comes from and what `--as-source` writes. | `bf4cbb5442336fa870fb5e23ee2a26bce07a50800c4fa78d875a459f639f0f54` |
+
 ## Fractal's own files
 
 Files in directories that hold copied files, written for Fractal and not copied from anywhere. `python tools/check_provenance.py` fails on any other file there without a row in this file. A row may end in `/**` to name a whole directory.
@@ -141,6 +150,7 @@ Files in directories that hold copied files, written for Fractal and not copied 
 | `engine/src/small_words.hpp` | The run of words the turn generator keeps its bit sets and boxes in, inside the object up to a fixed size (spec §3.3 item 6b). Tested by `tests/test_small_words.cpp`. |
 | `oracles/oracle_harness/variant_header.py` | Feeds ftxi's online games with their `Variant` header written as `Board` (G1a corpus rulings); used by `corpus.py`. Tested by `oracles/tests/test_variant_header.py`. |
 | `oracles/tests/test_variant_header.py` | The tests of `variant_header.py`, written by hand from the notation specification's "Headers", and of the manifest's pin on the rewritten text, in a sandbox: `verify`, `feed`, `read` and `describe_candidate` on a fake oracle standing in for ftxi. |
+| `data/t0database/variants.tsv` | The t0database games that were not played on Standard - Turn Zero, with the set-up each replays to the end under (spec §13.4). Recorded by `tools/t0db_labels.py --write` from the engine's own replay, never by hand; the same tool without `--write` holds it to that in CI. |
 
 ## Licences
 
