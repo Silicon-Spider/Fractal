@@ -2,7 +2,7 @@
 //   source: engine/src/multiverse.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: the timeline table holds up to four timelines inside the multiverse (Fractal spec 3.3 item 1); see PROVENANCE.md
+//   state:  changed: the timeline table holds up to four timelines inside the multiverse; timelines and chunk lists are made from the per-thread pools of t5d/pool.hpp (Fractal spec 3.3 item 1); see PROVENANCE.md
 // Multiverse edits: copy-on-write per timeline, persistent board sequences,
 // incremental counts and key.
 
@@ -31,8 +31,8 @@ void BoardSequence::push_back(BoardRef board) {
     // The tail is full: it becomes a new chunk, shared from now on, and the
     // list of chunks is rebuilt with it. Allocate everything first, so that a
     // bad_alloc leaves the sequence unchanged.
-    auto chunk = std::make_shared<Chunk>();
-    auto list = std::make_shared<ChunkList>();
+    auto chunk = detail::make_pooled<Chunk>();
+    auto list = detail::make_pooled<ChunkList>();
     list->reserve((chunks_ ? chunks_->size() : 0) + 1);
     if (chunks_) list->assign(chunks_->begin(), chunks_->end());
     for (std::size_t i = 0; i < kChunkSize; ++i) chunk->boards[i] = std::move(tail_[i]);
@@ -189,7 +189,7 @@ void Multiverse::add_timeline(NewTimeline nt) {
     pieces += static_cast<std::size_t>(board.piece_count());
   }
 
-  auto t = std::make_shared<Timeline>();
+  auto t = detail::make_pooled<Timeline>();
   t->position_ = p;
   t->first_half_turn_ = nt.first_half_turn;
   for (BoardRef& board : nt.boards) t->boards_.push_back(std::move(board));
@@ -227,7 +227,7 @@ void Multiverse::append_board(int p, BoardRef board) {
   const int pieces = board->piece_count();
   // Copy-on-write: the old Timeline object stays with every other copy. The
   // copy shares the old one's chunks of boards (BoardSequence).
-  auto t = std::make_shared<Timeline>(old);
+  auto t = detail::make_pooled<Timeline>(old);
   t->boards_.push_back(std::move(board));
   // The old head becomes a history board: its en-passant square, if it has
   // one, leaves the key (zobrist::keyed_content_hash).
@@ -255,7 +255,7 @@ void Multiverse::replace_head(int p, BoardRef board) {
   const std::uint64_t new_hash = board->content_hash();
   const auto old_pieces = static_cast<std::size_t>(former.piece_count());
   const auto new_pieces = static_cast<std::size_t>(board->piece_count());
-  auto t = std::make_shared<Timeline>(old);  // the only step that can throw
+  auto t = detail::make_pooled<Timeline>(old);  // the only step that can throw
   t->boards_.set_back(std::move(board));
   // Head for head: both are keyed with their full content hash.
   key_.replace_board(old_hash, new_hash, p, h);
