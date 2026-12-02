@@ -281,29 +281,41 @@ int positive_int(std::string_view name, const char* text) {
   return static_cast<int>(v);
 }
 
+// The command line, read from left to right: each option, and the word after it where
+// the option takes a value.
+struct CommandLine {
+  int count;
+  char** words;
+  int at = 0;
+
+  bool more() const { return at + 1 < count; }
+  std::string_view option() { return words[++at]; }
+  const char* value_of(std::string_view name) {
+    if (!more()) throw std::invalid_argument(std::string(name) + ": missing value");
+    return words[++at];
+  }
+};
+
 Options parse_options(int argc, char** argv) {
   Options o;
-  for (int i = 1; i < argc; ++i) {
-    const std::string_view a = argv[i];
-    const auto value = [&]() -> const char* {
-      if (i + 1 >= argc) throw std::invalid_argument(std::string(a) + ": missing value");
-      return argv[++i];
-    };
+  CommandLine line{argc, argv};
+  while (line.more()) {
+    const std::string_view a = line.option();
     if (a == "--help" || a == "-h") {
       usage(stdout);
       std::exit(0);
     } else if (a == "--records") {
-      o.records = value();
+      o.records = line.value_of(a);
     } else if (a == "--json") {
-      o.json = value();
+      o.json = line.value_of(a);
     } else if (a == "--passes") {
-      o.passes = positive_int(a, value());
+      o.passes = positive_int(a, line.value_of(a));
     } else if (a == "--stride") {
-      o.stride = positive_int(a, value());
+      o.stride = positive_int(a, line.value_of(a));
     } else if (a == "--turns") {
-      o.turns = positive_int(a, value());
+      o.turns = positive_int(a, line.value_of(a));
     } else if (a == "--scorer") {
-      const std::string_view s = value();
+      const std::string_view s = line.value_of(a);
       if (s != "bands" && s != "hash") throw std::invalid_argument("--scorer: bands or hash");
       o.bands = s == "bands";
     } else if (a == "--no-pin") {
