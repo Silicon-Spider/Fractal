@@ -12,9 +12,10 @@
 //    (docs/rules/README.md: the pieces 4.1-4.13, the colour rule L4, paths J7 and J8,
 //    S7 and S8) and the reading of spec 7.3, and written beside its check.
 //  - The other tests hold the facts to the engine's movegen by routes of their own, on
-//    seeded random games: generate_moves for the mover, piece-by-piece moves on a
-//    passed multiverse the test builds itself, and a recoloured piece's captures for a
-//    defence.
+//    seeded random games (tests/relation_games.hpp, moved there from this file to be
+//    shared with tests/test_features.cpp): generate_moves for the mover, piece-by-piece
+//    moves on a passed multiverse the test builds itself, and a recoloured piece's
+//    captures for a defence.
 //  - The totals at the end are pins recorded from this implementation, so that a later,
 //    faster scan can be held equal to it.
 
@@ -32,7 +33,7 @@
 #include <vector>
 
 #include "fractal/relations.hpp"
-#include "synthetic.hpp"
+#include "relation_games.hpp"
 #include "t5d/board.hpp"
 #include "t5d/move.hpp"
 #include "t5d/movegen.hpp"
@@ -47,25 +48,21 @@
 using namespace t5d;
 using fractal::RelationFact;
 using fractal::RelationScratch;
+using fractal_test::board_of;
+using fractal_test::brief;
+using fractal_test::facts_of;
+using fractal_test::fail_at;
+using fractal_test::games;
+using fractal_test::play;
+using fractal_test::play_on;
+using fractal_test::Played;
+using fractal_test::sq;
+using fractal_test::standard_after;
+using fractal_test::variant_named;
 
 namespace {
 
-// ---- reading facts --------------------------------------------------------------------------
-
-std::vector<RelationFact> facts_of(const GameState& s) {
-  std::vector<RelationFact> out;
-  RelationScratch scratch;
-  fractal::relation_facts(s, out, scratch);
-  return out;
-}
-
-int sq(const char* name) { return make_square(name[0] - 'a', name[1] - '1'); }
-
-// "Qd1-Bc1": the attacker and the victim, by letter (White upper case) and square.
-std::string brief(const RelationFact& f) {
-  return std::string(1, f.attacker.letter()) + square_name(f.attacker_square) + "-" +
-         std::string(1, f.victim.letter()) + square_name(f.victim_square);
-}
+// ---- reading facts: facts_of, sq and brief are in tests/relation_games.hpp ------------------
 
 // Everything in a fact but its two pieces and squares.
 struct Where {
@@ -121,57 +118,10 @@ void expect_facts(const std::vector<RelationFact>& facts, Pred pred, const std::
   CHECK_EQ(joined(found), joined(expected));
 }
 
-// ---- playing moves through the engine ----------------------------------------------------------
+// ---- playing moves through the engine: play, play_on and standard_after are in
+// ---- tests/relation_games.hpp ------------------------------------------------------------------
 
-const Variant& variant_named(const char* name) {
-  const Variant* v = find_variant(name);
-  if (v == nullptr) throw std::runtime_error(std::string("the engine does not set up ") + name);
-  return *v;
-}
-
-// The player to move's one move of the piece on `from` of (from_timeline, from_half_turn)
-// to `to` of (to_timeline, to_half_turn), taken from generate_moves; a promotion to a queen.
-void play(GameState& s, int from_timeline, int from_half_turn, const char* from, int to_timeline,
-          int to_half_turn, const char* to) {
-  MoveList moves;
-  generate_moves(s, moves);
-  std::vector<Move> found;
-  for (const Move& m : moves) {
-    if (m.from_timeline == from_timeline && m.from_half_turn == from_half_turn && m.from_square == sq(from) &&
-        m.to_timeline == to_timeline && m.to_half_turn == to_half_turn && m.to_square == sq(to) &&
-        (!m.promotes() || m.promotion == PieceKind::Queen)) {
-      found.push_back(m);
-    }
-  }
-  REQUIRE_EQ(found.size(), std::size_t{1});
-  s.apply(found.front());
-}
-
-// A move within timeline p's playable board.
-void play_on(GameState& s, int timeline, const char* from, const char* to) {
-  const int h = s.multiverse().timeline(timeline)->last_half_turn();
-  play(s, timeline, h, from, timeline, h, to);
-}
-
-// Standard's start with the given moves on timeline 0, one action each, alternately.
-GameState standard_after(std::initializer_list<std::pair<const char*, const char*>> moves,
-                         const RuleOptions& rules = {}) {
-  GameState s = variant_start(variant_named("Standard"), rules);
-  for (const auto& [from, to] : moves) {
-    play_on(s, 0, from, to);
-    s.submit();
-  }
-  return s;
-}
-
-// ---- boards and multiverses built by hand ------------------------------------------------------
-
-BoardRef board_of(std::initializer_list<std::pair<const char*, Piece>> pieces, const char* en_passant = nullptr) {
-  BoardBuilder b(BoardSize{8, 8});
-  for (const auto& [square, piece] : pieces) b.put(sq(square), piece);
-  if (en_passant != nullptr) b.set_en_passant(sq(en_passant));
-  return b.publish();
-}
+// ---- boards and multiverses built by hand (board_of: tests/relation_games.hpp) -----------------
 
 struct Line {
   int first_half_turn = 2;
@@ -231,105 +181,9 @@ std::vector<RelationFact> sorted(std::vector<RelationFact> v) {
   return v;
 }
 
-struct Fnv {
-  std::uint64_t h = 0xCBF29CE484222325ull;
-  void feed(long long v) noexcept {
-    const auto u = static_cast<std::uint64_t>(v);
-    for (int i = 0; i < 8; ++i) {
-      h ^= (u >> (8 * i)) & 0xFFu;
-      h *= 0x100000001B3ull;
-    }
-  }
-};
+using fractal_test::Fnv;
 
-// ---- the random games -------------------------------------------------------------------------
-
-struct Played {
-  std::string name;
-  std::vector<GameState> turn_starts;
-};
-
-RuleOptions numbered_rules(int k) {
-  RuleOptions r;
-  switch (k) {
-    case 1:  // Q20's alternative: no landing on an inactive timeline's history
-      r.inactive_history_is_destination = false;
-      break;
-    case 2:  // four promotion pieces, so movegen repeats a promoting capture four times
-      r.promotions = PromotionSet::of({PieceKind::Queen, PieceKind::Rook, PieceKind::Bishop, PieceKind::Knight});
-      break;
-    case 3:  // Q8's alternative: no landing on a turn-zero history board
-      r.turn_zero_reachable = false;
-      break;
-    case 4:
-      r.promotions = PromotionSet::of({PieceKind::Queen, PieceKind::Knight});
-      r.inactive_history_is_destination = false;
-      break;
-    default:
-      break;
-  }
-  return r;
-}
-
-// Every turn start of 27 seeded pseudo-legal games (the copied synthetic player): the four
-// gen-1 variants and five others - a second royal kind, brawns, 5x5 boards, two and more
-// starting timelines - under the default rules and four alternatives. Odd games may create
-// inactive timelines.
-const std::vector<Played>& games() {
-  static const std::vector<Played> all = [] {
-    struct Row {
-      const char* variant;
-      int rules;
-    };
-    const Row rows[] = {
-        {"Standard", 0},                    {"Standard", 2},                    {"Standard", 1},
-        {"Standard - Turn Zero", 0},        {"Standard - Turn Zero", 3},        {"Standard - Turn Zero", 1},
-        {"Standard - Defended Pawn", 0},    {"Standard - Defended Pawn", 1},    {"Standard - Defended Pawn", 2},
-        {"Standard - Half Reflected", 0},   {"Standard - Half Reflected", 1},   {"Standard - Half Reflected", 2},
-        {"Standard - Two Timelines", 0},    {"Standard - Two Timelines", 1},    {"Standard - Two Timelines", 2},
-        {"Standard - Reversed Royalty", 0}, {"Standard - Reversed Royalty", 2}, {"Standard - Reversed Royalty", 1},
-        {"Focused - Just Brawns", 2},       {"Focused - Just Brawns", 4},       {"Focused - Just Brawns", 0},
-        {"Misc - Timeline Formations", 0},  {"Misc - Timeline Formations", 1},  {"Misc - Timeline Formations", 2},
-        {"Small", 2},                       {"Small", 4},                       {"Small", 0},
-    };
-    std::vector<Played> out;
-    int index = 0;
-    for (const Row& row : rows) {
-      (void)variant_named(row.variant);
-      synthetic::Spec spec;
-      spec.variant = row.variant;
-      spec.rules = numbered_rules(row.rules);
-      spec.seed = 9100 + 37 * static_cast<std::uint64_t>(index);
-      spec.target_active = 1 + index % 4;
-      spec.branch_percent = 30;
-      spec.active_branches_only = index % 2 == 0;
-      spec.target_boards = 60;
-      spec.max_actions = 400;
-      const synthetic::Game game = synthetic::play_until_reached(spec, 8);
-      Played p;
-      p.name = std::string(row.variant) + " rules " + std::to_string(row.rules) + " seed " +
-               std::to_string(game.seed);
-      GameState s = game.start;
-      p.turn_starts.push_back(s);
-      for (const std::vector<Move>& action : game.actions) {
-        for (const Move& m : action) s.apply(m);
-        s.submit(CheckRuling::none());
-        p.turn_starts.push_back(s);
-      }
-      if (game.stop == synthetic::Stop::Target && !(s == game.state)) {
-        throw std::runtime_error("the replay of " + p.name + " is not the game played");
-      }
-      out.push_back(std::move(p));
-      ++index;
-    }
-    return out;
-  }();
-  return all;
-}
-
-void fail_at(const char* file, int line, const Played& game, std::size_t turn, const std::string& what) {
-  t5d_test::record_failure(file, line, game.name + ", turn start " + std::to_string(turn) + ": " + what);
-}
+// ---- the random games: tests/relation_games.hpp (shared with tests/test_features.cpp) ------
 
 // The attacks of colour c, by the test's own route: each of c's pieces on each head, one
 // by one, through append_moves_from - on the real multiverse where c is the mover and to

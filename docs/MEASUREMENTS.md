@@ -763,3 +763,41 @@ The relation-fact source of spec §3.3 item 4 (`docs/gates/G1b-relations.md`) is
 - **The first column is entry 2's** to the last digit: 2,496,465 relations over 15,387 turn starts, 162.2 a position, and 1,254,802 inputs, 81.5 a position, 21.5 of them leaving the board.
 - **The histograms are equal** in all three runs, tuple by tuple.
 - **Not a timing:** the tool takes 0.86 s over the relabelled records without the check and 1.35 s with it, three runs each within 0.03 s. That bounds the source with a map update a fact at about 21 µs a position. The cost of the attack channel is NM6's to measure.
+
+## 13. The feature index on t0database: rows that fire, and Δt (2026-12-03)
+
+The feature index of spec §7 (`docs/gates/G1b-features.md`) maps every relation fact to a row in each colour's view. `fractal-relhist --check-source` now does that for every fact of every turn start, fails on an input that lands on a dead row, and holds each head board's role to the tool's own reading. Nothing is timed but the live-row map's derivation: the counts are the programs' own.
+
+- **Engine:** `86f1a27`'s, with the index added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Records:** the `--as-source` records for G0's start games (entries 1 to 9), and the relabelled ones (entry 10).
+- **Commands:**
+
+  ```
+  fractal-relhist --records build/t0db-as-source --games build/g0/start-games.txt --check-source
+  fractal-relhist --records build/t0db --check-source
+  ```
+
+| | G0's 507 start games, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: |
+| Distinct turn starts | 15,387 | 23,308 |
+| Relations, in each view | 2,496,465 | 3,791,525 |
+| Not inputs (defences onto history boards) | 1,241,663 | 1,877,097 |
+| Inputs on live rows: White's view, Black's view | 1,248,131 and 1,248,135 | 1,904,618 and 1,904,617 |
+| Inputs on the dropped half of a symmetric pair: White's, Black's | 6,671 and 6,667 | 9,810 and 9,811 |
+| Inputs on dead rows | 0 | 0 |
+| Live rows that fire at least once, of 68,304 | 9,726 | 10,805 |
+| Of them among the gen-1 kinds, of 18,072 | 9,726 | 10,805 |
+| Head boards | 25,202 | 38,110 |
+| Δt to the present: behind | 611 | 777 |
+| Δt 0 | 17,611 | 26,740 |
+| Δt 1 | 1,663 | 2,568 |
+| Δt 2 | 1,375 | 2,118 |
+| Δt 3-4 | 1,853 | 2,678 |
+| Δt 5+ | 2,089 | 3,229 |
+| Head roles differing from the tool's own reading | 0 | 0 |
+
+- **The first column's Δt buckets are entry 2's** to the last digit, from the library's reading of "the present" and "rounded up" (`docs/gates/G1b-features.md`, rulings 1 and 2).
+- **The 6,671 halves** are G0's count of relations on its dropped symmetric rows.
+- **54% of the gen-1 rows fire in the start games,** and 60% over every record.
+- **The live-row map is derived from movegen in about 6 ms:** the reach of every kind and side, both colours, and the 110,592 rows' fates. One run each; the figure is the tool's own clock around the first call.

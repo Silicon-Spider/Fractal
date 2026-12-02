@@ -24,7 +24,11 @@
 //   --out FILE          the histograms, JSON.
 //   --check-source      also read every position through fractal::relation_facts (the
 //                       library form of this reading, include/fractal/relations.hpp) and
-//                       fail unless its histogram equals this tool's own, tuple by tuple.
+//                       fail unless its histogram equals this tool's own, tuple by tuple;
+//                       and map every fact to its feature row in both views
+//                       (include/fractal/features.hpp), counting the facts on live rows,
+//                       on the dropped half of a symmetric pair and not inputs, and the
+//                       live rows that fire - failing if any fact lands on a dead row.
 //   --probe FILE        the reachability table, JSON (independent of --records).
 //
 // Relation semantics (also written into the output; see kSemantics): a relation
@@ -59,6 +63,7 @@
 #include <utility>
 #include <vector>
 
+#include "fractal/features.hpp"
 #include "fractal/relations.hpp"
 #include "t5d/board.hpp"
 #include "t5d/fingerprint.hpp"
@@ -561,7 +566,48 @@ struct SourceCheck {
   std::uint64_t positions_differing = 0;  // positions whose relation count differs from visit()'s
   std::vector<fractal::RelationFact> facts;
   fractal::RelationScratch scratch;
+  // Every fact mapped to its feature row in both views (include/fractal/features.hpp,
+  // spec 7.3), index 0 White's view and 1 Black's: on a live row, on the dropped half of
+  // a symmetric pair, not an input, or on a dead row (relation_row throws: must be 0).
+  std::array<std::uint64_t, 2> rows_live{};
+  std::array<std::uint64_t, 2> rows_halves{};
+  std::array<std::uint64_t, 2> rows_not_inputs{};
+  std::array<std::uint64_t, 2> rows_dead{};
+  std::string first_dead;
+  std::vector<bool> fired;  // per live row: fired in either view
+  double map_seconds = 0;   // the live-row map's derivation, timed at its first use
+  // Every head board's role and placement from the library (spec 7.1, 7.4), the role and
+  // who moves there held to visit()'s own reading.
+  std::uint64_t heads = 0;
+  std::uint64_t roles_differing = 0;
+  std::uint64_t playable_differing = 0;
+  std::array<std::uint64_t, 6> delta{};  // Delta t to the present: behind, 0, 1, 2, 3-4, 5+
 };
+
+/// visit()'s role of a head, in the library's terms.
+fractal::HeadRole tool_role(const GameState& s, int timeline, int half_turn) {
+  if (!s.active(timeline)) return fractal::HeadRole::Inactive;
+  if (to_move_at(half_turn) != s.to_move()) return fractal::HeadRole::Opponent;
+  return s.mandatory(timeline) ? fractal::HeadRole::Mandatory : fractal::HeadRole::Optional;
+}
+
+void add_placement_from_source(const GameState& s, SourceCheck& check) {
+  for (const TimelineRef& t : s.multiverse().timelines()) {
+    const int p = t->position();
+    const int h = t->last_half_turn();
+    ++check.heads;
+    if (fractal::head_role(s, p) != tool_role(s, p, h)) ++check.roles_differing;
+    const fractal::Placement white = fractal::placement(s, p, Colour::White);
+    const fractal::Placement black = fractal::placement(s, p, Colour::Black);
+    // Who moves there next, and whether the mover must: the same in both views.
+    const bool mover_next = to_move_at(h) == s.to_move();
+    const fractal::Playable expected =
+        !mover_next ? fractal::Playable::No
+                    : s.mandatory(p) ? fractal::Playable::Mandatory : fractal::Playable::Optional;
+    if (white.playable != expected || black.playable != expected) ++check.playable_differing;
+    ++check.delta[static_cast<std::size_t>(white.delta)];
+  }
+}
 
 /// A fact's tuple, as visit() keys its own relations.
 RelKey source_key(const fractal::RelationFact& f, Colour mover) {
@@ -584,6 +630,31 @@ void add_from_source(const GameState& s, std::uint64_t visited, SourceCheck& che
     if (fractal::is_input(f)) {
       ++check.inputs;
       if (f.dl != 0 || f.victim_half_turn != f.attacker_half_turn) ++check.inputs_off_board;
+    }
+  }
+  // The feature rows of every fact, in both views.
+  const int height = s.multiverse().board_size().height;
+  for (const Colour view : {Colour::White, Colour::Black}) {
+    const auto v = static_cast<std::size_t>(index_of(view));
+    for (const fractal::RelationFact& f : check.facts) {
+      try {
+        const fractal::RelationRow r = fractal::relation_row(f, view, height);
+        switch (r.outcome) {
+          case fractal::FactOutcome::Live:
+            ++check.rows_live[v];
+            check.fired[static_cast<std::size_t>(r.live)] = true;
+            break;
+          case fractal::FactOutcome::SymmetricHalf:
+            ++check.rows_halves[v];
+            break;
+          case fractal::FactOutcome::NotAnInput:
+            ++check.rows_not_inputs[v];
+            break;
+        }
+      } catch (const std::logic_error& e) {
+        ++check.rows_dead[v];
+        if (check.first_dead.empty()) check.first_dead = e.what();
+      }
     }
   }
 }
@@ -753,6 +824,12 @@ int run_records(const Options& opt) {
   Checks ck;
   Scratch sc;
   SourceCheck source;
+  if (opt.check_source) {
+    const auto map_start = std::chrono::steady_clock::now();
+    const fractal::LiveRowMap& map = fractal::live_row_map();  // derived from movegen on first use
+    source.map_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - map_start).count();
+    source.fired.assign(static_cast<std::size_t>(map.live_count()), false);
+  }
   std::set<std::pair<std::uint64_t, int>> seen;
   std::set<std::pair<std::string, int>> seen_fp;
   std::array<Bucket, 4> buckets{};
@@ -837,7 +914,10 @@ int run_records(const Options& opt) {
       seen_fp.insert({t5d::fingerprint(s.multiverse()).fingerprint, index_of(s.to_move())});
       if (!seen.insert({s.zobrist(), index_of(s.to_move())}).second) continue;
       const std::uint64_t n = visit(s, hist, ck, sc);
-      if (opt.check_source) add_from_source(s, n, source);
+      if (opt.check_source) {
+        add_from_source(s, n, source);
+        add_placement_from_source(s, source);
+      }
       const Multiverse& mv = s.multiverse();
       Bucket& b = buckets[bucket_of(mv.board_count())];
       ++b.positions;
@@ -1116,7 +1196,44 @@ int run_records(const Options& opt) {
                 static_cast<unsigned long long>(source.inputs_off_board),
                 static_cast<unsigned long long>(source.positions_differing),
                 equal ? "EQUAL to" : "DIFFERS from");
-    if (!equal) return 1;
+    const fractal::LiveRowMap& map = fractal::live_row_map();
+    std::uint64_t fired = 0;
+    std::uint64_t fired_gen1 = 0;
+    for (std::size_t r = 0; r < source.fired.size(); ++r) {
+      if (source.fired[r]) ++fired;
+    }
+    for (const std::int32_t r : map.gen1_rows()) {
+      if (source.fired[static_cast<std::size_t>(r)]) ++fired_gen1;
+    }
+    for (std::size_t v = 0; v < 2; ++v) {
+      std::printf("feature rows, %s's view: %llu facts on live rows, %llu on the dropped half of a symmetric "
+                  "pair, %llu not inputs, %llu on dead rows\n",
+                  v == 0 ? "White" : "Black", static_cast<unsigned long long>(source.rows_live[v]),
+                  static_cast<unsigned long long>(source.rows_halves[v]),
+                  static_cast<unsigned long long>(source.rows_not_inputs[v]),
+                  static_cast<unsigned long long>(source.rows_dead[v]));
+    }
+    std::printf("feature rows: live rows that fire at least once, in either view: %llu of %d; among the gen-1 "
+                "kinds %llu of %zu; live-row map derived from movegen in %.3f s\n",
+                static_cast<unsigned long long>(fired), map.live_count(),
+                static_cast<unsigned long long>(fired_gen1), map.gen1_rows().size(), source.map_seconds);
+    const bool no_dead = source.rows_dead[0] == 0 && source.rows_dead[1] == 0;
+    if (!no_dead) std::printf("feature rows: FACTS ON DEAD ROWS; the first: %s\n", source.first_dead.c_str());
+    const bool placed = source.heads == hist.heads && source.roles_differing == 0 &&
+                        source.playable_differing == 0;
+    std::printf("placement: %llu head boards; Delta t to the present, in whole turns: behind %llu, 0 %llu, "
+                "1 %llu, 2 %llu, 3-4 %llu, 5+ %llu; roles differing from this tool's %llu, who moves next "
+                "differing %llu\n",
+                static_cast<unsigned long long>(source.heads),
+                static_cast<unsigned long long>(source.delta[0]),
+                static_cast<unsigned long long>(source.delta[1]),
+                static_cast<unsigned long long>(source.delta[2]),
+                static_cast<unsigned long long>(source.delta[3]),
+                static_cast<unsigned long long>(source.delta[4]),
+                static_cast<unsigned long long>(source.delta[5]),
+                static_cast<unsigned long long>(source.roles_differing),
+                static_cast<unsigned long long>(source.playable_differing));
+    if (!equal || !no_dead || !placed) return 1;
   }
   return 0;
 }
