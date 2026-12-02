@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/corpus.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  changed: ftxi's online games fed with their Variant header written as Board (Fractal G1a corpus rulings); see PROVENANCE.md
+#   state:  changed: ftxi's online games fed with their Variant header written as Board (Fractal G1a corpus rulings); the check asks git once a source, not once a record; see PROVENANCE.md
 """The pinned game-record corpus.
 
 Third-party records are never copied into this repository. The manifest names
@@ -243,10 +243,83 @@ def read(record: Record, lock: Lock) -> bytes:
     return given.data
 
 
+class _Pinned:
+    """What one pinned source holds at its locked commit, asked of git once for a whole check and
+    not once a record (Fractal: with 768 records the check launched git some 3,000 times, 40 s of
+    every `verify` and of every gate run). It answers as gitutil's own calls answer, one by one:
+    whether the source is checked out, whether it has the commit, the object at a path, a blob's
+    bytes. It lives for one check: nothing is remembered from one check to the next.
+    """
+
+    def __init__(self, pin) -> None:
+        self.pin = pin
+        self._is_checkout: bool | None = None
+        self._has_commit: bool | None = None
+        self._tree: dict[str, str] | None = None
+        self._asked: dict[str, str | None] = {}
+        self._blobs: dict[str, bytes] = {}
+
+    @property
+    def is_checkout(self) -> bool:
+        if self._is_checkout is None:
+            self._is_checkout = gitutil.is_checkout(self.pin.checkout)
+        return self._is_checkout
+
+    @property
+    def readable(self) -> bool:
+        """Checked out, at a commit it holds."""
+        if not self.is_checkout:
+            return False
+        if self._has_commit is None:
+            self._has_commit = gitutil.has_commit(self.pin.checkout, self.pin.commit)
+        return self._has_commit
+
+    def blob_id(self, path: str) -> str | None:
+        """The object at ``path`` in the locked commit, or None: gitutil.blob_id's answer."""
+        if self.readable:
+            if self._tree is None:
+                self._tree = {entry: oid for _, oid, entry in gitutil.list_tree(self.pin.checkout, self.pin.commit)}
+            if path in self._tree:
+                return self._tree[path]
+        # A path the listing lacks - no such file, a directory - and a source that is not readable
+        # are asked of git itself, as each always was.
+        if path not in self._asked:
+            self._asked[path] = gitutil.blob_id(self.pin.checkout, self.pin.commit, path)
+        return self._asked[path]
+
+    def load(self, blobs: list[str]) -> None:
+        """Read these blobs in one run of git, for blob() to hand out."""
+        self._blobs.update(gitutil.read_blobs(self.pin.checkout, [blob for blob in blobs if blob not in self._blobs]))
+
+    def blob(self, blob: str) -> bytes:
+        """The blob's bytes: gitutil.read_blob's answer, and its error for what is no blob."""
+        if blob not in self._blobs:
+            self._blobs[blob] = gitutil.read_blob(self.pin.checkout, blob)
+        return self._blobs[blob]
+
+
 def verify(records: list[Record], lock: Lock) -> list[Finding]:
     findings: list[Finding] = []
     seen_ids: set[str] = set()
     seen_hashes: dict[str, str] = {}
+    sources: dict[str, _Pinned] = {}
+
+    def source_of(name: str) -> _Pinned:
+        if name not in sources:
+            sources[name] = _Pinned(lock.pin(name))
+        return sources[name]
+
+    # The bytes of every record whose blob is where the manifest says it is, read in one run of
+    # git a source; the checks below then ask for them one by one, as before.
+    wanted: dict[str, list[str]] = {}
+    for record in records:
+        if record.source != LOCAL and record.source in lock.pins:
+            source = source_of(record.source)
+            if source.readable and source.blob_id(record.path) == record.blob:
+                wanted.setdefault(record.source, []).append(record.blob)
+    for name, blobs in wanted.items():
+        source_of(name).load(blobs)
+
     for record in records:
         tag = f"corpus record {record.id}"
         if not _ID.match(record.id):
@@ -270,10 +343,11 @@ def verify(records: list[Record], lock: Lock) -> list[Finding]:
                 findings.append(Finding("record-source", f"{tag}: source '{record.source}' is not pinned in the lock file"))
                 continue
             pin = lock.pin(record.source)
-            if not gitutil.is_checkout(pin.checkout) or not gitutil.has_commit(pin.checkout, pin.commit):
+            source = source_of(record.source)
+            if not source.readable:
                 findings.append(Finding("record-unreadable", f"{tag}: source '{pin.id}' is not checked out at its locked commit"))
                 continue
-            actual = gitutil.blob_id(pin.checkout, pin.commit, record.path)
+            actual = source.blob_id(record.path)
             if actual is None:
                 findings.append(Finding("record-missing", f"{tag}: {record.path} does not exist at {pin.id}@{pin.commit[:12]}"))
                 continue
@@ -281,14 +355,13 @@ def verify(records: list[Record], lock: Lock) -> list[Finding]:
                 findings.append(Finding(
                     "record-blob", f"{tag}: {pin.id}:{record.path} is blob {actual[:12]}, manifest pins {record.blob[:12]}"))
                 continue
-            data = gitutil.read_blob(pin.checkout, record.blob)
+            data = source.blob(record.blob)
             for other in record.also_at:
                 other_pin, _, other_path = other.partition(":")
                 if other_pin not in lock.pins:
                     findings.append(Finding("record-also-at", f"{tag}: also_at '{other}' names an unpinned source"))
                     continue
-                target = lock.pin(other_pin)
-                if gitutil.blob_id(target.checkout, target.commit, other_path) != record.blob:
+                if source_of(other_pin).blob_id(other_path) != record.blob:
                     findings.append(Finding("record-also-at", f"{tag}: also_at '{other}' is not the same blob"))
 
         if sha256_bytes(data) != record.sha256:
@@ -351,6 +424,7 @@ def verify_local(records: list[Record]) -> list[Finding]:
 
 def verify_excluded(excluded: list[Excluded], lock: Lock) -> list[Finding]:
     findings = []
+    sources: dict[str, _Pinned] = {}
     for entry in excluded:
         tag = f"corpus exclusion {entry.source}:{entry.path}"
         if not entry.reason.strip():
@@ -358,8 +432,10 @@ def verify_excluded(excluded: list[Excluded], lock: Lock) -> list[Finding]:
         if entry.source not in lock.pins:
             findings.append(Finding("excluded-source", f"{tag}: source is not pinned in the lock file"))
             continue
-        pin = lock.pin(entry.source)
-        if gitutil.is_checkout(pin.checkout) and gitutil.blob_id(pin.checkout, pin.commit, entry.path) is None:
+        if entry.source not in sources:
+            sources[entry.source] = _Pinned(lock.pin(entry.source))
+        source = sources[entry.source]
+        if source.is_checkout and source.blob_id(entry.path) is None:
             findings.append(Finding("excluded-missing", f"{tag}: no such file at the pinned commit - drop the exclusion"))
     return findings
 

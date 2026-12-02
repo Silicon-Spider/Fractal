@@ -2,7 +2,7 @@
 #   source: oracles/tests/test_export_form.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  changed: the identity test holds the Board header rewrite of ftxi's online games exactly, with its own assertions that the header was rewritten (Fractal G1a corpus rulings); see PROVENANCE.md
+#   state:  changed: the identity test holds the Board header rewrite of ftxi's online games exactly, with its own assertions that the header was rewritten (Fractal G1a corpus rulings); readable() asks each source once; see PROVENANCE.md
 """cwmtt's records in the official client's export form, converted to 5dpgn (export_form.py; CHECKPOINT 3).
 
 The expectations are written by hand from the pinned notation specification
@@ -184,8 +184,10 @@ class CorpusTests(unittest.TestCase):
         return corpus._stored_bytes(record, self.lock).replace(b"\r\n", b"\n")
 
     def readable(self) -> list[Record]:
-        found = [record for record in self.records.values()
-                 if record.source == corpus.LOCAL or checked_out(self.lock, record.source)]
+        # Each source is asked once, not once a record (Fractal: the corpus holds hundreds of records of one source).
+        out = {source: checked_out(self.lock, source)
+               for source in {record.source for record in self.records.values()} - {corpus.LOCAL}}
+        found = [record for record in self.records.values() if record.source == corpus.LOCAL or out[record.source]]
         if len(found) != len(self.records):
             self.skipTest("not every pinned source is checked out (run: python oracles/harness.py sync)")
         return found

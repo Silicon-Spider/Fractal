@@ -710,3 +710,25 @@ Nanoseconds per position, median of five runs, with the lowest and highest run i
 
 - **The two sets differ by at most 0.2 of an allocation in any band.** The first column is entry 9's step 3, to the last digit.
 - **CI's ceilings** (build 4, the eight-turn node 45) are held on the relabelled records from this change on: 2.15 and 40.81.
+
+## 11. The oracle harness's times with the corpus check batched (2026-12-03)
+
+Entry 8 left a fix owed: the corpus check asked git four questions about every pinned record, each a process of its own. It now asks once a pinned source (`docs/gates/G1a-corpus-check-time.md`). These are the same commands again.
+
+- **Machine:** the desktop of entry 1, quiet: no other project's job running, and each command run alone.
+- **Commit:** the commit that adds this entry; the one before it is `9986f46`.
+- **Interpreter:** Python 3.12 (`py -3.12`).
+
+| Command | Entry 8, before the corpus grew | Entry 8, after it | Now |
+| --- | ---: | ---: | ---: |
+| The corpus check alone (`corpus.verify`), 768 records | 2.0 s and 2.3 s, 158 git launches | 41.5 s and 42.1 s, 3,066 git launches | 0.2 s, 12 git launches |
+| The exclusions' check alone (`corpus.verify_excluded`), 69 entries | | | 0.04 s, 3 git launches |
+| `harness.py verify` | not timed | 54 s | 11 s |
+| `harness.py gate --tier commit` | 33 s (entry 3) | 73 s | 30 s |
+| `harness.py selftest` | 459 s, 687 tests | 1,091 s, 697 tests (1,470 s in item 1's run) | 449 s, 705 tests |
+| `harness.py gate --tier nightly` | about 7 minutes (entry 3) | 1,659 s (1,640 s on 3 December) | 1,605 s |
+
+- **`verify` and the commit tier are back under their times before the corpus grew,** with 727 more records checked.
+- **The selftest is back where it was,** with 18 more tests than on 28 November: `test_gate_live.py` runs the gate 14 times, and each run made the corpus check.
+- **The nightly tier's time is the oracles' and the engine's work** over 768 records; the corpus check was 40 seconds of it.
+- **Still one run of git a record:** reading the records a gate run or a recording feeds (`corpus.feed`). At entry 8's 13.5 ms a launch that is about 10 seconds for each reading of all 768 records. It was not timed apart from the tier, and it is left as it is.
