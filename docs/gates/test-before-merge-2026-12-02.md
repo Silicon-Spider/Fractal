@@ -82,6 +82,7 @@ Proposed for §12.3, as a paragraph of its own:
 - A fault in a heuristic shows as a missing gain at the step that added it, in a small engine. Under (a) it shows at G3 as one of nine failed ablations, where a fault and a bad idea look the same.
 - Bootstrap self-play runs on a search each of whose parts gained with the net that search uses.
 - The runner, the book and the Actions workflow are proven before Phase 2 depends on the engine, and not after it.
+- A second proposal of the same date, [a fitted material net, and gen 1 played in rounds](gen-1-start-2026-12-02.md), needs two nets to play a match in Phase 2. With the runner in part c it has one, and its ruling 3 falls away.
 - Kairos's figures are priors, not results (P5). Of §6.4's nine rows, three were inconclusive in Kairos and one was merged at −0.2 ± 6.5.
 
 **What (b) costs.**
@@ -155,7 +156,7 @@ The pages were read by a helper pass that reported in prose. Their text is all t
     - **Recommended:** yes.
 2. **v1's heuristics: (a) in first and ablated at G3, as the spec has it, or (b) each entering on a test in part c,** with the runner and the opening generator moved into part c.
     - **Recommended:** (b).
-    - Under (b), ruling 2 of the 1 December ideas pass is answered by it.
+    - Under (b), ruling 2 of the 1 December ideas pass is answered by it, and so is ruling 3 of the gen-1 start proposal of the same date as this note.
 3. **The record and retries:** every test entered, passed or not, and three tests an idea at most.
     - **Recommended:** yes. The alternative is Stockfish's four or five.
 4. **Each shard checks both bench figures before it plays.**
