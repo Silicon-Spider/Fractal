@@ -28,12 +28,12 @@ independent recordings - neither is compared with anything.
 
 | Source | ok | rejected | unsupported | error | timeout | positions | known values | unknown at a limit | unstable | described | with markers |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `ftxi` | 29 | 4 | 8 | 0 | 0 | 1041 | 4164 | 0 | 0 | 1041 | 1041 |
-| `ftxi:naive` | 20 | 4 | 8 | 0 | 9 | 906 | 3588 | 0 | 0 | 906 | 906 |
-| `cwmtt` | 26 | 1 | 14 | 0 | 0 | 896 | 2688 | 0 | 0 | 896 | 896 |
-| `cwmtt:naive` | 16 | 1 | 14 | 0 | 10 | 711 | 2113 | 0 | 0 | 711 | 711 |
-| `chessin5d` | 27 | 1 | 13 | 0 | 0 | 936 | 2786 | 22 | 0 | 936 | 936 |
-| `notation` | 28 | 1 | 12 | 0 | 0 | 760 | 732 | 0 | 0 | 760 | 0 |
+| `ftxi` | 755 | 5 | 8 | 0 | 0 | 30359 | 121436 | 0 | 0 | 30359 | 30359 |
+| `ftxi:naive` | 731 | 5 | 8 | 0 | 24 | 30084 | 120240 | 0 | 0 | 30084 | 30084 |
+| `cwmtt` | 716 | 2 | 50 | 0 | 0 | 29203 | 87609 | 0 | 0 | 29203 | 29203 |
+| `cwmtt:naive` | 693 | 2 | 50 | 0 | 23 | 28939 | 86771 | 0 | 0 | 28939 | 28939 |
+| `chessin5d` | 751 | 2 | 15 | 0 | 0 | 30191 | 90543 | 30 | 0 | 30191 | 30191 |
+| `notation` | 82 | 0 | 686 | 0 | 0 | 4896 | 4814 | 0 | 0 | 4896 | 0 |
 
 ## What each tier requires
 
@@ -48,27 +48,757 @@ re-record on a loaded machine, to make a run pass.
 |---|---|---|---|---|---|---|---|---|
 | commit | `ftxi` | timeout_s=60 | 8328 | 8328 | 41 | 41 | 17 | 17 |
 | commit | `notation` | timeout_s=60 | 3012 | 3012 | 41 | 41 | 0 | 0 |
-| nightly | `ftxi` | timeout_s=300 | 8328 | 8328 | 41 | 41 | 17 | 17 |
-| nightly | `ftxi:naive` | timeout_s=120 | 6708 | 7212 | 32 | 32 | 11 | 11 |
-| nightly | `cwmtt` | timeout_s=900 | 6272 | 6272 | 41 | 41 | 15 | 15 |
-| nightly | `cwmtt:naive` | timeout_s=120 | 4755 | 4957 | 29 | 31 | 5 | 7 |
-| nightly | `chessin5d` | timeout_s=600, mate_budget_ms=20000 | 6461 | 6530 | 40 | 41 | 17 | 18 |
-| nightly | `notation` | timeout_s=300 | 3012 | 3012 | 41 | 41 | 0 | 0 |
-| release | `ftxi` | timeout_s=600 | 8328 | 8328 | 41 | 41 | 17 | 17 |
-| release | `ftxi:naive` | timeout_s=300 | 7004 | 7212 | 32 | 32 | 11 | 11 |
-| release | `cwmtt` | timeout_s=1200 | 6272 | 6272 | 41 | 41 | 15 | 15 |
-| release | `cwmtt:naive` | timeout_s=300 | 4853 | 4957 | 30 | 31 | 6 | 7 |
-| release | `chessin5d` | timeout_s=900, mate_budget_ms=60000 | 6530 | 6530 | 41 | 41 | 18 | 18 |
-| release | `notation` | timeout_s=600 | 3012 | 3012 | 41 | 41 | 0 | 0 |
+| nightly | `ftxi` | timeout_s=300 | 242872 | 242872 | 768 | 768 | 639 | 639 |
+| nightly | `ftxi:naive` | timeout_s=120 | 238740 | 240576 | 728 | 744 | 607 | 619 |
+| nightly | `cwmtt` | timeout_s=900 | 204421 | 204421 | 768 | 768 | 605 | 605 |
+| nightly | `cwmtt:naive` | timeout_s=120 | 201674 | 202527 | 733 | 745 | 574 | 585 |
+| nightly | `chessin5d` | timeout_s=600, mate_budget_ms=20000 | 211228 | 211307 | 767 | 768 | 626 | 637 |
+| nightly | `notation` | timeout_s=300 | 19502 | 19502 | 768 | 768 | 0 | 0 |
+| release | `ftxi` | timeout_s=600 | 242872 | 242872 | 768 | 768 | 639 | 639 |
+| release | `ftxi:naive` | timeout_s=300 | 239604 | 240576 | 738 | 744 | 614 | 619 |
+| release | `cwmtt` | timeout_s=1200 | 204421 | 204421 | 768 | 768 | 605 | 605 |
+| release | `cwmtt:naive` | timeout_s=300 | 201944 | 202527 | 738 | 745 | 579 | 585 |
+| release | `chessin5d` | timeout_s=900, mate_budget_ms=60000 | 211303 | 211307 | 768 | 768 | 633 | 637 |
+| release | `notation` | timeout_s=600 | 19502 | 19502 | 768 | 768 | 0 | 0 |
 
 ## Records not read as stored
 
-Decision H28 has one exception, ruled at CHECKPOINT 3: a record of cwmtt's in the official
-client's export form, whose moves name their board twice (`(0T1)Pe2(0T1)e3`), is converted to
-the notation specification's 5dpgn (`oracles/oracle_harness/export_form.py`) before any source
-reads it, and everything here about it is about the converted text.
+Decision H28 has two exceptions, and everything here about a record below is about the text
+every source read. Ruled at CHECKPOINT 3: a record of cwmtt's in the official client's export
+form, whose moves name their board twice (`(0T1)Pe2(0T1)e3`), is converted to the notation
+specification's 5dpgn (`oracles/oracle_harness/export_form.py`) before any source reads it.
+Ruled in Fractal (G1a corpus rulings, 28 and 29 November 2026): a record of ftxi's online
+collection (`test/pgn/online/`) is read with its one `Variant` header written as the notation's
+`Board` header (`oracles/oracle_harness/variant_header.py`).
 
 - `cwmtt/many2`: read as converted from the official client's export form to the notation specification's 5dpgn
+- `ftxi/057`: read with its Variant header written as the notation's Board header
+- `ftxi/058`: read with its Variant header written as the notation's Board header
+- `ftxi/059`: read with its Variant header written as the notation's Board header
+- `ftxi/060`: read with its Variant header written as the notation's Board header
+- `ftxi/061`: read with its Variant header written as the notation's Board header
+- `ftxi/062`: read with its Variant header written as the notation's Board header
+- `ftxi/063`: read with its Variant header written as the notation's Board header
+- `ftxi/064`: read with its Variant header written as the notation's Board header
+- `ftxi/065`: read with its Variant header written as the notation's Board header
+- `ftxi/066`: read with its Variant header written as the notation's Board header
+- `ftxi/067`: read with its Variant header written as the notation's Board header
+- `ftxi/068`: read with its Variant header written as the notation's Board header
+- `ftxi/069`: read with its Variant header written as the notation's Board header
+- `ftxi/070`: read with its Variant header written as the notation's Board header
+- `ftxi/071`: read with its Variant header written as the notation's Board header
+- `ftxi/072`: read with its Variant header written as the notation's Board header
+- `ftxi/073`: read with its Variant header written as the notation's Board header
+- `ftxi/074`: read with its Variant header written as the notation's Board header
+- `ftxi/075`: read with its Variant header written as the notation's Board header
+- `ftxi/076`: read with its Variant header written as the notation's Board header
+- `ftxi/077`: read with its Variant header written as the notation's Board header
+- `ftxi/078`: read with its Variant header written as the notation's Board header
+- `ftxi/079`: read with its Variant header written as the notation's Board header
+- `ftxi/080`: read with its Variant header written as the notation's Board header
+- `ftxi/081`: read with its Variant header written as the notation's Board header
+- `ftxi/082`: read with its Variant header written as the notation's Board header
+- `ftxi/083`: read with its Variant header written as the notation's Board header
+- `ftxi/084`: read with its Variant header written as the notation's Board header
+- `ftxi/085`: read with its Variant header written as the notation's Board header
+- `ftxi/086`: read with its Variant header written as the notation's Board header
+- `ftxi/087`: read with its Variant header written as the notation's Board header
+- `ftxi/088`: read with its Variant header written as the notation's Board header
+- `ftxi/089`: read with its Variant header written as the notation's Board header
+- `ftxi/090`: read with its Variant header written as the notation's Board header
+- `ftxi/091`: read with its Variant header written as the notation's Board header
+- `ftxi/092`: read with its Variant header written as the notation's Board header
+- `ftxi/093`: read with its Variant header written as the notation's Board header
+- `ftxi/094`: read with its Variant header written as the notation's Board header
+- `ftxi/095`: read with its Variant header written as the notation's Board header
+- `ftxi/096`: read with its Variant header written as the notation's Board header
+- `ftxi/097`: read with its Variant header written as the notation's Board header
+- `ftxi/098`: read with its Variant header written as the notation's Board header
+- `ftxi/099`: read with its Variant header written as the notation's Board header
+- `ftxi/100`: read with its Variant header written as the notation's Board header
+- `ftxi/101`: read with its Variant header written as the notation's Board header
+- `ftxi/102`: read with its Variant header written as the notation's Board header
+- `ftxi/103`: read with its Variant header written as the notation's Board header
+- `ftxi/104`: read with its Variant header written as the notation's Board header
+- `ftxi/105`: read with its Variant header written as the notation's Board header
+- `ftxi/106`: read with its Variant header written as the notation's Board header
+- `ftxi/107`: read with its Variant header written as the notation's Board header
+- `ftxi/108`: read with its Variant header written as the notation's Board header
+- `ftxi/109`: read with its Variant header written as the notation's Board header
+- `ftxi/110`: read with its Variant header written as the notation's Board header
+- `ftxi/111`: read with its Variant header written as the notation's Board header
+- `ftxi/112`: read with its Variant header written as the notation's Board header
+- `ftxi/113`: read with its Variant header written as the notation's Board header
+- `ftxi/114`: read with its Variant header written as the notation's Board header
+- `ftxi/115`: read with its Variant header written as the notation's Board header
+- `ftxi/116`: read with its Variant header written as the notation's Board header
+- `ftxi/117`: read with its Variant header written as the notation's Board header
+- `ftxi/118`: read with its Variant header written as the notation's Board header
+- `ftxi/119`: read with its Variant header written as the notation's Board header
+- `ftxi/120`: read with its Variant header written as the notation's Board header
+- `ftxi/121`: read with its Variant header written as the notation's Board header
+- `ftxi/122`: read with its Variant header written as the notation's Board header
+- `ftxi/123`: read with its Variant header written as the notation's Board header
+- `ftxi/124`: read with its Variant header written as the notation's Board header
+- `ftxi/125`: read with its Variant header written as the notation's Board header
+- `ftxi/126`: read with its Variant header written as the notation's Board header
+- `ftxi/127`: read with its Variant header written as the notation's Board header
+- `ftxi/128`: read with its Variant header written as the notation's Board header
+- `ftxi/129`: read with its Variant header written as the notation's Board header
+- `ftxi/130`: read with its Variant header written as the notation's Board header
+- `ftxi/131`: read with its Variant header written as the notation's Board header
+- `ftxi/132`: read with its Variant header written as the notation's Board header
+- `ftxi/133`: read with its Variant header written as the notation's Board header
+- `ftxi/134`: read with its Variant header written as the notation's Board header
+- `ftxi/135`: read with its Variant header written as the notation's Board header
+- `ftxi/136`: read with its Variant header written as the notation's Board header
+- `ftxi/137`: read with its Variant header written as the notation's Board header
+- `ftxi/138`: read with its Variant header written as the notation's Board header
+- `ftxi/139`: read with its Variant header written as the notation's Board header
+- `ftxi/140`: read with its Variant header written as the notation's Board header
+- `ftxi/141`: read with its Variant header written as the notation's Board header
+- `ftxi/142`: read with its Variant header written as the notation's Board header
+- `ftxi/143`: read with its Variant header written as the notation's Board header
+- `ftxi/144`: read with its Variant header written as the notation's Board header
+- `ftxi/145`: read with its Variant header written as the notation's Board header
+- `ftxi/146`: read with its Variant header written as the notation's Board header
+- `ftxi/147`: read with its Variant header written as the notation's Board header
+- `ftxi/148`: read with its Variant header written as the notation's Board header
+- `ftxi/149`: read with its Variant header written as the notation's Board header
+- `ftxi/150`: read with its Variant header written as the notation's Board header
+- `ftxi/151`: read with its Variant header written as the notation's Board header
+- `ftxi/152`: read with its Variant header written as the notation's Board header
+- `ftxi/153`: read with its Variant header written as the notation's Board header
+- `ftxi/154`: read with its Variant header written as the notation's Board header
+- `ftxi/155`: read with its Variant header written as the notation's Board header
+- `ftxi/156`: read with its Variant header written as the notation's Board header
+- `ftxi/157`: read with its Variant header written as the notation's Board header
+- `ftxi/158`: read with its Variant header written as the notation's Board header
+- `ftxi/159`: read with its Variant header written as the notation's Board header
+- `ftxi/160`: read with its Variant header written as the notation's Board header
+- `ftxi/161`: read with its Variant header written as the notation's Board header
+- `ftxi/162`: read with its Variant header written as the notation's Board header
+- `ftxi/163`: read with its Variant header written as the notation's Board header
+- `ftxi/164`: read with its Variant header written as the notation's Board header
+- `ftxi/165`: read with its Variant header written as the notation's Board header
+- `ftxi/166`: read with its Variant header written as the notation's Board header
+- `ftxi/167`: read with its Variant header written as the notation's Board header
+- `ftxi/168`: read with its Variant header written as the notation's Board header
+- `ftxi/169`: read with its Variant header written as the notation's Board header
+- `ftxi/170`: read with its Variant header written as the notation's Board header
+- `ftxi/171`: read with its Variant header written as the notation's Board header
+- `ftxi/172`: read with its Variant header written as the notation's Board header
+- `ftxi/173`: read with its Variant header written as the notation's Board header
+- `ftxi/174`: read with its Variant header written as the notation's Board header
+- `ftxi/175`: read with its Variant header written as the notation's Board header
+- `ftxi/176`: read with its Variant header written as the notation's Board header
+- `ftxi/177`: read with its Variant header written as the notation's Board header
+- `ftxi/178`: read with its Variant header written as the notation's Board header
+- `ftxi/179`: read with its Variant header written as the notation's Board header
+- `ftxi/180`: read with its Variant header written as the notation's Board header
+- `ftxi/181`: read with its Variant header written as the notation's Board header
+- `ftxi/182`: read with its Variant header written as the notation's Board header
+- `ftxi/183`: read with its Variant header written as the notation's Board header
+- `ftxi/184`: read with its Variant header written as the notation's Board header
+- `ftxi/185`: read with its Variant header written as the notation's Board header
+- `ftxi/186`: read with its Variant header written as the notation's Board header
+- `ftxi/187`: read with its Variant header written as the notation's Board header
+- `ftxi/188`: read with its Variant header written as the notation's Board header
+- `ftxi/189`: read with its Variant header written as the notation's Board header
+- `ftxi/190`: read with its Variant header written as the notation's Board header
+- `ftxi/191`: read with its Variant header written as the notation's Board header
+- `ftxi/192`: read with its Variant header written as the notation's Board header
+- `ftxi/193`: read with its Variant header written as the notation's Board header
+- `ftxi/194`: read with its Variant header written as the notation's Board header
+- `ftxi/195`: read with its Variant header written as the notation's Board header
+- `ftxi/196`: read with its Variant header written as the notation's Board header
+- `ftxi/197`: read with its Variant header written as the notation's Board header
+- `ftxi/198`: read with its Variant header written as the notation's Board header
+- `ftxi/199`: read with its Variant header written as the notation's Board header
+- `ftxi/200`: read with its Variant header written as the notation's Board header
+- `ftxi/201`: read with its Variant header written as the notation's Board header
+- `ftxi/202`: read with its Variant header written as the notation's Board header
+- `ftxi/203`: read with its Variant header written as the notation's Board header
+- `ftxi/204`: read with its Variant header written as the notation's Board header
+- `ftxi/205`: read with its Variant header written as the notation's Board header
+- `ftxi/206`: read with its Variant header written as the notation's Board header
+- `ftxi/207`: read with its Variant header written as the notation's Board header
+- `ftxi/208`: read with its Variant header written as the notation's Board header
+- `ftxi/209`: read with its Variant header written as the notation's Board header
+- `ftxi/210`: read with its Variant header written as the notation's Board header
+- `ftxi/211`: read with its Variant header written as the notation's Board header
+- `ftxi/212`: read with its Variant header written as the notation's Board header
+- `ftxi/213`: read with its Variant header written as the notation's Board header
+- `ftxi/214`: read with its Variant header written as the notation's Board header
+- `ftxi/215`: read with its Variant header written as the notation's Board header
+- `ftxi/216`: read with its Variant header written as the notation's Board header
+- `ftxi/217`: read with its Variant header written as the notation's Board header
+- `ftxi/218`: read with its Variant header written as the notation's Board header
+- `ftxi/219`: read with its Variant header written as the notation's Board header
+- `ftxi/220`: read with its Variant header written as the notation's Board header
+- `ftxi/221`: read with its Variant header written as the notation's Board header
+- `ftxi/222`: read with its Variant header written as the notation's Board header
+- `ftxi/223`: read with its Variant header written as the notation's Board header
+- `ftxi/224`: read with its Variant header written as the notation's Board header
+- `ftxi/225`: read with its Variant header written as the notation's Board header
+- `ftxi/226`: read with its Variant header written as the notation's Board header
+- `ftxi/228`: read with its Variant header written as the notation's Board header
+- `ftxi/229`: read with its Variant header written as the notation's Board header
+- `ftxi/230`: read with its Variant header written as the notation's Board header
+- `ftxi/231`: read with its Variant header written as the notation's Board header
+- `ftxi/232`: read with its Variant header written as the notation's Board header
+- `ftxi/233`: read with its Variant header written as the notation's Board header
+- `ftxi/234`: read with its Variant header written as the notation's Board header
+- `ftxi/235`: read with its Variant header written as the notation's Board header
+- `ftxi/236`: read with its Variant header written as the notation's Board header
+- `ftxi/237`: read with its Variant header written as the notation's Board header
+- `ftxi/238`: read with its Variant header written as the notation's Board header
+- `ftxi/239`: read with its Variant header written as the notation's Board header
+- `ftxi/240`: read with its Variant header written as the notation's Board header
+- `ftxi/241`: read with its Variant header written as the notation's Board header
+- `ftxi/242`: read with its Variant header written as the notation's Board header
+- `ftxi/243`: read with its Variant header written as the notation's Board header
+- `ftxi/244`: read with its Variant header written as the notation's Board header
+- `ftxi/245`: read with its Variant header written as the notation's Board header
+- `ftxi/246`: read with its Variant header written as the notation's Board header
+- `ftxi/247`: read with its Variant header written as the notation's Board header
+- `ftxi/248`: read with its Variant header written as the notation's Board header
+- `ftxi/249`: read with its Variant header written as the notation's Board header
+- `ftxi/250`: read with its Variant header written as the notation's Board header
+- `ftxi/251`: read with its Variant header written as the notation's Board header
+- `ftxi/252`: read with its Variant header written as the notation's Board header
+- `ftxi/253`: read with its Variant header written as the notation's Board header
+- `ftxi/254`: read with its Variant header written as the notation's Board header
+- `ftxi/255`: read with its Variant header written as the notation's Board header
+- `ftxi/256`: read with its Variant header written as the notation's Board header
+- `ftxi/257`: read with its Variant header written as the notation's Board header
+- `ftxi/258`: read with its Variant header written as the notation's Board header
+- `ftxi/259`: read with its Variant header written as the notation's Board header
+- `ftxi/260`: read with its Variant header written as the notation's Board header
+- `ftxi/261`: read with its Variant header written as the notation's Board header
+- `ftxi/262`: read with its Variant header written as the notation's Board header
+- `ftxi/263`: read with its Variant header written as the notation's Board header
+- `ftxi/264`: read with its Variant header written as the notation's Board header
+- `ftxi/265`: read with its Variant header written as the notation's Board header
+- `ftxi/266`: read with its Variant header written as the notation's Board header
+- `ftxi/267`: read with its Variant header written as the notation's Board header
+- `ftxi/268`: read with its Variant header written as the notation's Board header
+- `ftxi/269`: read with its Variant header written as the notation's Board header
+- `ftxi/270`: read with its Variant header written as the notation's Board header
+- `ftxi/271`: read with its Variant header written as the notation's Board header
+- `ftxi/272`: read with its Variant header written as the notation's Board header
+- `ftxi/273`: read with its Variant header written as the notation's Board header
+- `ftxi/274`: read with its Variant header written as the notation's Board header
+- `ftxi/275`: read with its Variant header written as the notation's Board header
+- `ftxi/276`: read with its Variant header written as the notation's Board header
+- `ftxi/278`: read with its Variant header written as the notation's Board header
+- `ftxi/279`: read with its Variant header written as the notation's Board header
+- `ftxi/280`: read with its Variant header written as the notation's Board header
+- `ftxi/281`: read with its Variant header written as the notation's Board header
+- `ftxi/282`: read with its Variant header written as the notation's Board header
+- `ftxi/283`: read with its Variant header written as the notation's Board header
+- `ftxi/284`: read with its Variant header written as the notation's Board header
+- `ftxi/285`: read with its Variant header written as the notation's Board header
+- `ftxi/286`: read with its Variant header written as the notation's Board header
+- `ftxi/287`: read with its Variant header written as the notation's Board header
+- `ftxi/288`: read with its Variant header written as the notation's Board header
+- `ftxi/289`: read with its Variant header written as the notation's Board header
+- `ftxi/290`: read with its Variant header written as the notation's Board header
+- `ftxi/291`: read with its Variant header written as the notation's Board header
+- `ftxi/292`: read with its Variant header written as the notation's Board header
+- `ftxi/293`: read with its Variant header written as the notation's Board header
+- `ftxi/294`: read with its Variant header written as the notation's Board header
+- `ftxi/295`: read with its Variant header written as the notation's Board header
+- `ftxi/296`: read with its Variant header written as the notation's Board header
+- `ftxi/297`: read with its Variant header written as the notation's Board header
+- `ftxi/298`: read with its Variant header written as the notation's Board header
+- `ftxi/299`: read with its Variant header written as the notation's Board header
+- `ftxi/300`: read with its Variant header written as the notation's Board header
+- `ftxi/301`: read with its Variant header written as the notation's Board header
+- `ftxi/302`: read with its Variant header written as the notation's Board header
+- `ftxi/303`: read with its Variant header written as the notation's Board header
+- `ftxi/304`: read with its Variant header written as the notation's Board header
+- `ftxi/305`: read with its Variant header written as the notation's Board header
+- `ftxi/306`: read with its Variant header written as the notation's Board header
+- `ftxi/307`: read with its Variant header written as the notation's Board header
+- `ftxi/308`: read with its Variant header written as the notation's Board header
+- `ftxi/309`: read with its Variant header written as the notation's Board header
+- `ftxi/310`: read with its Variant header written as the notation's Board header
+- `ftxi/311`: read with its Variant header written as the notation's Board header
+- `ftxi/312`: read with its Variant header written as the notation's Board header
+- `ftxi/313`: read with its Variant header written as the notation's Board header
+- `ftxi/314`: read with its Variant header written as the notation's Board header
+- `ftxi/315`: read with its Variant header written as the notation's Board header
+- `ftxi/316`: read with its Variant header written as the notation's Board header
+- `ftxi/317`: read with its Variant header written as the notation's Board header
+- `ftxi/318`: read with its Variant header written as the notation's Board header
+- `ftxi/319`: read with its Variant header written as the notation's Board header
+- `ftxi/320`: read with its Variant header written as the notation's Board header
+- `ftxi/321`: read with its Variant header written as the notation's Board header
+- `ftxi/322`: read with its Variant header written as the notation's Board header
+- `ftxi/323`: read with its Variant header written as the notation's Board header
+- `ftxi/324`: read with its Variant header written as the notation's Board header
+- `ftxi/325`: read with its Variant header written as the notation's Board header
+- `ftxi/326`: read with its Variant header written as the notation's Board header
+- `ftxi/327`: read with its Variant header written as the notation's Board header
+- `ftxi/328`: read with its Variant header written as the notation's Board header
+- `ftxi/329`: read with its Variant header written as the notation's Board header
+- `ftxi/330`: read with its Variant header written as the notation's Board header
+- `ftxi/331`: read with its Variant header written as the notation's Board header
+- `ftxi/332`: read with its Variant header written as the notation's Board header
+- `ftxi/333`: read with its Variant header written as the notation's Board header
+- `ftxi/334`: read with its Variant header written as the notation's Board header
+- `ftxi/335`: read with its Variant header written as the notation's Board header
+- `ftxi/336`: read with its Variant header written as the notation's Board header
+- `ftxi/337`: read with its Variant header written as the notation's Board header
+- `ftxi/338`: read with its Variant header written as the notation's Board header
+- `ftxi/339`: read with its Variant header written as the notation's Board header
+- `ftxi/340`: read with its Variant header written as the notation's Board header
+- `ftxi/342`: read with its Variant header written as the notation's Board header
+- `ftxi/343`: read with its Variant header written as the notation's Board header
+- `ftxi/344`: read with its Variant header written as the notation's Board header
+- `ftxi/345`: read with its Variant header written as the notation's Board header
+- `ftxi/346`: read with its Variant header written as the notation's Board header
+- `ftxi/347`: read with its Variant header written as the notation's Board header
+- `ftxi/348`: read with its Variant header written as the notation's Board header
+- `ftxi/349`: read with its Variant header written as the notation's Board header
+- `ftxi/350`: read with its Variant header written as the notation's Board header
+- `ftxi/351`: read with its Variant header written as the notation's Board header
+- `ftxi/353`: read with its Variant header written as the notation's Board header
+- `ftxi/354`: read with its Variant header written as the notation's Board header
+- `ftxi/355`: read with its Variant header written as the notation's Board header
+- `ftxi/356`: read with its Variant header written as the notation's Board header
+- `ftxi/357`: read with its Variant header written as the notation's Board header
+- `ftxi/358`: read with its Variant header written as the notation's Board header
+- `ftxi/359`: read with its Variant header written as the notation's Board header
+- `ftxi/360`: read with its Variant header written as the notation's Board header
+- `ftxi/361`: read with its Variant header written as the notation's Board header
+- `ftxi/362`: read with its Variant header written as the notation's Board header
+- `ftxi/363`: read with its Variant header written as the notation's Board header
+- `ftxi/364`: read with its Variant header written as the notation's Board header
+- `ftxi/365`: read with its Variant header written as the notation's Board header
+- `ftxi/366`: read with its Variant header written as the notation's Board header
+- `ftxi/367`: read with its Variant header written as the notation's Board header
+- `ftxi/368`: read with its Variant header written as the notation's Board header
+- `ftxi/369`: read with its Variant header written as the notation's Board header
+- `ftxi/370`: read with its Variant header written as the notation's Board header
+- `ftxi/371`: read with its Variant header written as the notation's Board header
+- `ftxi/372`: read with its Variant header written as the notation's Board header
+- `ftxi/373`: read with its Variant header written as the notation's Board header
+- `ftxi/374`: read with its Variant header written as the notation's Board header
+- `ftxi/375`: read with its Variant header written as the notation's Board header
+- `ftxi/376`: read with its Variant header written as the notation's Board header
+- `ftxi/377`: read with its Variant header written as the notation's Board header
+- `ftxi/378`: read with its Variant header written as the notation's Board header
+- `ftxi/379`: read with its Variant header written as the notation's Board header
+- `ftxi/381`: read with its Variant header written as the notation's Board header
+- `ftxi/382`: read with its Variant header written as the notation's Board header
+- `ftxi/383`: read with its Variant header written as the notation's Board header
+- `ftxi/384`: read with its Variant header written as the notation's Board header
+- `ftxi/385`: read with its Variant header written as the notation's Board header
+- `ftxi/386`: read with its Variant header written as the notation's Board header
+- `ftxi/387`: read with its Variant header written as the notation's Board header
+- `ftxi/388`: read with its Variant header written as the notation's Board header
+- `ftxi/389`: read with its Variant header written as the notation's Board header
+- `ftxi/390`: read with its Variant header written as the notation's Board header
+- `ftxi/391`: read with its Variant header written as the notation's Board header
+- `ftxi/392`: read with its Variant header written as the notation's Board header
+- `ftxi/393`: read with its Variant header written as the notation's Board header
+- `ftxi/394`: read with its Variant header written as the notation's Board header
+- `ftxi/395`: read with its Variant header written as the notation's Board header
+- `ftxi/396`: read with its Variant header written as the notation's Board header
+- `ftxi/397`: read with its Variant header written as the notation's Board header
+- `ftxi/398`: read with its Variant header written as the notation's Board header
+- `ftxi/399`: read with its Variant header written as the notation's Board header
+- `ftxi/400`: read with its Variant header written as the notation's Board header
+- `ftxi/401`: read with its Variant header written as the notation's Board header
+- `ftxi/402`: read with its Variant header written as the notation's Board header
+- `ftxi/403`: read with its Variant header written as the notation's Board header
+- `ftxi/404`: read with its Variant header written as the notation's Board header
+- `ftxi/405`: read with its Variant header written as the notation's Board header
+- `ftxi/406`: read with its Variant header written as the notation's Board header
+- `ftxi/407`: read with its Variant header written as the notation's Board header
+- `ftxi/408`: read with its Variant header written as the notation's Board header
+- `ftxi/409`: read with its Variant header written as the notation's Board header
+- `ftxi/410`: read with its Variant header written as the notation's Board header
+- `ftxi/411`: read with its Variant header written as the notation's Board header
+- `ftxi/412`: read with its Variant header written as the notation's Board header
+- `ftxi/413`: read with its Variant header written as the notation's Board header
+- `ftxi/414`: read with its Variant header written as the notation's Board header
+- `ftxi/415`: read with its Variant header written as the notation's Board header
+- `ftxi/416`: read with its Variant header written as the notation's Board header
+- `ftxi/417`: read with its Variant header written as the notation's Board header
+- `ftxi/418`: read with its Variant header written as the notation's Board header
+- `ftxi/419`: read with its Variant header written as the notation's Board header
+- `ftxi/420`: read with its Variant header written as the notation's Board header
+- `ftxi/421`: read with its Variant header written as the notation's Board header
+- `ftxi/422`: read with its Variant header written as the notation's Board header
+- `ftxi/423`: read with its Variant header written as the notation's Board header
+- `ftxi/424`: read with its Variant header written as the notation's Board header
+- `ftxi/425`: read with its Variant header written as the notation's Board header
+- `ftxi/426`: read with its Variant header written as the notation's Board header
+- `ftxi/427`: read with its Variant header written as the notation's Board header
+- `ftxi/428`: read with its Variant header written as the notation's Board header
+- `ftxi/429`: read with its Variant header written as the notation's Board header
+- `ftxi/430`: read with its Variant header written as the notation's Board header
+- `ftxi/431`: read with its Variant header written as the notation's Board header
+- `ftxi/432`: read with its Variant header written as the notation's Board header
+- `ftxi/433`: read with its Variant header written as the notation's Board header
+- `ftxi/434`: read with its Variant header written as the notation's Board header
+- `ftxi/435`: read with its Variant header written as the notation's Board header
+- `ftxi/436`: read with its Variant header written as the notation's Board header
+- `ftxi/437`: read with its Variant header written as the notation's Board header
+- `ftxi/438`: read with its Variant header written as the notation's Board header
+- `ftxi/439`: read with its Variant header written as the notation's Board header
+- `ftxi/440`: read with its Variant header written as the notation's Board header
+- `ftxi/441`: read with its Variant header written as the notation's Board header
+- `ftxi/442`: read with its Variant header written as the notation's Board header
+- `ftxi/443`: read with its Variant header written as the notation's Board header
+- `ftxi/444`: read with its Variant header written as the notation's Board header
+- `ftxi/445`: read with its Variant header written as the notation's Board header
+- `ftxi/446`: read with its Variant header written as the notation's Board header
+- `ftxi/447`: read with its Variant header written as the notation's Board header
+- `ftxi/449`: read with its Variant header written as the notation's Board header
+- `ftxi/450`: read with its Variant header written as the notation's Board header
+- `ftxi/451`: read with its Variant header written as the notation's Board header
+- `ftxi/452`: read with its Variant header written as the notation's Board header
+- `ftxi/453`: read with its Variant header written as the notation's Board header
+- `ftxi/454`: read with its Variant header written as the notation's Board header
+- `ftxi/455`: read with its Variant header written as the notation's Board header
+- `ftxi/456`: read with its Variant header written as the notation's Board header
+- `ftxi/457`: read with its Variant header written as the notation's Board header
+- `ftxi/458`: read with its Variant header written as the notation's Board header
+- `ftxi/460`: read with its Variant header written as the notation's Board header
+- `ftxi/461`: read with its Variant header written as the notation's Board header
+- `ftxi/462`: read with its Variant header written as the notation's Board header
+- `ftxi/463`: read with its Variant header written as the notation's Board header
+- `ftxi/464`: read with its Variant header written as the notation's Board header
+- `ftxi/465`: read with its Variant header written as the notation's Board header
+- `ftxi/466`: read with its Variant header written as the notation's Board header
+- `ftxi/467`: read with its Variant header written as the notation's Board header
+- `ftxi/468`: read with its Variant header written as the notation's Board header
+- `ftxi/469`: read with its Variant header written as the notation's Board header
+- `ftxi/470`: read with its Variant header written as the notation's Board header
+- `ftxi/471`: read with its Variant header written as the notation's Board header
+- `ftxi/472`: read with its Variant header written as the notation's Board header
+- `ftxi/473`: read with its Variant header written as the notation's Board header
+- `ftxi/474`: read with its Variant header written as the notation's Board header
+- `ftxi/475`: read with its Variant header written as the notation's Board header
+- `ftxi/476`: read with its Variant header written as the notation's Board header
+- `ftxi/477`: read with its Variant header written as the notation's Board header
+- `ftxi/478`: read with its Variant header written as the notation's Board header
+- `ftxi/479`: read with its Variant header written as the notation's Board header
+- `ftxi/480`: read with its Variant header written as the notation's Board header
+- `ftxi/481`: read with its Variant header written as the notation's Board header
+- `ftxi/482`: read with its Variant header written as the notation's Board header
+- `ftxi/483`: read with its Variant header written as the notation's Board header
+- `ftxi/484`: read with its Variant header written as the notation's Board header
+- `ftxi/485`: read with its Variant header written as the notation's Board header
+- `ftxi/486`: read with its Variant header written as the notation's Board header
+- `ftxi/487`: read with its Variant header written as the notation's Board header
+- `ftxi/489`: read with its Variant header written as the notation's Board header
+- `ftxi/490`: read with its Variant header written as the notation's Board header
+- `ftxi/491`: read with its Variant header written as the notation's Board header
+- `ftxi/492`: read with its Variant header written as the notation's Board header
+- `ftxi/494`: read with its Variant header written as the notation's Board header
+- `ftxi/495`: read with its Variant header written as the notation's Board header
+- `ftxi/496`: read with its Variant header written as the notation's Board header
+- `ftxi/497`: read with its Variant header written as the notation's Board header
+- `ftxi/498`: read with its Variant header written as the notation's Board header
+- `ftxi/499`: read with its Variant header written as the notation's Board header
+- `ftxi/500`: read with its Variant header written as the notation's Board header
+- `ftxi/501`: read with its Variant header written as the notation's Board header
+- `ftxi/502`: read with its Variant header written as the notation's Board header
+- `ftxi/503`: read with its Variant header written as the notation's Board header
+- `ftxi/504`: read with its Variant header written as the notation's Board header
+- `ftxi/505`: read with its Variant header written as the notation's Board header
+- `ftxi/506`: read with its Variant header written as the notation's Board header
+- `ftxi/508`: read with its Variant header written as the notation's Board header
+- `ftxi/509`: read with its Variant header written as the notation's Board header
+- `ftxi/510`: read with its Variant header written as the notation's Board header
+- `ftxi/511`: read with its Variant header written as the notation's Board header
+- `ftxi/512`: read with its Variant header written as the notation's Board header
+- `ftxi/513`: read with its Variant header written as the notation's Board header
+- `ftxi/514`: read with its Variant header written as the notation's Board header
+- `ftxi/515`: read with its Variant header written as the notation's Board header
+- `ftxi/517`: read with its Variant header written as the notation's Board header
+- `ftxi/518`: read with its Variant header written as the notation's Board header
+- `ftxi/519`: read with its Variant header written as the notation's Board header
+- `ftxi/520`: read with its Variant header written as the notation's Board header
+- `ftxi/521`: read with its Variant header written as the notation's Board header
+- `ftxi/522`: read with its Variant header written as the notation's Board header
+- `ftxi/523`: read with its Variant header written as the notation's Board header
+- `ftxi/524`: read with its Variant header written as the notation's Board header
+- `ftxi/525`: read with its Variant header written as the notation's Board header
+- `ftxi/526`: read with its Variant header written as the notation's Board header
+- `ftxi/527`: read with its Variant header written as the notation's Board header
+- `ftxi/528`: read with its Variant header written as the notation's Board header
+- `ftxi/529`: read with its Variant header written as the notation's Board header
+- `ftxi/530`: read with its Variant header written as the notation's Board header
+- `ftxi/531`: read with its Variant header written as the notation's Board header
+- `ftxi/532`: read with its Variant header written as the notation's Board header
+- `ftxi/533`: read with its Variant header written as the notation's Board header
+- `ftxi/534`: read with its Variant header written as the notation's Board header
+- `ftxi/535`: read with its Variant header written as the notation's Board header
+- `ftxi/536`: read with its Variant header written as the notation's Board header
+- `ftxi/537`: read with its Variant header written as the notation's Board header
+- `ftxi/538`: read with its Variant header written as the notation's Board header
+- `ftxi/539`: read with its Variant header written as the notation's Board header
+- `ftxi/540`: read with its Variant header written as the notation's Board header
+- `ftxi/541`: read with its Variant header written as the notation's Board header
+- `ftxi/542`: read with its Variant header written as the notation's Board header
+- `ftxi/543`: read with its Variant header written as the notation's Board header
+- `ftxi/544`: read with its Variant header written as the notation's Board header
+- `ftxi/545`: read with its Variant header written as the notation's Board header
+- `ftxi/546`: read with its Variant header written as the notation's Board header
+- `ftxi/547`: read with its Variant header written as the notation's Board header
+- `ftxi/548`: read with its Variant header written as the notation's Board header
+- `ftxi/549`: read with its Variant header written as the notation's Board header
+- `ftxi/550`: read with its Variant header written as the notation's Board header
+- `ftxi/551`: read with its Variant header written as the notation's Board header
+- `ftxi/552`: read with its Variant header written as the notation's Board header
+- `ftxi/553`: read with its Variant header written as the notation's Board header
+- `ftxi/554`: read with its Variant header written as the notation's Board header
+- `ftxi/555`: read with its Variant header written as the notation's Board header
+- `ftxi/556`: read with its Variant header written as the notation's Board header
+- `ftxi/557`: read with its Variant header written as the notation's Board header
+- `ftxi/558`: read with its Variant header written as the notation's Board header
+- `ftxi/559`: read with its Variant header written as the notation's Board header
+- `ftxi/560`: read with its Variant header written as the notation's Board header
+- `ftxi/561`: read with its Variant header written as the notation's Board header
+- `ftxi/562`: read with its Variant header written as the notation's Board header
+- `ftxi/563`: read with its Variant header written as the notation's Board header
+- `ftxi/564`: read with its Variant header written as the notation's Board header
+- `ftxi/565`: read with its Variant header written as the notation's Board header
+- `ftxi/566`: read with its Variant header written as the notation's Board header
+- `ftxi/567`: read with its Variant header written as the notation's Board header
+- `ftxi/568`: read with its Variant header written as the notation's Board header
+- `ftxi/569`: read with its Variant header written as the notation's Board header
+- `ftxi/570`: read with its Variant header written as the notation's Board header
+- `ftxi/571`: read with its Variant header written as the notation's Board header
+- `ftxi/572`: read with its Variant header written as the notation's Board header
+- `ftxi/573`: read with its Variant header written as the notation's Board header
+- `ftxi/574`: read with its Variant header written as the notation's Board header
+- `ftxi/575`: read with its Variant header written as the notation's Board header
+- `ftxi/576`: read with its Variant header written as the notation's Board header
+- `ftxi/577`: read with its Variant header written as the notation's Board header
+- `ftxi/578`: read with its Variant header written as the notation's Board header
+- `ftxi/579`: read with its Variant header written as the notation's Board header
+- `ftxi/580`: read with its Variant header written as the notation's Board header
+- `ftxi/581`: read with its Variant header written as the notation's Board header
+- `ftxi/582`: read with its Variant header written as the notation's Board header
+- `ftxi/583`: read with its Variant header written as the notation's Board header
+- `ftxi/584`: read with its Variant header written as the notation's Board header
+- `ftxi/585`: read with its Variant header written as the notation's Board header
+- `ftxi/586`: read with its Variant header written as the notation's Board header
+- `ftxi/587`: read with its Variant header written as the notation's Board header
+- `ftxi/588`: read with its Variant header written as the notation's Board header
+- `ftxi/589`: read with its Variant header written as the notation's Board header
+- `ftxi/590`: read with its Variant header written as the notation's Board header
+- `ftxi/591`: read with its Variant header written as the notation's Board header
+- `ftxi/592`: read with its Variant header written as the notation's Board header
+- `ftxi/593`: read with its Variant header written as the notation's Board header
+- `ftxi/594`: read with its Variant header written as the notation's Board header
+- `ftxi/595`: read with its Variant header written as the notation's Board header
+- `ftxi/596`: read with its Variant header written as the notation's Board header
+- `ftxi/597`: read with its Variant header written as the notation's Board header
+- `ftxi/598`: read with its Variant header written as the notation's Board header
+- `ftxi/599`: read with its Variant header written as the notation's Board header
+- `ftxi/600`: read with its Variant header written as the notation's Board header
+- `ftxi/601`: read with its Variant header written as the notation's Board header
+- `ftxi/602`: read with its Variant header written as the notation's Board header
+- `ftxi/603`: read with its Variant header written as the notation's Board header
+- `ftxi/604`: read with its Variant header written as the notation's Board header
+- `ftxi/605`: read with its Variant header written as the notation's Board header
+- `ftxi/606`: read with its Variant header written as the notation's Board header
+- `ftxi/607`: read with its Variant header written as the notation's Board header
+- `ftxi/608`: read with its Variant header written as the notation's Board header
+- `ftxi/609`: read with its Variant header written as the notation's Board header
+- `ftxi/610`: read with its Variant header written as the notation's Board header
+- `ftxi/611`: read with its Variant header written as the notation's Board header
+- `ftxi/612`: read with its Variant header written as the notation's Board header
+- `ftxi/613`: read with its Variant header written as the notation's Board header
+- `ftxi/614`: read with its Variant header written as the notation's Board header
+- `ftxi/615`: read with its Variant header written as the notation's Board header
+- `ftxi/616`: read with its Variant header written as the notation's Board header
+- `ftxi/617`: read with its Variant header written as the notation's Board header
+- `ftxi/618`: read with its Variant header written as the notation's Board header
+- `ftxi/619`: read with its Variant header written as the notation's Board header
+- `ftxi/620`: read with its Variant header written as the notation's Board header
+- `ftxi/621`: read with its Variant header written as the notation's Board header
+- `ftxi/622`: read with its Variant header written as the notation's Board header
+- `ftxi/623`: read with its Variant header written as the notation's Board header
+- `ftxi/624`: read with its Variant header written as the notation's Board header
+- `ftxi/625`: read with its Variant header written as the notation's Board header
+- `ftxi/626`: read with its Variant header written as the notation's Board header
+- `ftxi/627`: read with its Variant header written as the notation's Board header
+- `ftxi/628`: read with its Variant header written as the notation's Board header
+- `ftxi/629`: read with its Variant header written as the notation's Board header
+- `ftxi/630`: read with its Variant header written as the notation's Board header
+- `ftxi/631`: read with its Variant header written as the notation's Board header
+- `ftxi/632`: read with its Variant header written as the notation's Board header
+- `ftxi/633`: read with its Variant header written as the notation's Board header
+- `ftxi/634`: read with its Variant header written as the notation's Board header
+- `ftxi/635`: read with its Variant header written as the notation's Board header
+- `ftxi/636`: read with its Variant header written as the notation's Board header
+- `ftxi/637`: read with its Variant header written as the notation's Board header
+- `ftxi/638`: read with its Variant header written as the notation's Board header
+- `ftxi/639`: read with its Variant header written as the notation's Board header
+- `ftxi/640`: read with its Variant header written as the notation's Board header
+- `ftxi/641`: read with its Variant header written as the notation's Board header
+- `ftxi/642`: read with its Variant header written as the notation's Board header
+- `ftxi/643`: read with its Variant header written as the notation's Board header
+- `ftxi/644`: read with its Variant header written as the notation's Board header
+- `ftxi/645`: read with its Variant header written as the notation's Board header
+- `ftxi/646`: read with its Variant header written as the notation's Board header
+- `ftxi/647`: read with its Variant header written as the notation's Board header
+- `ftxi/648`: read with its Variant header written as the notation's Board header
+- `ftxi/649`: read with its Variant header written as the notation's Board header
+- `ftxi/650`: read with its Variant header written as the notation's Board header
+- `ftxi/651`: read with its Variant header written as the notation's Board header
+- `ftxi/652`: read with its Variant header written as the notation's Board header
+- `ftxi/653`: read with its Variant header written as the notation's Board header
+- `ftxi/654`: read with its Variant header written as the notation's Board header
+- `ftxi/655`: read with its Variant header written as the notation's Board header
+- `ftxi/656`: read with its Variant header written as the notation's Board header
+- `ftxi/657`: read with its Variant header written as the notation's Board header
+- `ftxi/658`: read with its Variant header written as the notation's Board header
+- `ftxi/659`: read with its Variant header written as the notation's Board header
+- `ftxi/660`: read with its Variant header written as the notation's Board header
+- `ftxi/661`: read with its Variant header written as the notation's Board header
+- `ftxi/662`: read with its Variant header written as the notation's Board header
+- `ftxi/663`: read with its Variant header written as the notation's Board header
+- `ftxi/664`: read with its Variant header written as the notation's Board header
+- `ftxi/665`: read with its Variant header written as the notation's Board header
+- `ftxi/666`: read with its Variant header written as the notation's Board header
+- `ftxi/667`: read with its Variant header written as the notation's Board header
+- `ftxi/668`: read with its Variant header written as the notation's Board header
+- `ftxi/669`: read with its Variant header written as the notation's Board header
+- `ftxi/670`: read with its Variant header written as the notation's Board header
+- `ftxi/671`: read with its Variant header written as the notation's Board header
+- `ftxi/672`: read with its Variant header written as the notation's Board header
+- `ftxi/673`: read with its Variant header written as the notation's Board header
+- `ftxi/674`: read with its Variant header written as the notation's Board header
+- `ftxi/675`: read with its Variant header written as the notation's Board header
+- `ftxi/676`: read with its Variant header written as the notation's Board header
+- `ftxi/677`: read with its Variant header written as the notation's Board header
+- `ftxi/678`: read with its Variant header written as the notation's Board header
+- `ftxi/679`: read with its Variant header written as the notation's Board header
+- `ftxi/680`: read with its Variant header written as the notation's Board header
+- `ftxi/681`: read with its Variant header written as the notation's Board header
+- `ftxi/682`: read with its Variant header written as the notation's Board header
+- `ftxi/683`: read with its Variant header written as the notation's Board header
+- `ftxi/684`: read with its Variant header written as the notation's Board header
+- `ftxi/685`: read with its Variant header written as the notation's Board header
+- `ftxi/686`: read with its Variant header written as the notation's Board header
+- `ftxi/687`: read with its Variant header written as the notation's Board header
+- `ftxi/688`: read with its Variant header written as the notation's Board header
+- `ftxi/689`: read with its Variant header written as the notation's Board header
+- `ftxi/690`: read with its Variant header written as the notation's Board header
+- `ftxi/691`: read with its Variant header written as the notation's Board header
+- `ftxi/692`: read with its Variant header written as the notation's Board header
+- `ftxi/693`: read with its Variant header written as the notation's Board header
+- `ftxi/694`: read with its Variant header written as the notation's Board header
+- `ftxi/695`: read with its Variant header written as the notation's Board header
+- `ftxi/696`: read with its Variant header written as the notation's Board header
+- `ftxi/697`: read with its Variant header written as the notation's Board header
+- `ftxi/698`: read with its Variant header written as the notation's Board header
+- `ftxi/699`: read with its Variant header written as the notation's Board header
+- `ftxi/700`: read with its Variant header written as the notation's Board header
+- `ftxi/701`: read with its Variant header written as the notation's Board header
+- `ftxi/702`: read with its Variant header written as the notation's Board header
+- `ftxi/703`: read with its Variant header written as the notation's Board header
+- `ftxi/704`: read with its Variant header written as the notation's Board header
+- `ftxi/705`: read with its Variant header written as the notation's Board header
+- `ftxi/706`: read with its Variant header written as the notation's Board header
+- `ftxi/707`: read with its Variant header written as the notation's Board header
+- `ftxi/708`: read with its Variant header written as the notation's Board header
+- `ftxi/709`: read with its Variant header written as the notation's Board header
+- `ftxi/710`: read with its Variant header written as the notation's Board header
+- `ftxi/711`: read with its Variant header written as the notation's Board header
+- `ftxi/712`: read with its Variant header written as the notation's Board header
+- `ftxi/713`: read with its Variant header written as the notation's Board header
+- `ftxi/714`: read with its Variant header written as the notation's Board header
+- `ftxi/715`: read with its Variant header written as the notation's Board header
+- `ftxi/716`: read with its Variant header written as the notation's Board header
+- `ftxi/717`: read with its Variant header written as the notation's Board header
+- `ftxi/718`: read with its Variant header written as the notation's Board header
+- `ftxi/719`: read with its Variant header written as the notation's Board header
+- `ftxi/720`: read with its Variant header written as the notation's Board header
+- `ftxi/721`: read with its Variant header written as the notation's Board header
+- `ftxi/722`: read with its Variant header written as the notation's Board header
+- `ftxi/723`: read with its Variant header written as the notation's Board header
+- `ftxi/724`: read with its Variant header written as the notation's Board header
+- `ftxi/725`: read with its Variant header written as the notation's Board header
+- `ftxi/726`: read with its Variant header written as the notation's Board header
+- `ftxi/727`: read with its Variant header written as the notation's Board header
+- `ftxi/728`: read with its Variant header written as the notation's Board header
+- `ftxi/729`: read with its Variant header written as the notation's Board header
+- `ftxi/730`: read with its Variant header written as the notation's Board header
+- `ftxi/731`: read with its Variant header written as the notation's Board header
+- `ftxi/732`: read with its Variant header written as the notation's Board header
+- `ftxi/733`: read with its Variant header written as the notation's Board header
+- `ftxi/734`: read with its Variant header written as the notation's Board header
+- `ftxi/735`: read with its Variant header written as the notation's Board header
+- `ftxi/736`: read with its Variant header written as the notation's Board header
+- `ftxi/737`: read with its Variant header written as the notation's Board header
+- `ftxi/738`: read with its Variant header written as the notation's Board header
+- `ftxi/739`: read with its Variant header written as the notation's Board header
+- `ftxi/740`: read with its Variant header written as the notation's Board header
+- `ftxi/741`: read with its Variant header written as the notation's Board header
+- `ftxi/742`: read with its Variant header written as the notation's Board header
+- `ftxi/743`: read with its Variant header written as the notation's Board header
+- `ftxi/744`: read with its Variant header written as the notation's Board header
+- `ftxi/745`: read with its Variant header written as the notation's Board header
+- `ftxi/746`: read with its Variant header written as the notation's Board header
+- `ftxi/748`: read with its Variant header written as the notation's Board header
+- `ftxi/749`: read with its Variant header written as the notation's Board header
+- `ftxi/750`: read with its Variant header written as the notation's Board header
+- `ftxi/751`: read with its Variant header written as the notation's Board header
+- `ftxi/752`: read with its Variant header written as the notation's Board header
+- `ftxi/753`: read with its Variant header written as the notation's Board header
+- `ftxi/754`: read with its Variant header written as the notation's Board header
+- `ftxi/755`: read with its Variant header written as the notation's Board header
+- `ftxi/756`: read with its Variant header written as the notation's Board header
+- `ftxi/757`: read with its Variant header written as the notation's Board header
+- `ftxi/758`: read with its Variant header written as the notation's Board header
+- `ftxi/759`: read with its Variant header written as the notation's Board header
+- `ftxi/760`: read with its Variant header written as the notation's Board header
+- `ftxi/761`: read with its Variant header written as the notation's Board header
+- `ftxi/762`: read with its Variant header written as the notation's Board header
+- `ftxi/763`: read with its Variant header written as the notation's Board header
+- `ftxi/764`: read with its Variant header written as the notation's Board header
+- `ftxi/765`: read with its Variant header written as the notation's Board header
+- `ftxi/766`: read with its Variant header written as the notation's Board header
+- `ftxi/767`: read with its Variant header written as the notation's Board header
+- `ftxi/768`: read with its Variant header written as the notation's Board header
+- `ftxi/769`: read with its Variant header written as the notation's Board header
+- `ftxi/770`: read with its Variant header written as the notation's Board header
+- `ftxi/771`: read with its Variant header written as the notation's Board header
+- `ftxi/772`: read with its Variant header written as the notation's Board header
+- `ftxi/773`: read with its Variant header written as the notation's Board header
+- `ftxi/774`: read with its Variant header written as the notation's Board header
+- `ftxi/775`: read with its Variant header written as the notation's Board header
+- `ftxi/776`: read with its Variant header written as the notation's Board header
+- `ftxi/777`: read with its Variant header written as the notation's Board header
+- `ftxi/778`: read with its Variant header written as the notation's Board header
+- `ftxi/779`: read with its Variant header written as the notation's Board header
+- `ftxi/780`: read with its Variant header written as the notation's Board header
+- `ftxi/781`: read with its Variant header written as the notation's Board header
+- `ftxi/782`: read with its Variant header written as the notation's Board header
+- `ftxi/783`: read with its Variant header written as the notation's Board header
+- `ftxi/784`: read with its Variant header written as the notation's Board header
+- `ftxi/785`: read with its Variant header written as the notation's Board header
+- `ftxi/786`: read with its Variant header written as the notation's Board header
+- `ftxi/787`: read with its Variant header written as the notation's Board header
+- `ftxi/788`: read with its Variant header written as the notation's Board header
+- `ftxi/789`: read with its Variant header written as the notation's Board header
+- `ftxi/790`: read with its Variant header written as the notation's Board header
+- `ftxi/791`: read with its Variant header written as the notation's Board header
+- `ftxi/792`: read with its Variant header written as the notation's Board header
+- `ftxi/793`: read with its Variant header written as the notation's Board header
+- `ftxi/794`: read with its Variant header written as the notation's Board header
+- `ftxi/795`: read with its Variant header written as the notation's Board header
 
 ## Which rulesets each oracle replays
 
@@ -80,7 +810,7 @@ they are evidence about no named variant.
 
 | Ruleset | Records | `ftxi` | `ftxi:naive` | `cwmtt` | `cwmtt:naive` | `chessin5d` | `notation` | Positions | check | counts | mate |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| (custom positions) | 6 | 6 | 5 | 0 | 0 | 4 | 5 | 140 | 140 | 140 | 140 |
+| (custom positions) | 8 | 8 | 7 | 0 | 0 | 4 | 5 | 203 | 203 | 203 | 203 |
 | Focused - Just Brawns | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 8 | 0 | 8 | 8 |
 | Focused - Just Kings | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 4 | 0 | 4 | 4 |
 | Focused - Just Pawns | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 4 | 0 | 4 | 4 |
@@ -89,10 +819,12 @@ they are evidence about no named variant.
 | Misc - Timeline Invasion | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 23 | 0 | 0 | 0 |
 | Misc - Timeline Marauders | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 3 | 0 | 0 | 0 |
 | Standard | 17 | 16 | 13 | 13 | 9 | 16 | 15 | 668 | 667 | 622 | 667 |
+| Standard - Defended Pawn | 15 | 15 | 15 | 0 | 0 | 15 | 0 | 510 | 510 | 510 | 510 |
 | Standard - Half Reflected | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 21 | 21 | 21 | 21 |
 | Standard - Reversed Royalty | 1 | 1 | 0 | 1 | 0 | 1 | 0 | 122 | 122 | 122 | 122 |
-| Standard - Turn Zero | 7 | 7 | 4 | 6 | 2 | 6 | 6 | 144 | 138 | 144 | 143 |
-| Very Small - Open | 2 | 2 | 1 | 2 | 1 | 0 | 0 | 23 | 23 | 23 | 23 |
+| Standard - Turn Zero | 715 | 715 | 696 | 697 | 679 | 714 | 59 | 28826 | 28820 | 28826 | 28825 |
+| Standard - Two Timelines | 2 | 2 | 2 | 0 | 0 | 2 | 0 | 63 | 63 | 63 | 63 |
+| Very Small - Open | 2 | 2 | 2 | 2 | 2 | 0 | 0 | 23 | 23 | 23 | 23 |
 
 ## How much two oracles were compared
 
@@ -111,25 +843,25 @@ compared, and not counted.
 
 | Between | Observable | Both answered | Equal | Loosely | Contradictory | Same state | Same boards | Unverified |
 |---|---|---|---|---|---|---|---|---|
-| `ftxi` vs `ftxi:naive` (one implementation) | in_check | 897 | 897 | 0 | 0 | 897 | 0 | 0 |
-| `ftxi` vs `ftxi:naive` (one implementation) | legal_actions | 897 | 486 | 411 | 0 | 897 | 0 | 0 |
-| `ftxi` vs `ftxi:naive` (one implementation) | terminal | 897 | 897 | 0 | 0 | 897 | 0 | 0 |
-| `ftxi` vs `cwmtt` | legal_actions | 821 | 420 | 401 | 0 | 798 | 23 | 0 |
-| `ftxi` vs `cwmtt` | terminal | 821 | 810 | 11 | 0 | 798 | 23 | 0 |
-| `ftxi` vs `cwmtt:naive` | legal_actions | 627 | 402 | 225 | 0 | 605 | 22 | 0 |
-| `ftxi` vs `cwmtt:naive` | terminal | 627 | 623 | 4 | 0 | 605 | 22 | 0 |
-| `ftxi` vs `chessin5d` | in_check | 857 | 857 | 0 | 0 | 857 | 0 | 0 |
-| `ftxi` vs `chessin5d` | terminal | 835 | 833 | 0 | 2 | 835 | 0 | 0 |
-| `ftxi:naive` vs `cwmtt` | legal_actions | 698 | 407 | 291 | 0 | 676 | 22 | 0 |
-| `ftxi:naive` vs `cwmtt` | terminal | 698 | 693 | 5 | 0 | 676 | 22 | 0 |
-| `ftxi:naive` vs `cwmtt:naive` | legal_actions | 625 | 401 | 224 | 0 | 603 | 22 | 0 |
-| `ftxi:naive` vs `cwmtt:naive` | terminal | 625 | 621 | 4 | 0 | 603 | 22 | 0 |
-| `ftxi:naive` vs `chessin5d` | in_check | 735 | 735 | 0 | 0 | 735 | 0 | 0 |
-| `ftxi:naive` vs `chessin5d` | terminal | 724 | 722 | 0 | 2 | 724 | 0 | 0 |
-| `cwmtt` vs `cwmtt:naive` (one implementation) | legal_actions | 701 | 451 | 250 | 0 | 701 | 0 | 0 |
-| `cwmtt` vs `cwmtt:naive` (one implementation) | terminal | 701 | 694 | 7 | 0 | 701 | 0 | 0 |
-| `cwmtt` vs `chessin5d` | terminal | 803 | 792 | 10 | 1 | 803 | 0 | 0 |
-| `cwmtt:naive` vs `chessin5d` | terminal | 629 | 623 | 5 | 1 | 629 | 0 | 0 |
+| `ftxi` vs `ftxi:naive` (one implementation) | in_check | 30060 | 30060 | 0 | 0 | 30060 | 0 | 0 |
+| `ftxi` vs `ftxi:naive` (one implementation) | legal_actions | 30060 | 25727 | 4333 | 0 | 30060 | 0 | 0 |
+| `ftxi` vs `ftxi:naive` (one implementation) | terminal | 30060 | 30060 | 0 | 0 | 30060 | 0 | 0 |
+| `ftxi` vs `cwmtt` | legal_actions | 29128 | 24826 | 4302 | 0 | 29105 | 23 | 0 |
+| `ftxi` vs `cwmtt` | terminal | 29128 | 28527 | 601 | 0 | 29105 | 23 | 0 |
+| `ftxi` vs `cwmtt:naive` | legal_actions | 28842 | 24786 | 4056 | 0 | 28819 | 23 | 0 |
+| `ftxi` vs `cwmtt:naive` | terminal | 28842 | 28260 | 582 | 0 | 28819 | 23 | 0 |
+| `ftxi` vs `chessin5d` | in_check | 30112 | 30112 | 0 | 0 | 30112 | 0 | 0 |
+| `ftxi` vs `chessin5d` | terminal | 30082 | 30079 | 0 | 3 | 30082 | 0 | 0 |
+| `ftxi:naive` vs `cwmtt` | legal_actions | 28850 | 24778 | 4072 | 0 | 28827 | 23 | 0 |
+| `ftxi:naive` vs `cwmtt` | terminal | 28850 | 28269 | 581 | 0 | 28827 | 23 | 0 |
+| `ftxi:naive` vs `cwmtt:naive` | legal_actions | 28736 | 24761 | 3975 | 0 | 28713 | 23 | 0 |
+| `ftxi:naive` vs `cwmtt:naive` | terminal | 28736 | 28159 | 577 | 0 | 28713 | 23 | 0 |
+| `ftxi:naive` vs `chessin5d` | in_check | 29834 | 29834 | 0 | 0 | 29834 | 0 | 0 |
+| `ftxi:naive` vs `chessin5d` | terminal | 29819 | 29816 | 0 | 3 | 29819 | 0 | 0 |
+| `cwmtt` vs `cwmtt:naive` (one implementation) | legal_actions | 28916 | 24835 | 4081 | 0 | 28916 | 0 | 0 |
+| `cwmtt` vs `cwmtt:naive` (one implementation) | terminal | 28916 | 28331 | 585 | 0 | 28916 | 0 | 0 |
+| `cwmtt` vs `chessin5d` | terminal | 29102 | 28504 | 596 | 2 | 29102 | 0 | 0 |
+| `cwmtt:naive` vs `chessin5d` | terminal | 28840 | 28259 | 579 | 2 | 28840 | 0 | 0 |
 
 ## Parse divergences
 
@@ -176,42 +908,40 @@ and where the pieces are), and how many of those were marked the same way.
 
 | Between | Both described | Same boards | Both marked | Same markers |
 |---|---|---|---|---|
-| `ftxi` vs `ftxi:naive` (one implementation) | 906 | 906 | 906 | 906 |
-| `ftxi` vs `cwmtt` | 822 | 821 | 821 | 798 |
-| `ftxi` vs `cwmtt:naive` | 637 | 636 | 636 | 613 |
-| `ftxi` vs `chessin5d` | 858 | 857 | 857 | 857 |
-| `ftxi` vs `notation` | 649 | 648 | 0 | 0 |
-| `ftxi:naive` vs `cwmtt` | 707 | 706 | 706 | 683 |
-| `ftxi:naive` vs `cwmtt:naive` | 635 | 634 | 634 | 611 |
-| `ftxi:naive` vs `chessin5d` | 743 | 742 | 742 | 742 |
-| `ftxi:naive` vs `notation` | 567 | 566 | 0 | 0 |
-| `cwmtt` vs `cwmtt:naive` (one implementation) | 711 | 711 | 711 | 711 |
-| `cwmtt` vs `chessin5d` | 825 | 825 | 825 | 825 |
-| `cwmtt` vs `notation` | 617 | 617 | 0 | 0 |
-| `cwmtt:naive` vs `chessin5d` | 640 | 640 | 640 | 640 |
-| `cwmtt:naive` vs `notation` | 516 | 516 | 0 | 0 |
-| `chessin5d` vs `notation` | 719 | 719 | 0 | 0 |
+| `ftxi` vs `ftxi:naive` (one implementation) | 30084 | 30084 | 30084 | 30084 |
+| `ftxi` vs `cwmtt` | 29129 | 29128 | 29128 | 29105 |
+| `ftxi` vs `cwmtt:naive` | 28865 | 28864 | 28864 | 28841 |
+| `ftxi` vs `chessin5d` | 30113 | 30112 | 30112 | 30112 |
+| `ftxi` vs `notation` | 4785 | 4784 | 0 | 0 |
+| `ftxi:naive` vs `cwmtt` | 28874 | 28873 | 28873 | 28850 |
+| `ftxi:naive` vs `cwmtt:naive` | 28764 | 28763 | 28763 | 28740 |
+| `ftxi:naive` vs `chessin5d` | 29858 | 29857 | 29857 | 29857 |
+| `ftxi:naive` vs `notation` | 4703 | 4702 | 0 | 0 |
+| `cwmtt` vs `cwmtt:naive` (one implementation) | 28939 | 28939 | 28939 | 28939 |
+| `cwmtt` vs `chessin5d` | 29132 | 29132 | 29132 | 29132 |
+| `cwmtt` vs `notation` | 4349 | 4349 | 0 | 0 |
+| `cwmtt:naive` vs `chessin5d` | 28868 | 28868 | 28868 | 28868 |
+| `cwmtt:naive` vs `notation` | 4245 | 4245 | 0 | 0 |
+| `chessin5d` vs `notation` | 4855 | 4855 | 0 | 0 |
 
 ## Summary
 
 | Between | Kind | Count |
 |---|---|---|
-| `chessin5d` vs `notation` | legality (soft) | 1 |
-| `cwmtt` vs `chessin5d` | terminal | 1 |
-| `cwmtt` vs `notation` | legality (soft) | 1 |
-| `cwmtt:naive` vs `chessin5d` | terminal | 1 |
+| `cwmtt` vs `chessin5d` | terminal | 2 |
+| `cwmtt:naive` vs `chessin5d` | terminal | 2 |
 | `ftxi` vs `chessin5d` | legality (soft) | 1 |
 | `ftxi` vs `chessin5d` | placement | 1 |
-| `ftxi` vs `chessin5d` | terminal | 2 |
+| `ftxi` vs `chessin5d` | terminal | 3 |
 | `ftxi` vs `cwmtt` | legality (soft) | 2 |
 | `ftxi` vs `cwmtt` | placement | 1 |
 | `ftxi` vs `cwmtt` | unmoved | 2 |
 | `ftxi` vs `cwmtt:naive` | placement | 1 |
 | `ftxi` vs `cwmtt:naive` | unmoved | 2 |
-| `ftxi` vs `notation` | legality (soft) | 3 |
+| `ftxi` vs `notation` | legality (soft) | 2 |
 | `ftxi` vs `notation` | placement | 1 |
 | `ftxi:naive` vs `chessin5d` | placement | 1 |
-| `ftxi:naive` vs `chessin5d` | terminal | 2 |
+| `ftxi:naive` vs `chessin5d` | terminal | 3 |
 | `ftxi:naive` vs `cwmtt` | placement | 1 |
 | `ftxi:naive` vs `cwmtt` | unmoved | 2 |
 | `ftxi:naive` vs `cwmtt:naive` | placement | 1 |
@@ -221,12 +951,6 @@ and where the pieces are), and how many of those were marked the same way.
 ## Detail
 
 The rules disagreements; the parse divergences are listed above.
-
-### `cwmtt/100_timelines`
-
-- action 1, legality *(soft)*: `ftxi` = accepted; `notation` = rejected:no_matching_move
-- action 1, legality *(soft)*: `cwmtt` = accepted; `notation` = rejected:no_matching_move
-- action 1, legality *(soft)*: `chessin5d` = accepted; `notation` = rejected:no_matching_move
 
 ### `cwmtt/chessin5d-illegal-move-example`
 
@@ -245,6 +969,13 @@ The rules disagreements; the parse divergences are listed above.
 
 - action 28, legality *(soft)*: `ftxi` = rejected:no_matching_move; `cwmtt` = accepted
 - action 28, legality *(soft)*: `ftxi` = rejected:no_matching_move; `notation` = accepted
+
+### `ftxi/126`
+
+- position 28, terminal: `ftxi` = none; `chessin5d` = checkmate
+- position 28, terminal: `ftxi:naive` = none; `chessin5d` = checkmate
+- position 28, terminal: `cwmtt` = none; `chessin5d` = checkmate
+- position 28, terminal: `cwmtt:naive` = none; `chessin5d` = checkmate
 
 ### `ftxi/number1`
 

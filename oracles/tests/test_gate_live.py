@@ -2,7 +2,7 @@
 #   source: oracles/tests/test_gate_live.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: the set-up loads the commit tier's records only, as `baseline --write` does (Fractal G1a corpus rulings); see PROVENANCE.md
 """The whole gate, end to end, with a stand-in engine.
 
 The gate's machinery is tested apart from the real engine (gate.toml configures
@@ -143,7 +143,10 @@ class GateWithAStandInEngineTests(unittest.TestCase):
         if stale:
             raise unittest.SkipTest(stale)
         cls.lock = lockfile.load()
-        cls.records = corpus.load()
+        # Fractal: the commit tier's records only, as `baseline --write` loads them (gate.write_baseline). The tests
+        # run the commit tier, and its baseline is written from these (G1a corpus rulings: the corpus holds nightly
+        # records the commit tier never runs).
+        cls.records = corpus.select(corpus.load(), config.load().tier("commit").record_tiers)
         cls.folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.folder.cleanup)
         root = Path(cls.folder.name)

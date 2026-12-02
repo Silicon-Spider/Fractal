@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/golden.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: two docstring and DISAGREEMENTS.md sentences name the Variant header rewrite beside the export form (Fractal G1a corpus rulings); see PROVENANCE.md
 """Golden observations: what each pinned oracle says about each pinned record.
 
 Pinned oracles over a pinned corpus have pinned answers. Committing those answers
@@ -19,12 +19,14 @@ A golden value is a statement by that oracle, not a statement of truth.
 The files hold verdicts, and hashes of what each oracle set up - never an
 oracle's free-text messages, which quote the record they are about, and no
 record is redistributed from here. Each record's entry names the text its
-answers are about by its SHA-256: the stored record's, or - for a record read as
-converted from the official client's export form (export_form.py) - the
-converted text's, so that answers about one text are not taken for answers
-about another. A row is one position: the columns of
-observations.ROW_FIELDS, the answers and then the fingerprint, placement hash,
-and board and piece counts of the oracle's state event.
+answers are about by its SHA-256: the stored record's, or - for a record read
+other than as stored: converted from the official client's export form
+(export_form.py), or, in Fractal, one of ftxi's online games read with its
+Variant header written as Board (variant_header.py) - the text read's, so that
+answers about one text are not taken for answers about another. A row is one
+position: the columns of observations.ROW_FIELDS, the answers and then the
+fingerprint, placement hash, and board and piece counts of the oracle's state
+event.
 
 Schema 3 (decision H32, stable answers only) adds what was not answered, and why:
 
@@ -713,10 +715,13 @@ def render_disagreements(records: list[Record], loaded: dict[str, Golden], requi
             "",
             "## Records not read as stored",
             "",
-            "Decision H28 has one exception, ruled at CHECKPOINT 3: a record of cwmtt's in the official",
-            "client's export form, whose moves name their board twice (`(0T1)Pe2(0T1)e3`), is converted to",
-            "the notation specification's 5dpgn (`oracles/oracle_harness/export_form.py`) before any source",
-            "reads it, and everything here about it is about the converted text.",
+            "Decision H28 has two exceptions, and everything here about a record below is about the text",
+            "every source read. Ruled at CHECKPOINT 3: a record of cwmtt's in the official client's export",
+            "form, whose moves name their board twice (`(0T1)Pe2(0T1)e3`), is converted to the notation",
+            "specification's 5dpgn (`oracles/oracle_harness/export_form.py`) before any source reads it.",
+            "Ruled in Fractal (G1a corpus rulings, 28 and 29 November 2026): a record of ftxi's online",
+            "collection (`test/pgn/online/`) is read with its one `Variant` header written as the notation's",
+            "`Board` header (`oracles/oracle_harness/variant_header.py`).",
             "",
             *[f"- `{record.id}`: {record.reading}" for record in converted],
         ]

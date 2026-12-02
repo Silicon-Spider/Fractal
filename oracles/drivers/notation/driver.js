@@ -92,6 +92,39 @@
 // even place - no super-physical coordinates where there is more than one
 // timeline - ends it "unsupported" (reason "notation"), with the positions read
 // before it.
+//
+// So does a move the parser refused that is written in one of two forms the
+// notation specification allows and the parser misreads (Fractal, G1a ruling of
+// 29 November 2026 on the corpus), each under a reason of its own, so that the
+// recorded outcome names the form:
+//   * a pawn move written with its source square, "(0T1)e2e4" ("Notes" >
+//     "Omission"): the parser takes the source square for the destination
+//     (reason "pawn_source_square");
+//   * a castling written as the king's move to its square with the source square
+//     left out, "Kg1" ("Castling", "Omission"): the parser does not read it as a
+//     castling (reason "castling_king_move").
+// Neither is recognised from the parser's message alone, so that neither can hide
+// a move the parser refused for another reason:
+//   * the pawn form needs the square the parser took for the destination to be on
+//     the board and to hold the mover's own pawn, on the file the text named, and
+//     the record's text to go straight on from the move's own with a square
+//     ("e2" then "e4"): a bare push onto the mover's own pawn stays a rejection;
+//   * the castling form needs a layout of the parser's own (it keeps no unmoved
+//     marker from a 5DFEN board, so there nothing can be told), the mover's one
+//     king two files from the destination on its rank, any source file or rank the
+//     text gave being that king's, and that king and a rook of its colour on the
+//     side it moves towards both standing where they are on every earlier board of
+//     their line, back to the first board of the game. The idea of reading
+//     "unmoved" from the earlier boards is the parser's own (Game.castle); the
+//     driver walks the boards itself because the parser's walk stops before the
+//     first turn's. Empty squares between and attacked squares are not looked at:
+//     they are legality, which this source does not judge.
+// A fault in that reading is no reading: the parser's refusal stands.
+//
+// A castling written with both squares, "Ke1g1" (the specification's own form),
+// is not a refusal: the parser plays it as a plain king move and leaves the rook
+// where it was. The driver does not catch it; the board it reports then differs
+// from every other source's, and the gate finds that.
 'use strict';
 
 const fs = require('fs');
@@ -334,7 +367,9 @@ class Watcher {
     this.reported = -1; // the last position reported
     this.actionMoves = []; // the action being read, as the parser resolved its moves
     this.lastAction = []; // the last action complete
-    this.moveFailure = null; // { white, error, text } of a move play()/castle() failed on
+    this.moveFailure = null; // { white, error, text, misread } of a move play()/castle() failed on
+    this.moves = null; // the record's move text (moveText), made at the first move
+    this.cursor = 0; // where in it the last move's own text ended
     this.stop = null; // the end event a hook decided on
   }
 
@@ -533,16 +568,61 @@ class Watcher {
     this.actionColour = white;
     this.colour = white;
     this.tokenColour = null;
+    const token = args[5];
+    const raw = token && typeof token.raw === 'string' ? token.raw : '';
+    const after = this.textAfter(raw);
     let result;
     try {
       result = original.apply(game, args);
     } catch (err) {
-      const token = args[5];
-      this.moveFailure = { white: white, error: err, text: token && typeof token.raw === 'string' ? token.raw : '' };
+      let misread = null; // and null for castle(): its third argument is no square
+      try {
+        misread = this.misreading(game, args, after);
+      } catch (fault) {
+        misread = null; // a fault in the reading is no reading: the parser's refusal stands
+      }
+      this.moveFailure = { white: white, error: err, text: raw, misread: misread };
       throw err;
     }
     this.actionMoves.push(result);
     return result;
+  }
+
+  // The record's text straight after a move's own text, found by walking the moves
+  // in the order the parser plays them: each is looked for from where the last one
+  // ended. Nothing that can stand between two moves (a turn number, "/", an
+  // annotation, a result, a timeline or present marker, a castling written O-O)
+  // holds a move's text, so the first place it is found is the move itself. null
+  // when it is not found, or the parser gave no text (castle()).
+  textAfter(raw) {
+    if (raw === '') return null;
+    if (this.moves === null) this.moves = moveText(this.record);
+    const at = this.moves.indexOf(raw, this.cursor);
+    if (at < 0) return null;
+    this.cursor = at + raw.length;
+    return this.moves.slice(this.cursor, this.cursor + 4);
+  }
+
+  // The boards a line held before the one at (l, t) - t the parser's own board
+  // index, two to a turn - newest first: down the line to its first board, then
+  // down the line it branched from, and so on to the first board of the game.
+  // null if one of them is missing.
+  earlierBoards(game, l, t) {
+    const boards = [];
+    let timeline = game.get_timeline(l);
+    for (;;) {
+      if (!timeline) return null;
+      if (t === timeline.begins_at) {
+        if (timeline.emerges_from === null || timeline.emerges_from === undefined) return boards;
+        l = timeline.emerges_from;
+        timeline = game.get_timeline(l);
+        if (!timeline) return null;
+      }
+      t--;
+      const board = game.get_board(l, t);
+      if (!Array.isArray(board)) return null;
+      boards.push(board);
+    }
   }
 
   // The end event, once pgn.parse() returned (failure null) or threw.
@@ -597,8 +677,106 @@ class Watcher {
     }
     const text = message(this.moveFailure.error);
     const detail = text + (this.moveFailure.text ? ' | move text: ' + this.moveFailure.text : '');
+    if (this.moveFailure.misread !== null && rejection(text) === 'no_matching_move') {
+      const form = MISREAD[this.moveFailure.misread];
+      return end('unsupported', this.accepted, form.reason, form.detail + ' | the parser: ' + detail);
+    }
     return end('rejected', this.accepted, rejection(text), detail);
   }
+
+  // Which of the two forms the parser misreads a refused play(piece, from, to, white,
+  // ...) is written in, read from the board the move was played on and from the
+  // record's text straight after the move's own (see the top of this file); null
+  // for any other move.
+  misreading(game, args, after) {
+    const [piece, from, to, white] = args;
+    if (!Array.isArray(from) || !Array.isArray(to) || from.length < 2 || to.length < 4) return null;
+    if (to[0] !== from[0] || to[1] !== from[1]) return null; // a move between boards
+    const P = this.lib.PIECES;
+    const mine = (kind) => kind + (white ? 0 : P.B_OFFSET);
+    const board = game.get_board_as(from[0], from[1], white);
+    const width = game.width;
+    const [x, y] = [to[2], to[3]];
+    if (!Array.isArray(board) || !Number.isInteger(x) || !Number.isInteger(y)) return null;
+    if (x < 0 || x >= width || y < 0 || y >= game.height) return null; // a square off the board
+    const at = (file, rank) => board[file + rank * width];
+    if (piece === mine(P.W_PAWN)) {
+      // The source square read as the destination: the text gave a file and no rank,
+      // the mover's own pawn stands on the square, and the text goes straight on
+      // with the square the pawn moves to.
+      const pawn = from.length === 3 && from[2] === x && at(x, y) === mine(P.W_PAWN);
+      return pawn && typeof after === 'string' && /^[a-w]\d/.test(after) ? 'pawn' : null;
+    }
+    if (piece !== mine(P.W_KING) || this.layout() !== 'named') return null;
+    // The king's move to its castling square: the mover's one king two files away
+    // on the same rank, which is the king the text named if it named a file or a
+    // rank; that king unmoved, and an unmoved rook of its colour on the side it
+    // moves towards.
+    const files = [x - 2, x + 2].filter((file) => file >= 0 && file < width && at(file, y) === mine(P.W_KING));
+    if (files.length !== 1) return null;
+    const file = files[0];
+    if (from.length > 2 && from[2] !== -1 && from[2] !== file) return null;
+    if (from.length > 3 && from[3] !== -1 && from[3] !== y) return null;
+    const earlier = this.earlierBoards(game, from[0], from[1] * 2 + (white ? 0 : 1));
+    if (earlier === null) return null;
+    const unmoved = (index) => earlier.every((before) => before[index] === board[index]);
+    if (!unmoved(file + y * width)) return null;
+    const towards = x > file ? 1 : -1;
+    for (let rook = file + towards; rook >= 0 && rook < width; rook += towards) {
+      if (at(rook, y) === mine(P.W_ROOK) && unmoved(rook + y * width)) return 'castling';
+    }
+    return null;
+  }
+}
+
+// The two forms the parser misreads: the end event's reason for each, and its detail.
+const MISREAD = {
+  pawn: {
+    reason: 'pawn_source_square',
+    detail: 'a pawn move written with its source square, which the notation specification allows ("Notes" > ' +
+      '"Omission": parts of the source square\'s coordinates may be omitted), and which the parser misreads, ' +
+      'taking the source square for the destination'
+  },
+  castling: {
+    reason: 'castling_king_move',
+    detail: 'a castling written as the king\'s move to its square, which the notation specification allows ' +
+      '("Castling": K<file_from><rank_from><file_to><rank_to>, with "Omission"), and which the parser does not ' +
+      'read as a castling'
+  }
+};
+
+// The record with its comments, headers and board strings blanked, as the parser
+// takes them out ("{" to the first "}"; "[" to the "]" that ends the header, after
+// its quoted value if it has one): what is left is the move text, at the places
+// the record has it.
+function moveText(record) {
+  const out = record.split('');
+  const blank = (from, to) => {
+    for (let i = from; i < to; i++) if (out[i] !== '\n') out[i] = ' ';
+  };
+  let i = 0;
+  while (i < record.length) {
+    let next = i + 1;
+    if (record[i] === '{') {
+      const close = record.indexOf('}', i);
+      next = close < 0 ? record.length : close + 1;
+      blank(i, next);
+    } else if (record[i] === '[') {
+      let close = record.indexOf(']', i);
+      const quote = record.indexOf('"', i);
+      if (close >= 0 && quote >= 0 && quote < close) {
+        let closing = quote;
+        do {
+          closing = record.indexOf('"', closing + 1);
+        } while (closing >= 0 && record[closing - 1] === '\\');
+        close = closing < 0 ? -1 : record.indexOf(']', closing);
+      }
+      next = close < 0 ? record.length : close + 1;
+      blank(i, next);
+    }
+    i = next;
+  }
+  return out.join('');
 }
 
 // Why the parser could not apply a move, by its message (Game.play, Game.castle).

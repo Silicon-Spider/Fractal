@@ -3,7 +3,7 @@ Fractal provenance: copied from Temporal-5D (https://github.com/Silicon-Spider/t
   source: oracles/README.md
   commit: c8a9c490bfde650466609531f8083d69513c6036
   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-  state:  changed: three passages follow ftxi's pin to v0.5.2 (Fractal G1a ruling 2); see PROVENANCE.md
+  state:  changed: three passages follow ftxi's pin to v0.5.2 (Fractal G1a ruling 2); ftxi's online games fed with a Board header, the notation driver's two misread forms, the corpus's size and the disagreements it now shows (Fractal G1a corpus rulings); see PROVENANCE.md
 -->
 # Oracle harness
 
@@ -318,8 +318,8 @@ Three principles keep the comparison honest:
   verdict.
 
 The harness never parses the moves of a record (it rewrites one textual pattern of
-the export form, without reading a move: "How a record reaches the sources",
-below). Each oracle reads a record with its own parser, the engine will read it
+the export form, without reading a move, and one header of ftxi's online games:
+"How a record reaches the sources", below). Each oracle reads a record with its own parser, the engine will read it
 with its own (H28), positions are aligned by counting submitted actions, and the
 alignment is checked by what each source says it set up: boards, which the
 harness reads, never moves. What the harness reads
@@ -370,12 +370,59 @@ taken for answers about another (`golden-stale`), and the gate's report
 (`converted`), its log and `DISAGREEMENTS.md` ("Records not read as stored") say
 which records were read converted.
 
+Fractal adds a second exception (G1a rulings of 28 and 29 November 2026): ftxi's
+collection of online games, `test/pgn/online/` in its checkout, names each
+game's variant in a `Variant` header, which ftxi reads and the notation
+specification does not define; its header for the variant is `Board`
+("Headers"), and cwmtt and Chess in 5D read only that. So a record of that
+collection is fed with its one `Variant` header written as `Board`
+(`oracle_harness/variant_header.py`) - `[Variant "Standard - Turn Zero"]`
+becomes `[Board "Standard - Turn Zero"]` - and nothing else changes. A record
+with a `Board` header already, or with no `Variant` header or two, is fed as it
+is, and no other source's record is rewritten (`notation/1.4` carries a
+`Variant` header and keeps it). The text fed is pinned in `converted` as above.
+Today that is 727 of t0database's games as ftxi converted them, at the nightly
+tier; the 12 of them that hold a comment inside a comment are excluded
+("Comments": "Nested comments are not supported."), and so are the collection's
+56 other games, whose collection states no licence (G1a ruling 3 of 28 November
+2026), each by an `[[excluded]]` entry.
+
 A rejection is **soft** when the source could not match the move text to any move
 it can generate (`no_matching_move`, `ambiguous_move`, `notation_mismatch`, or a
 message the adapter does not know, `unrecognised`): that may be a rules
 disagreement or a notation the source does not read, and the harness cannot tell
-which. The engine's `unreadable` - its own parser could not read the move text,
-or the record's set-up ("The engine contract") - is soft too. `illegal_move` and
+which. Where it can tell, the record is `unsupported` instead. The notation
+parser misreads two forms the notation specification allows (Fractal, G1a ruling
+of 29 November 2026): a pawn move written with its source square,
+`(0T1)e2e4` ("Omission"), whose source square it takes for the destination;
+and a castling written as the king's move with its source square left out,
+`Kg1` ("Castling", "Omission"), which it does not read as a castling. When it
+refuses a move with no matching move, its driver reports the record
+`unsupported` from that move if the move is one of the two, each under a reason
+of its own so that the recorded outcome names the form: `pawn_source_square` or
+`castling_king_move`. Neither is recognised from the parser's message alone:
+
+- the pawn form needs the square the parser took for the destination to be on
+  the board and to hold the mover's own pawn, on the file the text named, and
+  the record's text to go straight on from the move's own with a square (`e2`
+  then `e4`); a bare push onto the mover's own pawn stays a rejection;
+- the castling form needs a layout of the parser's own (it keeps no unmoved
+  marker from a 5DFEN board, so under 5DFEN nothing can be told), the mover's
+  one king two files from the destination on its rank, any source file or rank
+  the text gave being that king's, and that king and a rook of its colour on the
+  side it moves towards both standing where they are on every earlier board of
+  their line, back to the first board of the game. Empty squares between and
+  attacked squares are not looked at: they are legality, which this source does
+  not judge.
+
+Any other refusal - an ordinary king move it cannot place, a king or rook that
+has moved - stays a soft rejection, and so does a fault in the driver's own
+reading. A castling written with both squares, `Ke1g1` (the specification's own
+form), is not caught: it is no refusal, since the parser plays it as a plain
+king move and leaves the rook where it was, so the board it reports then
+differs from every other source's, and the gate finds that. The engine's
+`unreadable` - its own parser could not read the move text, or the record's
+set-up ("The engine contract") - is soft too. `illegal_move` and
 `cannot_submit` are hard.
 
 How a record is replayed - which actions are accepted, how many are read - belongs
@@ -548,8 +595,9 @@ machine.
 Read this with `DISAGREEMENTS.md` open; revisit it when a pin or the corpus moves.
 
 - **Check: one cause, gone since ftxi's v0.5.2.** ftxi and Chess in 5D both give a
-  check verdict at about eight hundred positions. Up to ftxi's v0.4.10 they
-  differed at about one in ten of them - always ftxi "check", Chess in 5D "no
+  check verdict at about thirty thousand positions (in Fractal, since t0database's
+  games went in; about eight hundred before). Up to ftxi's v0.4.10 they
+  differed at about one in ten of those eight hundred - always ftxi "check", Chess in 5D "no
   check", and always where the side to move had a timeline it *may* play on but
   need not. The two sources showed why: before looking for a royal capture, ftxi
   advanced every timeline on which the side to move may play, while 5d-chess-js
@@ -566,24 +614,32 @@ Read this with `DISAGREEMENTS.md` open; revisit it when a pin or the corpus move
   The entries `known-divergences.toml` held for ftxi's and ftxi:naive's old
   answers, with R1's citation, were retired when the pin moved (in Fractal:
   `docs/gates/G1a-ftxi-pin.md`).
-- **Two mate verdicts.** Chess in 5D calls two final positions checkmate where ftxi
-  counts legal actions. On one of them, the record cwmtt's author named
-  `chessin5d-illegal-move-example`, cwmtt counts legal actions too; the other is a
+- **Three mate verdicts.** Chess in 5D calls three final positions checkmate where
+  ftxi counts legal actions. On two of them, the record cwmtt's author named
+  `chessin5d-illegal-move-example` and, in Fractal, t0database's game 70
+  (`ftxi/126`, 164 actions), cwmtt counts legal actions too; the other is a
   custom position cwmtt cannot read. At the first (position 66), `observe
   --actions 66` lists the same 25 actions from ftxi, from cwmtt and from Chess in
   5D's own enumerator - each of them an action the library's own `move()` plays
   and whose result passes the library's own check test and present test, the tests
   `submit()` applies to the action. `submit()` itself refuses every one of them,
   because the checkmate search it runs first calls the position checkmate: it is
-  that mate search that misses them.
-- **One count.** At one position ftxi counts two fewer legal actions than cwmtt,
-  and each oracle's second search confirms its own number. At the other positions
-  both counted, the counts are equal - but at nearly half of those, "equal" means
-  both stopped at the cap of 1000.
+  that mate search that misses them. At `ftxi/126` Chess in 5D's own enumerator
+  stops at its heap limit, so it lists nothing there.
+- **No count.** Since ftxi's v0.5.2 no two searches give contradictory counts at
+  any position both counted. At about one in seven of those positions, "equal"
+  means both stopped at the cap of 1000. (Before, at one position ftxi counted
+  two fewer legal actions than cwmtt: Black's two-timeline double step, which
+  ftxi lacked up to v0.4.10.)
 - **No hard legality disagreement.** No oracle refuses, as illegal, an action
-  another plays.
+  another plays. In Fractal, ftxi, cwmtt and Chess in 5D all refuse the ninth
+  action of t0database's game 115 (`ftxi/171`) as a submission the rules do not
+  allow, as the engine does.
 - **Soft legality entries.** The notation parser does not read the long-algebraic
-  move text of one record (`cwmtt/100_timelines`, `a2a3`). (`cwmtt/many2`, written in
+  move text of one record (`cwmtt/100_timelines`, `a2a3`); in Fractal, since its
+  G1a corpus rulings, its driver reports that record unsupported from that move
+  (`pawn_source_square`), as it does 629 of t0database's games, so it is no longer
+  a disagreement. (`cwmtt/many2`, written in
   the official client's export form, had three more: ftxi, Chess in 5D and the
   notation parser refused its first move, `(0T1)Pe2(0T1)e3`, which only cwmtt read.
   Since CHECKPOINT 3 every source reads it converted to 5dpgn - "How a record
@@ -1230,13 +1286,16 @@ branching moves, which count as two actions (`legal_actions`, above).
   commit tier on every push and pull request, the nightly tier every night - and
   first went green on 2026-10-01. They are not yet required status checks on the
   branch, so until they are, the rules bind whoever runs `verify`.
-- **Not a large corpus.** The records are the `.5dpgn` test records the pinned
-  projects ship, the notation repository's sample games, and four records written
-  here to cover what those lack (two stalemates, a checkmate beside them, an
-  action that ignores a check). cwmtt's tests in its own `.tn` format and the
-  games embedded in 5d-chess-js's JavaScript tests are not used. Most records
-  were written as test cases. Real-game corpora at scale are still to be found;
-  the manifest format is ready for them.
+- **Not a large corpus.** The commit tier's 41 records are the `.5dpgn` test
+  records the pinned projects ship, the notation repository's sample games, and
+  four records written here to cover what those lack (two stalemates, a checkmate
+  beside them, an action that ignores a check). cwmtt's tests in its own `.tn`
+  format and the games embedded in 5d-chess-js's JavaScript tests are not used.
+  Most of those were written as test cases. In Fractal, since its G1a corpus
+  rulings, the nightly tier adds 727 games people played, t0database's as ftxi's
+  checkout carries them: 708 of Standard - Turn Zero, 15 of Standard - Defended
+  Pawn, 2 of Standard - Two Timelines and 2 custom set-ups. Other real-game
+  corpora are still to be found; the manifest format is ready for them.
 - **Not an even cross-check.** The spec asks for move counts, check verdicts and
   mate/stalemate verdicts to be cross-checked. How far each is, per variant and per
   pair of oracles, is in the tables at the top of `DISAGREEMENTS.md`, and it is
