@@ -236,10 +236,12 @@ struct Options {
 //     tables per thread
 //   G1a, item 6d,      3.15  99.42   (entry 6)
 //     state moved into the record
-//   G1a, item 6d,      3.15  87.88   (entry 6): the ceilings below, with room for a
-//     record's tables reserved       standard library that grows a vector otherwise
-constexpr double kBuildCeiling = 5.0;
-constexpr double kTurnsCeiling = 92.0;
+//   G1a, item 6d,      3.15  87.88   (entry 6)
+//     record's tables reserved
+//   G1a, item 1,       2.16  68.30   (entry 9): the ceilings below, with room for a
+//     timeline table inline          standard library that grows a vector otherwise
+constexpr double kBuildCeiling = 4.0;
+constexpr double kTurnsCeiling = 72.0;
 
 void usage(std::FILE* f) {
   std::fputs(
