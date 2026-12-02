@@ -2,7 +2,7 @@
 //   source: engine/include/t5d/multiverse.hpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: the timeline table holds up to four timelines inside the multiverse (Fractal spec 3.3 item 1); see PROVENANCE.md
+//   state:  changed: the timeline table holds up to four timelines inside the multiverse, and chunk lists draw on the per-thread pools (Fractal spec 3.3 item 1); see PROVENANCE.md
 // t5d/multiverse.hpp - a game state's boards: every timeline, every board.
 //
 // A Multiverse is a value that is cheap to copy and to branch, for search:
@@ -55,6 +55,7 @@
 
 #include "t5d/board.hpp"
 #include "t5d/inline_vector.hpp"
+#include "t5d/pool.hpp"
 #include "t5d/types.hpp"
 #include "t5d/zobrist.hpp"
 
@@ -163,7 +164,8 @@ class BoardSequence {
   struct Chunk {
     std::array<BoardRef, kChunkSize> boards;
   };
-  using ChunkList = std::vector<std::shared_ptr<const Chunk>>;
+  using ChunkList = std::vector<std::shared_ptr<const Chunk>,
+                                detail::PoolAllocator<std::shared_ptr<const Chunk>>>;
 
   std::shared_ptr<const ChunkList> chunks_;  // the full chunks; null while there are none
   std::array<BoardRef, kChunkSize> tail_{};  // the newest tail_size_ boards
