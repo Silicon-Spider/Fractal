@@ -582,6 +582,14 @@ struct SourceCheck {
   std::uint64_t roles_differing = 0;
   std::uint64_t playable_differing = 0;
   std::array<std::uint64_t, 6> delta{};  // Delta t to the present: behind, 0, 1, 2, 3-4, 5+
+  // Live relations a head board and view, which spec 8.4 bounds at 250: the most seen, in
+  // all, on the board itself and leaving it, and how many board-views pass each mark.
+  std::uint64_t board_views = 0;
+  int most_live = 0;
+  int most_same_board = 0;
+  int most_across = 0;
+  std::array<std::uint64_t, 4> over{};         // more than 100, 150, 200, 250
+  std::map<int, std::array<int, 2>> per_board;  // working: timeline -> {same board, across}
 };
 
 /// visit()'s role of a head, in the library's terms.
@@ -636,14 +644,18 @@ void add_from_source(const GameState& s, std::uint64_t visited, SourceCheck& che
   const int height = s.multiverse().board_size().height;
   for (const Colour view : {Colour::White, Colour::Black}) {
     const auto v = static_cast<std::size_t>(index_of(view));
+    check.per_board.clear();
     for (const fractal::RelationFact& f : check.facts) {
       try {
         const fractal::RelationRow r = fractal::relation_row(f, view, height);
         switch (r.outcome) {
-          case fractal::FactOutcome::Live:
+          case fractal::FactOutcome::Live: {
             ++check.rows_live[v];
             check.fired[static_cast<std::size_t>(r.live)] = true;
+            const bool same = f.dl == 0 && f.victim_half_turn == f.attacker_half_turn;
+            ++check.per_board[f.attacker_timeline][same ? 0 : 1];
             break;
+          }
           case fractal::FactOutcome::SymmetricHalf:
             ++check.rows_halves[v];
             break;
@@ -654,6 +666,17 @@ void add_from_source(const GameState& s, std::uint64_t visited, SourceCheck& che
       } catch (const std::logic_error& e) {
         ++check.rows_dead[v];
         if (check.first_dead.empty()) check.first_dead = e.what();
+      }
+    }
+    check.board_views += static_cast<std::uint64_t>(s.multiverse().timeline_count());
+    for (const auto& [timeline, counts] : check.per_board) {
+      const int all = counts[0] + counts[1];
+      check.most_live = std::max(check.most_live, all);
+      check.most_same_board = std::max(check.most_same_board, counts[0]);
+      check.most_across = std::max(check.most_across, counts[1]);
+      constexpr std::array<int, 4> kMarks = {100, 150, 200, 250};
+      for (std::size_t i = 0; i < kMarks.size(); ++i) {
+        if (all > kMarks[i]) ++check.over[i];
       }
     }
   }
@@ -1233,6 +1256,14 @@ int run_records(const Options& opt) {
                 static_cast<unsigned long long>(source.delta[5]),
                 static_cast<unsigned long long>(source.roles_differing),
                 static_cast<unsigned long long>(source.playable_differing));
+    std::printf("relations a head board and view: the most live %d (the most on the board itself %d, the most "
+                "leaving it %d); of %llu board-views, more than 100: %llu, 150: %llu, 200: %llu, 250: %llu\n",
+                source.most_live, source.most_same_board, source.most_across,
+                static_cast<unsigned long long>(source.board_views),
+                static_cast<unsigned long long>(source.over[0]),
+                static_cast<unsigned long long>(source.over[1]),
+                static_cast<unsigned long long>(source.over[2]),
+                static_cast<unsigned long long>(source.over[3]));
     if (!equal || !no_dead || !placed) return 1;
   }
   return 0;

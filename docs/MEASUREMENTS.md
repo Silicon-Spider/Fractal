@@ -801,3 +801,26 @@ The feature index of spec §7 (`docs/gates/G1b-features.md`) maps every relation
 - **The 6,671 halves** are G0's count of relations on its dropped symmetric rows.
 - **54% of the gen-1 rows fire in the start games,** and 60% over every record.
 - **The live-row map is derived from movegen in about 6 ms:** the reach of every kind and side, both colours, and the 110,592 rows' fates. One run each; the figure is the tool's own clock around the first call.
+
+## 14. Live relations a head board and view, against the bound of 250 (2026-12-03)
+
+Spec §8.4 bounds the relations one board and view adds to its accumulator at 250, and asks G1 to report how often a position passes it. `fractal-relhist --check-source` now counts, for every head board and view of every turn start, the inputs that land on live rows with that board's piece as the attacker. Nothing is timed.
+
+- **Engine and build:** entry 13's.
+- **Commands:** entry 13's two.
+
+| | G0's 507 start games, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: |
+| Distinct turn starts | 15,387 | 23,308 |
+| Board-views (head boards, twice) | 50,404 | 76,220 |
+| The most live relations on one board-view | 160 | 168 |
+| The most on the board itself | 69 | 69 |
+| The most leaving it | 106 | 119 |
+| Board-views with more than 100 | 744 | 1,410 |
+| More than 150 | 8 | 40 |
+| More than 200 | 0 | 0 |
+| More than 250 | 0 | 0 |
+
+- **No human position reaches the bound.** The largest count is two thirds of it, and one board-view in 1,900 passes 150.
+- **The three maxima are each a column's own:** the board-view with 168 in all is not the one with 69 on the board or the one with 119 leaving it.
+- **These are t0database's games,** whose multiverses reach 186 boards (entry 2). Self-play may go wider; the search's own positions are measured at G1c.
