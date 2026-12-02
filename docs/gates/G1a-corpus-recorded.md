@@ -212,6 +212,7 @@ On the desktop, each run alone, after every edit under `oracles/`, in this order
 - **The selftest's ten new tests** are the four sandbox tests and the five older ones of `test_variant_header.py`, and the driver's test in `test_repository.py`. Its five skips are the ones before: four need Kairos built, which it never is, and one needs symlinks.
 - **`verify` also prints 55 notes** on the release tier's required sets (`proof-channel-vacuous`), where it printed 17: verdicts of the exhaustive searches and of Chess in 5D on the new games that the release tier's budgets cannot require. The release tier is not used (spec §3.5), and `verify` does not fail on them.
 - **The commit tier gates nothing,** as before: it is a smoke test, and its 41 records are unchanged.
+- **After merging the branch's other commits of 1 and 2 December** (the licence change from `main` and two proposals: documents and `LICENSE`, nothing under `oracles/`, no code), `check_provenance.py`, `check_docs.py`, `verify` (50 s) and the commit tier (68 s) were run again and passed with the same last lines. The selftest and the nightly tier were not run again: nothing they test changed.
 
 ## Times
 

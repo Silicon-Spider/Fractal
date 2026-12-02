@@ -6,6 +6,8 @@ The corpus change was recorded on 2 December 2026, and the nightly tier ran on i
 
 **No decision changed:** 109 decisions, 68 of them committed. No ruling was made for this revision; the corpus change's own rulings are in its report.
 
+**Its number.** The licence change of 1 December 2026 (`docs/gates/licence-2026-12-01.md`), made on `main` at Fergus's request and merged into this branch the evening this revision was made, also edited the spec (§3.4, §11, §14.3) and the register (NE5). §0's list of revisions and the register's header do not count it, and this revision keeps their count, so it is the seventh in that list. Fergus may prefer to number the licence change too.
+
 **G1a has not passed.** The fix owed for the harness's running time and item 1 remain, and pull request #2 stays open.
 
 ## What changed in the spec
