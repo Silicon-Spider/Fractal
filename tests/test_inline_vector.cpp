@@ -10,8 +10,11 @@
 // Each case runs on its own, so that one right answer can't hide another's absence.
 
 #include <cstddef>
+#include <cstdint>
+#include <future>
 #include <memory>
 #include <new>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -19,6 +22,7 @@
 #include "synthetic.hpp"
 #include "t5d/inline_vector.hpp"
 #include "t5d/multiverse.hpp"
+#include "t5d/pool.hpp"
 #include "t5d/state.hpp"
 #include "test_framework.hpp"
 #include "test_support.hpp"
@@ -363,4 +367,152 @@ TEST(inline_vector_equality_compares_elements) {
   CHECK(a == b);
   b[2] = hs[0];
   CHECK(!(a == b));
+}
+
+TEST(inline_vector_with_the_pools_holds_the_same_and_reuses_its_blocks) {
+  // The timeline table's form (spec 3.3 item 1): beyond four, a block from the pools.
+  using Pooled = t5d::detail::InlineVector<Handle, 4, t5d::detail::PoolAllocator<Handle>>;
+  namespace pool = t5d::detail::pool;
+  const std::int64_t base = pool::heap_blocks();
+  bool held = true;
+  pool::Stats after{};
+  std::thread worker([&] {
+    for (int round = 0; round < 50; ++round) {
+      for (std::size_t n = 0; n <= 12; ++n) {
+        const std::vector<Handle> hs = handles(n, round * 100);
+        Pooled table;
+        for (const Handle& h : hs) table.push_back(h);
+        Pooled copy(table);
+        Pooled fronted;
+        for (std::size_t i = n; i > 0; --i) fronted.insert_front(hs[i - 1]);
+        held = held && table.size() == n && copy.size() == n && fronted.size() == n &&
+               table.is_inline() == (n <= 4);
+        for (std::size_t i = 0; i < n; ++i) held = held && table[i] == hs[i] && copy[i] == hs[i] && fronted[i] == hs[i];
+      }
+    }
+    after = pool::stats();
+  });
+  worker.join();
+  CHECK(held);
+  // Blocks asked for in a round: none to four elements; from five to eight, one each
+  // for the pushed table, the copy and the fronted one (3 x 4 sizes); from nine to
+  // twelve, two each for the two that grow twice and one for the copy (5 x 4 sizes):
+  // 32 a round, 1,600 in all. From the heap come only the most that are ever out at
+  // once in each size: three of 128 bytes (eight handles: the two grown tables and
+  // the copy of eight), two of 256 (sixteen: the two grown tables), and one each for
+  // the copies of 5, 6, 7, 9, 10, 11 and 12 handles. Every other one is a block reused.
+  CHECK_EQ(after.fresh, 12u);
+  CHECK_EQ(after.reused, 1588u);
+  CHECK_EQ(pool::heap_blocks(), base);
+}
+
+TEST(inline_vector_with_the_pools_assignment_and_move_free_what_they_replace) {
+  using Pooled = t5d::detail::InlineVector<Handle, 4, t5d::detail::PoolAllocator<Handle>>;
+  namespace pool = t5d::detail::pool;
+  const std::int64_t base = pool::heap_blocks();
+  bool held = true;
+  std::thread worker([&] {
+    for (std::size_t n = 0; n <= 12; ++n) {
+      const std::vector<Handle> hs = handles(n, 60);
+      const std::vector<Handle> old = handles(6, 70);
+      {
+        Pooled source;
+        source.assign(hs.begin(), hs.end());
+        Pooled copied;
+        copied.assign(old.begin(), old.end());
+        copied = source;
+        Pooled target;
+        target.assign(old.begin(), old.end());
+        target = std::move(source);
+        Pooled taken(std::move(copied));
+        held = held && same(target, hs) && same(taken, hs) && same(source, {}) && same(copied, {}) &&
+               counts_are(old, 1) && counts_are(hs, 3);
+      }
+      held = held && counts_are(hs, 1);
+    }
+    pool::trim();
+    held = held && pool::heap_blocks() == base;  // nothing of the tables' is left out, here or on the heap
+  });
+  worker.join();
+  CHECK(held);
+  CHECK_EQ(pool::heap_blocks(), base);
+}
+
+TEST(timeline_table_grown_on_one_thread_and_freed_on_another_stays_with_the_thread_that_frees_it) {
+  // The table keeps no allocator: its block comes from the pool of the thread that
+  // grows it and goes to the pool of the thread that frees it, with nothing sent back
+  // to the first. (With std::allocator in its place, neither pool would see a block.)
+  namespace pool = t5d::detail::pool;
+  const std::int64_t base = pool::heap_blocks();
+  std::promise<t5d::TimelineTable> grown;
+  std::promise<void> freed;
+  pool::Stats grower{};
+  pool::Stats freer{};
+  bool had_block = false;
+  std::thread growing([&] {
+    t5d::TimelineTable table;
+    for (int i = 0; i < 6; ++i) table.push_back(t5d::TimelineRef());
+    grown.set_value(std::move(table));
+    freed.get_future().wait();
+    grower = pool::stats();
+  });
+  std::thread freeing([&] {
+    {
+      const t5d::TimelineTable table = grown.get_future().get();
+      had_block = table.size() == 6 && !table.is_inline();
+    }
+    freer = pool::stats();
+  });
+  freeing.join();
+  freed.set_value();
+  growing.join();
+  CHECK(had_block);
+  CHECK_EQ(grower.fresh, 1u);
+  CHECK_EQ(grower.waiting_bytes, 0u);
+  CHECK_EQ(grower.kept_blocks, 0u);
+  CHECK_EQ(freer.kept_blocks, 1u);
+  CHECK_EQ(freer.fresh, 0u);
+  CHECK_EQ(pool::heap_blocks(), base);
+}
+
+TEST(multiverse_copy_takes_no_block_to_four_timelines_and_one_from_the_pools_beyond) {
+  namespace pool = t5d::detail::pool;
+  const t5d::synthetic::Game game = a_branching_game();
+  const t5d::GameState* four = with_timelines(game, 4, 4);
+  const t5d::GameState* more = with_timelines(game, 5, 64);
+  REQUIRE(four != nullptr);
+  REQUIRE(more != nullptr);
+  pool::Stats start{};
+  pool::Stats after_four{};
+  pool::Stats after_first{};
+  pool::Stats after_second{};
+  bool inside = false;
+  bool outside = false;
+  std::thread worker([&] {
+    (void)t5d::detail::PoolAllocator<int>();  // take the pool first, so its counts start here
+    start = pool::stats();
+    {
+      const t5d::Multiverse copy(four->multiverse());
+      inside = copy.timelines().is_inline() && copy == four->multiverse();
+    }
+    after_four = pool::stats();
+    {
+      const t5d::Multiverse copy(more->multiverse());
+      outside = !copy.timelines().is_inline() && copy == more->multiverse();
+    }
+    after_first = pool::stats();
+    {
+      const t5d::Multiverse copy(more->multiverse());
+      outside = outside && copy == more->multiverse();
+    }
+    after_second = pool::stats();
+  });
+  worker.join();
+  CHECK(inside);
+  CHECK(outside);
+  CHECK_EQ(after_four.fresh + after_four.reused, start.fresh + start.reused);  // no block for four
+  CHECK_EQ(after_first.fresh, start.fresh + 1);  // one for the table of more
+  CHECK_EQ(after_first.kept_blocks, start.kept_blocks + 1);  // kept when the copy went
+  CHECK_EQ(after_second.fresh, after_first.fresh);  // and the second copy has it again
+  CHECK_EQ(after_second.reused, after_first.reused + 1);
 }

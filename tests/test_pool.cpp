@@ -679,6 +679,7 @@ TEST(pool_positions_made_on_threads_that_end_are_read_and_released_elsewhere) {
   // it, and then releases everything the first thread made: all of it equal to the
   // game played here, and every block back on the heap once that thread has ended.
   bool copies_equal = false;
+  pool::Stats releaser{};
   on_a_thread([&] {
     const auto equal = [&](const t5d::GameState& s) {
       return s.multiverse() == here.state.multiverse() && s.zobrist() == here.state.zobrist() &&
@@ -694,8 +695,10 @@ TEST(pool_positions_made_on_threads_that_end_are_read_and_released_elsewhere) {
       copies_equal = copies_equal && equal(assigned);
     }
     there.reset();
+    releaser = pool::stats();
   });
   CHECK(copies_equal);
+  CHECK(releaser.kept_blocks >= 1);  // the copies' tables at least: a table's block stays with the thread that frees it
   CHECK_EQ(pool::heap_blocks(), base);
   // Positions made here and released on a thread that then ends come back here: this
   // thread's own lists are empty, so its next game takes them back, and plays out
