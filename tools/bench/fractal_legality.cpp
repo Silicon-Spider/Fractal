@@ -244,10 +244,12 @@ struct Options {
 //     record's tables reserved
 //   G1a, item 1,       2.16  68.30   (entry 9)
 //     timeline table inline
-//   G1a, item 1,       2.16  41.59   (entry 9): the ceilings below, with room for a
-//     per-thread pools               standard library that grows a vector otherwise
+//   G1a, item 1,       2.16  41.59   (entry 9)
+//     per-thread pools
+//   G1a, item 1,       2.15  40.82   (entry 9): the ceilings below, with room for a
+//     table from the pools           standard library that grows a vector otherwise
 constexpr double kBuildCeiling = 4.0;
-constexpr double kTurnsCeiling = 46.0;
+constexpr double kTurnsCeiling = 45.0;
 
 void usage(std::FILE* f) {
   std::fputs(

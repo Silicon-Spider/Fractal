@@ -2,7 +2,7 @@
 //   source: engine/include/t5d/multiverse.hpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  changed: the timeline table holds up to four timelines inside the multiverse, and chunk lists draw on the per-thread pools (Fractal spec 3.3 item 1); see PROVENANCE.md
+//   state:  changed: the timeline table holds up to four timelines inside the multiverse and draws on the per-thread pools beyond, as chunk lists do (Fractal spec 3.3 item 1); see PROVENANCE.md
 // t5d/multiverse.hpp - a game state's boards: every timeline, every board.
 //
 // A Multiverse is a value that is cheap to copy and to branch, for search:
@@ -11,8 +11,9 @@
 //  * Each timeline is an immutable Timeline object behind a shared pointer.
 //    Copying a Multiverse copies only the table of timeline pointers, so the
 //    copy shares every timeline with the original. (Fractal, spec 3.3 item 1:
-//    the table holds up to four pointers inside the Multiverse, and goes to
-//    the heap only beyond that; t5d/inline_vector.hpp.) An edit (a new timeline, a
+//    the table holds up to four pointers inside the Multiverse, and beyond that
+//    takes a block from the per-thread pools, or from the heap past the pools'
+//    largest block, 64 pointers; t5d/inline_vector.hpp, t5d/pool.hpp.) An edit (a new timeline, a
 //    board appended, a head replaced) builds a new Timeline object for the one
 //    timeline it touches and repoints that slot; every other copy keeps the
 //    old object. That is copy-on-write per timeline.
@@ -222,8 +223,9 @@ class Timeline {
 
 using TimelineRef = std::shared_ptr<const Timeline>;
 /// A multiverse's timelines, in ascending position: up to four held inside the
-/// multiverse, more on the heap (Fractal, spec 3.3 item 1).
-using TimelineTable = detail::InlineVector<TimelineRef, 4>;
+/// multiverse, more in a block from the per-thread pools, and past 64 (the pools'
+/// largest block) in one from the heap (Fractal, spec 3.3 item 1).
+using TimelineTable = detail::InlineVector<TimelineRef, 4, detail::PoolAllocator<TimelineRef>>;
 
 /// A timeline to add to a Multiverse.
 struct NewTimeline {

@@ -17,8 +17,11 @@
 // has changed when it does.
 //
 // The heap block comes from Alloc, a fresh one each time: its allocators must be
-// interchangeable (is_always_equal), as std::allocator's are, so the sequence
-// keeps none.
+// interchangeable (is_always_equal), as std::allocator and t5d/pool.hpp's are, so
+// the sequence keeps none. With the pools, a block comes from the pool of the
+// thread that grows the sequence and goes back to the pool of the thread that
+// frees it; a block larger than the pools' largest (t5d/pool.hpp: 1024 bytes, 64
+// handles of 16) comes from the heap and goes back to it.
 
 #ifndef T5D_INLINE_VECTOR_HPP
 #define T5D_INLINE_VECTOR_HPP
