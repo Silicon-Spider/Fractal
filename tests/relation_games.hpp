@@ -1,18 +1,21 @@
-// tests/relation_games.hpp - the seeded random games that tests/test_relations.cpp and
-// tests/test_features.cpp read, and the helpers they share (spec 3.6).
+// tests/relation_games.hpp - the seeded random games that tests/test_relations.cpp,
+// tests/test_features.cpp and tests/test_eval.cpp read, and the helpers they share
+// (spec 3.6).
 //
 // New code, written for Fractal: moved here unchanged from tests/test_relations.cpp,
-// where it was first written, so that both suites read the same games and helpers
-// without a second copy. It plays the copied synthetic player (engine/tools/synthetic.hpp)
+// where it was first written, so that the suites read the same games and helpers
+// without a second copy; the colour swap at the end likewise from tests/test_features.cpp. It plays the copied synthetic player (engine/tools/synthetic.hpp)
 // through the engine's public headers and implements no rule. The games are built once
 // per run of the test program, on first use, and shared by every suite.
 
 #ifndef FRACTAL_TESTS_RELATION_GAMES_HPP
 #define FRACTAL_TESTS_RELATION_GAMES_HPP
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -23,6 +26,7 @@
 #include "t5d/board.hpp"
 #include "t5d/move.hpp"
 #include "t5d/movegen.hpp"
+#include "t5d/multiverse.hpp"
 #include "t5d/rules.hpp"
 #include "t5d/state.hpp"
 #include "t5d/types.hpp"
@@ -203,6 +207,79 @@ inline const std::vector<Played>& games() {
 
 inline void fail_at(const char* file, int line, const Played& game, std::size_t turn, const std::string& what) {
   t5d_test::record_failure(file, line, game.name + ", turn start " + std::to_string(turn) + ": " + what);
+}
+
+// ---- the colour swap (spec 12.1, "The colour swap") ---------------------------------------------
+//
+// Moved here unchanged from tests/test_features.cpp, where it was first written, so that the
+// feature tests and the evaluation tests share one copy.
+
+// Timeline p's position in the swapped game: negated, -0 and +0 exchanged in an even one.
+inline int swapped_position(int p, bool even) { return even ? -p - 1 : -p; }
+
+// The board with every piece's colour exchanged and the ranks mirrored within its height.
+inline t5d::BoardRef swapped_board(const t5d::Board& b) {
+  using namespace t5d;
+  BoardBuilder nb(b.size());
+  const int h = b.height();
+  for (std::uint64_t bits = b.occupied(); bits != 0; bits &= bits - 1) {
+    const int s = std::countr_zero(bits);
+    const Piece p = b.at(s);
+    nb.put(make_square(file_of(s), h - 1 - rank_of(s)), Piece(p.kind(), opposite(p.colour()), p.unmoved()));
+  }
+  if (b.en_passant() != kNoSquare) {
+    nb.set_en_passant(make_square(file_of(b.en_passant()), h - 1 - rank_of(b.en_passant())));
+  }
+  return nb.publish();
+}
+
+// The game with the colours exchanged: every board swapped and one half-turn later (so
+// that it keeps its mover's colour), every timeline negated with its creator exchanged,
+// the other player to move. The timelines go in so that positions stay contiguous and
+// every origin is there before the timeline that emanated from it.
+inline t5d::GameState colour_swapped(const t5d::GameState& s) {
+  using namespace t5d;
+  const Multiverse& mv = s.multiverse();
+  const bool even = mv.even();
+  Multiverse out(mv.board_size(), even);
+  out.set_to_move(opposite(mv.to_move()));
+  const auto add = [&](int p) {
+    const Timeline& t = *mv.timeline(p);
+    NewTimeline nt;
+    nt.position = swapped_position(p, even);
+    nt.first_half_turn = t.first_half_turn() + 1;
+    for (const BoardRef& b : t.boards()) nt.boards.push_back(swapped_board(*b));
+    if (t.creator()) {
+      nt.creator = opposite(*t.creator());
+      nt.creation_order = t.creation_order();
+    }
+    if (t.origin()) nt.origin = BoardCoord{swapped_position(t.origin()->timeline, even), t.origin()->half_turn + 1};
+    out.add_timeline(std::move(nt));
+  };
+  int lo = mv.min_timeline();
+  for (const TimelineRef& t : mv.timelines()) {
+    if (!t->creator()) {
+      lo = t->position();
+      break;
+    }
+  }
+  int hi = lo;
+  add(lo);
+  const auto ready = [&](int p) {
+    if (!mv.has_timeline(p)) return false;
+    const std::optional<BoardCoord> origin = mv.timeline(p)->origin();
+    return !origin || (origin->timeline >= lo && origin->timeline <= hi);
+  };
+  while (out.timeline_count() < mv.timeline_count()) {
+    if (ready(hi + 1)) {
+      add(++hi);
+    } else if (ready(lo - 1)) {
+      add(--lo);
+    } else {
+      throw std::runtime_error("no order of the timelines keeps them contiguous with their origins");
+    }
+  }
+  return GameState(std::move(out), s.rules());
 }
 
 }  // namespace fractal_test
