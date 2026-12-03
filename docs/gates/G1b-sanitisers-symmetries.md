@@ -6,7 +6,7 @@ Two of the checks gate G1b owes (spec §12.1), from step 7 of §14.2: NM17, sani
 
 - **NM18 holds as the spec states it.** The file mirror is an exact symmetry of the rules engine under every rule set tried, castling included. The colour swap is exact under the default rules, and is not under one alternative, Q8's, which the spec does not claim.
 - **No difference was found in the copied rules engine.** 81,916 moves were mapped through each symmetry and compared one by one.
-- **NM17: SANITISER-LINE**
+- **NM17 is in CI and green.** Both sanitiser jobs pass on every test of both suites. Their first run found one fault, a leak in one of Fractal's own tests, which is fixed; they found nothing in the copied engine or in Fractal's library.
 - **14 test cases** pass. 9 faults planted in the tests' own symmetry maps each fail one.
 
 ## NM18: the rules symmetries
@@ -57,7 +57,14 @@ Two of the checks gate G1b owes (spec §12.1), from step 7 of §14.2: NM17, sani
 
 **The test program's own `operator new`.** `tests/test_net_file.cpp` replaced the global `operator new` and `delete` to watch allocations while a hostile header is read (`docs/gates/G1b-net-file.md`, ruling 17). Under the address sanitiser that would have failed the job: the runtime keeps its own forms of `new` that the test did not replace, a standard-library sort takes a buffer from one of them, and the test's `delete` frees it, which the sanitiser reports as mismatched. It would also have taken the sanitiser's new-and-delete checks away from every test in the program. So in a sanitised build the operators are now left to the sanitiser. The hostile-header cases still hold there that every such file is refused; how little was allocated on the way is held by every build without a sanitiser (ruling 2).
 
-**The first run.** SANITISER-RESULT
+**The first run** (CI run 47094732293 on `f023a27`).
+
+- **The thread job passed:** Fractal's suite and the copied suite under the thread sanitiser, with no report. That is the run of the per-thread pools G1a left owed.
+- **The address and undefined-behaviour job passed every test and then failed on a leak report.** The copied suite, Fractal's suite on the widest path and on the scalar path, and the cross-check on every t0database turn start all ran with no memory error and no undefined behaviour. The leak sanitiser then reported 643 bytes in 8 allocations as each run of Fractal's suite ended.
+- **The leak was in Fractal's own test,** `tests/test_capi_game.cpp`. The C API gives its caller an error message to free with `t5d_free` (`capi.h`, "Strings"). The test kept one holder through several failing calls and let each new message overwrite the last. The library did as its header says; nothing copied was at fault or was changed.
+- **The fix** (`c39bcdd`): the test's holder releases what it has before the library writes again. No assertion changed.
+
+**The second run** (47098837226 on `c39bcdd`): all eight jobs pass, both sanitiser jobs among them. The address and undefined-behaviour job takes 9 minutes. The thread job takes 31, most of it the copied suite, and is now CI's longest; its step limit is 20 minutes for that suite (ruling 3).
 
 ## How it was made
 
@@ -86,7 +93,7 @@ One delegated agent built both parts from the session's brief. The session read 
 
 1. **The colour swap is no symmetry under Q8's alternative,** because the engine reads that alternative by absolute turn. The spec claims the swap under the default rules only. **Recommended:** accept; nets and their tests use the default reading of Q8.
 2. **In a sanitised build the test program leaves `operator new` to the sanitiser,** and the allocation watch is off there. The alternative replaces every form of `new` and `delete` in the test, which keeps the watch and takes the sanitiser's own checks of them away from the whole program. **Recommended:** confirm.
-3. **The jobs as built:** clang for address and undefined behaviour, gcc for thread; optimised builds with debug information; warnings as errors; the extra address-sanitiser checks (use after return, initialisation order); the copied suite under the thread sanitiser. **Recommended:** confirm.
+3. **The jobs as built:** clang for address and undefined behaviour, gcc for thread; optimised builds with debug information; warnings as errors; the extra address-sanitiser checks (use after return, initialisation order); the copied suite under the thread sanitiser, which makes that job 31 minutes long. The alternative runs only Fractal's suite there, since the copied suite's threaded code is not what the pools changed. **Recommended:** confirm, and look again if CI's time starts to matter.
 4. **Reports are caught by file,** with a last step that fails on any, and the test runner is left as it is. **Recommended:** confirm.
 5. **NM18's legal-turn counts** are of successors and of actions, within 10,000 nodes each; 253 of 812 positions run out under the mirror and are not compared. **Recommended:** accept: moves and check status are compared on all 812, and the counts on every position small enough to count.
 6. **NM17's thread sanitiser "on the Lazy SMP tests"** waits for part c, which writes that search. What runs now is the pools' share of it.
