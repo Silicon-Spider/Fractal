@@ -31,6 +31,15 @@
 // refuses any over 16 MiB with std::bad_alloc, so that a reader that sized an allocation
 // from a header's claim fails the test instead of trying to allocate 4 GB. With no watch
 // on, it only forwards to malloc and free.
+//
+// NOT IN A SANITISED BUILD (CMake's FRACTAL_SANITIZE, which defines FRACTAL_SANITIZED; NM17).
+// A sanitiser's runtime brings its own operator new and delete, and checks that what one
+// form of new made, the matching form of delete frees. Replacing some of the forms here
+// would take those checks away from every test in the program, and the forms left to the
+// runtime would then meet this file's delete and be reported as mismatched. So there the
+// operators are the sanitiser's, kAllocationWatched is false, and the cases below still hold
+// that every hostile header is refused but not how little was allocated on the way: the
+// builds without a sanitiser hold that.
 
 #include <algorithm>
 #include <array>
@@ -69,6 +78,15 @@
 namespace {
 std::atomic<bool> g_watching{false};
 std::atomic<std::size_t> g_largest{0};
+}  // namespace
+
+#if defined(FRACTAL_SANITIZED)
+namespace {
+constexpr bool kAllocationWatched = false;
+}  // namespace
+#else
+namespace {
+constexpr bool kAllocationWatched = true;
 constexpr std::size_t kWatchCap = std::size_t{16} << 20;
 }  // namespace
 
@@ -87,6 +105,7 @@ constexpr std::size_t kWatchCap = std::size_t{16} << 20;
 }
 [[gnu::noinline]] void operator delete(void* p) noexcept { std::free(p); }
 [[gnu::noinline]] void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+#endif
 
 using namespace t5d;
 using fractal::Digest;
@@ -114,6 +133,9 @@ struct AllocationWatch {
   AllocationWatch(const AllocationWatch&) = delete;
   AllocationWatch& operator=(const AllocationWatch&) = delete;
   std::size_t largest() const { return g_largest.load(); }
+  /// Nothing over 1 MiB was asked for while this watch was on. Where the operators are the
+  /// sanitiser's (kAllocationWatched false) nothing is seen, and this holds nothing.
+  bool stayed_small() const { return !kAllocationWatched || largest() < (std::size_t{1} << 20); }
 };
 
 // ---- the format, written out here from net_file.hpp's header comment ----------------------------
@@ -934,15 +956,17 @@ TEST(net_file_refuses_huge_claims_without_allocating_for_them) {
     Bytes b = header;
     put_le(b, c.at, c.n, c.value);
     std::size_t largest = 0;
+    bool small = false;
     std::string v;
     {
       AllocationWatch watch;
       v = verdict(b);
       largest = watch.largest();
+      small = watch.stayed_small();
     }
     const bool ok = v.rfind("refused: ", 0) == 0 && v.find(c.tag) != std::string::npos;
     CHECK_EQ(std::string(c.what) + (ok ? ": refused" : ": " + v), std::string(c.what) + ": refused");
-    CHECK_EQ(std::string(c.what) + (largest < (std::size_t{1} << 20) ? ": under 1 MiB" : ": " + std::to_string(largest) + " bytes"),
+    CHECK_EQ(std::string(c.what) + (small ? ": under 1 MiB" : ": " + std::to_string(largest) + " bytes"),
              std::string(c.what) + ": under 1 MiB");
   }
   // Through a path: the tiny file claiming 4 GB, and a file longer than any net file.
@@ -955,7 +979,7 @@ TEST(net_file_refuses_huge_claims_without_allocating_for_them) {
     AllocationWatch watch;
     CHECK_THROWS_WITH(fractal::load_net_file(dir.path / "tiny.fnet"), NetFileRefused, "total length");
     CHECK_THROWS_WITH(fractal::load_net_file(dir.path / "long.fnet"), NetFileRefused, "longer than any net file");
-    CHECK(watch.largest() < (std::size_t{1} << 20));
+    CHECK(watch.stayed_small());
   }
 }
 
@@ -1279,7 +1303,7 @@ TEST(net_file_inspection_shows_the_header_and_the_verdict) {
   {
     AllocationWatch watch;
     lp = fractal::inspect_net_file(longprov);
-    CHECK(watch.largest() < (std::size_t{1} << 20));
+    CHECK(watch.stayed_small());
   }
   CHECK(!lp.checksum_computed);
   CHECK(!lp.provenance_shown);

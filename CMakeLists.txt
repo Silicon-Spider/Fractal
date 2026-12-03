@@ -39,6 +39,42 @@ endif()
 
 option(FRACTAL_WERROR "Treat compiler warnings as errors" OFF)
 
+# Sanitisers (spec 12.1, NM17; 8.4: "CI builds the scalar path with the undefined-behaviour
+# sanitiser"). A list of -fsanitize= values - "address;undefined", or "thread" - compiled and
+# linked into every target. Empty, the default, adds nothing. The undefined-behaviour checks do
+# not recover (-fno-sanitize-recover=all): the first report ends the program. AddressSanitizer
+# ends at its first report already; ThreadSanitizer's reports are made fatal at run time, by
+# halt_on_error=1 in TSAN_OPTIONS (the CI jobs set every runtime option, .github/workflows/ci.yml).
+# Frame pointers are kept, for the stacks the reports print; a RelWithDebInfo build adds the
+# file and line to each frame. MinGW has no sanitiser runtime: there the undefined-behaviour
+# checks alone run, each as a trap, with
+#   -DFRACTAL_SANITIZE=undefined -DCMAKE_CXX_FLAGS=-fsanitize-undefined-trap-on-error
+set(FRACTAL_SANITIZE "" CACHE STRING
+    "Sanitisers for every target, compiled and linked: a list such as address;undefined, or thread (empty: none)")
+set(FRACTAL_SANITIZE_FLAGS "")
+if(FRACTAL_SANITIZE)
+  string(REPLACE "," ";" fractal_sanitizers "${FRACTAL_SANITIZE}")
+  if(MSVC)
+    message(FATAL_ERROR "FRACTAL_SANITIZE: GCC or Clang only")
+  endif()
+  foreach(s IN LISTS fractal_sanitizers)
+    if(NOT s MATCHES "^(address|undefined|thread|leak)$")
+      message(FATAL_ERROR "FRACTAL_SANITIZE: '${s}' is not address, undefined, thread or leak")
+    endif()
+  endforeach()
+  if("thread" IN_LIST fractal_sanitizers AND ("address" IN_LIST fractal_sanitizers OR "leak" IN_LIST fractal_sanitizers))
+    message(FATAL_ERROR "FRACTAL_SANITIZE: thread cannot be combined with address or leak")
+  endif()
+  list(JOIN fractal_sanitizers "," fractal_sanitizers)
+  set(FRACTAL_SANITIZE_FLAGS "-fsanitize=${fractal_sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer")
+  add_compile_options(-fsanitize=${fractal_sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${fractal_sanitizers})
+  # What a test must not do under a sanitiser, it can tell by this: tests/test_net_file.cpp
+  # leaves the global operator new and delete to the sanitiser's runtime.
+  add_compile_definitions(FRACTAL_SANITIZED=1)
+  message(STATUS "Fractal sanitisers, every target: ${fractal_sanitizers}")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -250,9 +286,10 @@ endif()
 # and test_relations, test_features, test_eval, test_evaluator, test_kernels and
 # test_net_file of Fractal's own (which share the random games and the colour swap of
 # tests/relation_games.hpp, and the last three the hand-built positions of
-# tests/eval_positions.hpp). A second runner, so the copied suite stays exactly the copied
-# suite. test_net_file replaces the program's global operator new and delete with malloc
-# and free, to watch allocations (its header comment).
+# tests/eval_positions.hpp). test_symmetry holds the copied rules engine to the colour swap
+# and the file mirror (spec 12.1, NM18). A second runner, so the copied suite stays exactly
+# the copied suite. test_net_file replaces the program's global operator new and delete with
+# malloc and free, to watch allocations (its header comment).
 #
 # test_capi_game and test_turn_state cover the copied-code cases of the two copied
 # test files of those names, which cannot be built (above). They need the C API's
@@ -271,6 +308,7 @@ add_executable(fractal-tests
   tests/test_pool.cpp
   tests/test_relations.cpp
   tests/test_small_words.cpp
+  tests/test_symmetry.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
@@ -283,7 +321,8 @@ target_link_libraries(fractal-tests PRIVATE fractal_core t5d_core t5d_tools Thre
 add_executable(fractal-bench tools/bench/fractal_bench.cpp)
 target_link_libraries(fractal-bench PRIVATE t5d_tools)
 string(TOUPPER "${CMAKE_BUILD_TYPE}" FRACTAL_BUILD_TYPE_UPPER)
-string(STRIP "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${FRACTAL_BUILD_TYPE_UPPER}}" FRACTAL_FLAGS_TEXT)
+# A sanitised build says so in what the measurement tools print (FRACTAL_SANITIZE, above).
+string(STRIP "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${FRACTAL_BUILD_TYPE_UPPER}} ${FRACTAL_SANITIZE_FLAGS}" FRACTAL_FLAGS_TEXT)
 target_compile_definitions(fractal-bench PRIVATE
   "FRACTAL_BUILD_TYPE=\"${CMAKE_BUILD_TYPE}\""
   "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
