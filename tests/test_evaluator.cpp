@@ -27,8 +27,17 @@
 //  - The royal flags, by hand and against the engine's in_check.
 //  - The cache's least-recently-used replacement, by its stats.
 //  - The pins of tests/test_eval.cpp, reproduced through the evaluator.
-// Three long_ cases, run with --long: NM2 over a tree below every third turn start; the
-// claim under every boolean rule option; and the numbers the gate report gives, printed.
+//  - The kernels' paths (include/fractal/kernels.hpp; spec 8.4; NM4): every supported
+//    path's evaluator equal to the reference on every node with each net, through a large
+//    cache and a cache of 4 entries, counting off; and counting on, the counters too; one
+//    checksum per net on every path, equal to the pins, and a position and its colour swap
+//    scoring the same, the paths printed; a record from a parent through every path.
+// The evaluators the cases above hold to every field of the reference count (evaluator.hpp,
+// "The counters") and run the default path, so that the suite run with FRACTAL_SIMD set
+// runs them all through that path.
+// Four long_ cases, run with --long: NM2 over a tree below every third turn start; the
+// claim under every boolean rule option; the numbers the gate report gives, printed; and
+// each path's timings, with the first head layer's zero-block skip measured.
 // The turn generator's scorer takes doubles; the test feeds it small integers. The
 // printed report divides in integers.
 
@@ -106,6 +115,38 @@ const char* net_name(std::size_t k) { return k == 0 ? "bootstrap" : k == 1 ? "te
 // Entries enough that nothing below is ever evicted from them.
 constexpr std::size_t kLarge = 16384;
 
+// An evaluator that counts, so that every field, the counters included, can be held to the
+// reference's (evaluator.hpp, "The counters"), on the default path: FRACTAL_SIMD's, else the
+// widest this machine runs.
+fractal::EvaluatorOptions counting() {
+  fractal::EvaluatorOptions o;
+  o.counting = true;
+  return o;
+}
+
+// An evaluator on `path`, counting or not.
+fractal::EvaluatorOptions on(fractal::Path path, bool count) {
+  fractal::EvaluatorOptions o;
+  o.path = path;
+  o.counting = count;
+  return o;
+}
+
+// Every supported path, the scalar one first.
+std::vector<fractal::Path> supported_paths() {
+  std::vector<fractal::Path> out;
+  for (const fractal::Path p : {fractal::Path::Scalar, fractal::Path::Avx2, fractal::Path::Avx512, fractal::Path::Neon}) {
+    if (fractal::supported(p)) out.push_back(p);
+  }
+  return out;
+}
+
+std::string path_names() {
+  std::string s;
+  for (const fractal::Path p : supported_paths()) s += std::string(s.empty() ? "" : " ") + fractal::path_name(p);
+  return s;
+}
+
 std::size_t one(bool b) { return b ? std::size_t{1} : std::size_t{0}; }
 
 // n / d in tenths, rounded down, as "12.3": for the printed report.
@@ -146,6 +187,23 @@ std::uint64_t digest(const Evaluation& e) {
   w.feed(static_cast<std::int64_t>(e.counters.pooled_capped));
   w.feed(static_cast<std::int64_t>(e.counters.relation_overflow));
   return w.h;
+}
+
+// Every field but the clip counters and the pooled caps, which an evaluator that does not
+// count leaves at zero (the relation overflow is in).
+std::uint64_t digest_uncounted(const Evaluation& e) {
+  Evaluation x = e;
+  x.counters.below = {};
+  x.counters.above = {};
+  x.counters.pooled_capped = 0;
+  return digest(x);
+}
+
+// Whether an evaluation's clip counters and pooled caps are all zero.
+bool uncounted(const Evaluation& e) {
+  bool zero = e.counters.pooled_capped == 0;
+  for (std::size_t i = 0; i < e.counters.below.size(); ++i) zero = zero && e.counters.below[i] == 0 && e.counters.above[i] == 0;
+  return zero;
 }
 
 // The first field in which two evaluations differ, or "".
@@ -253,6 +311,7 @@ void grow(const GameState& s, int depth, const std::string& name, bool default_r
 struct NodeSet {
   std::vector<Node> nodes;
   std::array<std::vector<std::uint64_t>, 3> digests;
+  std::array<std::vector<std::uint64_t>, 3> uncounted;  // digest_uncounted's
 };
 
 NodeSet make_node_set(std::size_t every) {
@@ -275,7 +334,11 @@ NodeSet make_node_set(std::size_t every) {
   fractal::EvalInputs in;
   for (const Node& n : out) {
     fractal::eval_inputs(n.state, in, scratch);
-    for (std::size_t k = 0; k < 3; ++k) set.digests[k].push_back(digest(fractal::evaluate(*nets()[k], in)));
+    for (std::size_t k = 0; k < 3; ++k) {
+      const Evaluation e = fractal::evaluate(*nets()[k], in);
+      set.digests[k].push_back(digest(e));
+      set.uncounted[k].push_back(digest_uncounted(e));
+    }
   }
   return set;
 }
@@ -300,6 +363,23 @@ void compare(Evaluator& ev, const NodeSet& set, std::size_t k, std::size_t i, co
                                difference(e, fractal::evaluate(*nets()[k], n.state)));
 }
 void compare(Evaluator& ev, std::size_t k, std::size_t i, const std::string& how) { compare(ev, node_set(), k, i, how); }
+
+// The same for an evaluator that does not count: every field but the clip counters and the
+// pooled caps equal to the reference's, and those zero.
+void compare_uncounted(Evaluator& ev, const NodeSet& set, std::size_t k, std::size_t i, const std::string& how) {
+  const Node& n = set.nodes[i];
+  const Evaluation e = ev.evaluate(n.state);
+  const bool zero = uncounted(e);
+  if (digest_uncounted(e) == set.uncounted[k][i] && zero) return;
+  const Evaluation want = fractal::evaluate(*nets()[k], n.state);
+  Evaluation masked = e;
+  masked.counters.below = want.counters.below;
+  masked.counters.above = want.counters.above;
+  masked.counters.pooled_capped = want.counters.pooled_capped;
+  t5d_test::record_failure(__FILE__, __LINE__,
+                           how + ", " + net_name(k) + ", " + n.name + ": " +
+                               (zero ? difference(masked, want) : std::string("a clip counter is not zero")));
+}
 
 // ---- records -------------------------------------------------------------------------------
 
@@ -565,7 +645,7 @@ TEST(evaluator_equals_the_reference_at_every_node) {
   CHECK_EQ(turn_starts, std::size_t{812});
   CHECK(tree > 400);
   for (std::size_t k = 0; k < 3; ++k) {
-    Evaluator ev(*nets()[k], kLarge);
+    Evaluator ev(*nets()[k], kLarge, counting());
     std::size_t compared = 0;
     for (std::size_t i = 0; i < all.size(); ++i) {
       if (all[i].kind == Node::Kind::HandBuilt) continue;
@@ -657,7 +737,7 @@ TEST(evaluator_equals_the_reference_through_tiny_caches_and_collisions) {
       {"one hash, 4,096 entries", 4096, &hash_constant},
   };
   for (const Config& c : configs) {
-    Evaluator ev(net1(), c.capacity, c.hash);
+    Evaluator ev(net1(), c.capacity, c.hash, counting());
     for (std::size_t i = 0; i < nodes().size(); i += 3) compare(ev, 1, i, c.name);
     const EvaluatorStats& st = ev.stats();
     CHECK_EQ(std::string(c.name) + (st.evictions > 0 ? " evicts" : " never evicts"), std::string(c.name) + " evicts");
@@ -712,14 +792,14 @@ TEST(evaluator_order_does_not_matter) {
   std::vector<std::size_t> order(nodes().size());
   for (std::size_t i = 0; i < order.size(); ++i) order[i] = order.size() - 1 - i;
   {
-    Evaluator ev(net1(), kLarge);
+    Evaluator ev(net1(), kLarge, counting());
     for (const std::size_t i : order) compare(ev, 1, i, "reversed");
     CHECK(ev.stats().relations_on_a_hit > 0);
   }
   t5d_test::Rng rng(2026);
   for (std::size_t i = order.size() - 1; i > 0; --i) std::swap(order[i], order[static_cast<std::size_t>(rng.below(static_cast<int>(i) + 1))]);
   {
-    Evaluator ev(net1(), kLarge);
+    Evaluator ev(net1(), kLarge, counting());
     for (const std::size_t i : order) compare(ev, 1, i, "shuffled");
     CHECK(ev.stats().relations_on_a_hit > 0);
   }
@@ -796,17 +876,22 @@ TEST(evaluator_a_record_from_its_parent_equals_one_from_scratch_by_hand) {
       {"an unmoved flag alone", castle_before, flag_moved, 1},
       {"an en-passant square alone", ep_before, ep_none, 0}, {"the same board", random_a, random_a, 0},
   };
-  for (const Pair& x : pairs) {
-    for (const Net* n : {&net1(), &net2()}) {
-      for (int way = 0; way < 2; ++way) {
-        const Board& from = way == 0 ? *x.a : *x.b;
-        const Board& to = way == 0 ? *x.b : *x.a;
-        PerBoardRecord r = scratch(*n, from);
-        r.has_relations = true;  // a parent's relation part is never carried over
-        const int squares = fractal::record_from_parent(*n, from, to, r);
-        CHECK_EQ(std::string(x.name) + " " + std::to_string(squares), std::string(x.name) + " " + std::to_string(x.squares));
-        const std::string what = record_difference(r, scratch(*n, to));
-        if (!what.empty()) t5d_test::record_failure(__FILE__, __LINE__, std::string(x.name) + ": " + what);
+  // Through every supported path's kernels.
+  for (const fractal::Path path : supported_paths()) {
+    for (const Pair& x : pairs) {
+      for (const Net* n : {&net1(), &net2()}) {
+        for (int way = 0; way < 2; ++way) {
+          const Board& from = way == 0 ? *x.a : *x.b;
+          const Board& to = way == 0 ? *x.b : *x.a;
+          PerBoardRecord r = scratch(*n, from);
+          r.has_relations = true;  // a parent's relation part is never carried over
+          const int squares = fractal::record_from_parent(*n, from, to, r, path);
+          CHECK_EQ(std::string(x.name) + " " + std::to_string(squares), std::string(x.name) + " " + std::to_string(x.squares));
+          const std::string what = record_difference(r, scratch(*n, to));
+          if (!what.empty()) {
+            t5d_test::record_failure(__FILE__, __LINE__, std::string(x.name) + ", " + fractal::path_name(path) + " path: " + what);
+          }
+        }
       }
     }
   }
@@ -844,12 +929,15 @@ TEST(evaluator_a_record_from_its_parent_wraps) {
   REQUIRE(net.validate().empty());
   const BoardRef before = board_of({{"e2", Piece(PieceKind::Pawn, Colour::White, true)}});
   const BoardRef after = board_of({{"e3", Piece(PieceKind::Pawn, Colour::White)}});
-  for (int way = 0; way < 2; ++way) {
-    const Board& from = way == 0 ? *before : *after;
-    const Board& to = way == 0 ? *after : *before;
-    PerBoardRecord r = scratch(net, from);
-    CHECK_EQ(fractal::record_from_parent(net, from, to, r), 2);
-    CHECK_EQ(record_difference(r, scratch(net, to)), std::string());
+  for (const fractal::Path path : supported_paths()) {
+    for (int way = 0; way < 2; ++way) {
+      const Board& from = way == 0 ? *before : *after;
+      const Board& to = way == 0 ? *after : *before;
+      PerBoardRecord r = scratch(net, from);
+      CHECK_EQ(fractal::record_from_parent(net, from, to, r, path), 2);
+      CHECK_EQ(std::string(fractal::path_name(path)) + ": " + record_difference(r, scratch(net, to)),
+               std::string(fractal::path_name(path)) + ": ");
+    }
   }
   CHECK_EQ(int{scratch(net, *before).views[0].accumulator[0]}, 10000);
   CHECK_EQ(int{scratch(net, *after).views[0].accumulator[0]}, 10000);
@@ -872,7 +960,7 @@ TEST(evaluator_a_branchs_first_board_is_built_from_the_board_it_branched_from) {
       REQUIRE(origin != nullptr);
       const Board& first = *t->board_at(t->first_half_turn());
       CHECK(fractal::lineage_parent(mv, t->position(), t->first_half_turn()) == origin);
-      Evaluator ev(net1(), 64);
+      Evaluator ev(net1(), 64, counting());
       ev.record(*origin);
       const PerBoardRecord& r = ev.record(first, fractal::lineage_parent(mv, t->position(), t->first_half_turn()));
       CHECK_EQ(record_difference(r, scratch(net1(), first)), std::string());
@@ -904,7 +992,7 @@ TEST(evaluator_builds_from_scratch_without_a_cached_parent) {
   CHECK(fractal::lineage_parent(mv, 0, t0.first_half_turn()) == nullptr);
   CHECK(fractal::lineage_parent(mv, 0, t0.last_half_turn()) == t0.board_at(t0.last_half_turn() - 1));
   CHECK_THROWS_AS(fractal::lineage_parent(mv, 0, t0.last_half_turn() + 1), std::invalid_argument);
-  Evaluator ev(net1(), 64);
+  Evaluator ev(net1(), 64, counting());
   ev.record(*t0.head(), fractal::lineage_parent(mv, 0, t0.last_half_turn()));
   CHECK_EQ(ev.stats().built_from_scratch, std::uint64_t{1});
   CHECK_EQ(ev.stats().scratch_parent_not_cached, std::uint64_t{1});
@@ -930,7 +1018,7 @@ TEST(evaluator_the_en_passant_care) {
   const GameState plain = one_timeline(no_ep, Colour::White);
   REQUIRE(digest(fractal::evaluate(net1(), white)) != digest(fractal::evaluate(net1(), plain)));
   {
-    Evaluator ev(net1(), kLarge);
+    Evaluator ev(net1(), kLarge, counting());
     int k = 0;
     for (const GameState* s : {&white, &black, &white, &black, &plain, &white, &plain}) {
       expect_reference(ev, *s, "the en-passant board, reading " + std::to_string(k++));
@@ -939,7 +1027,7 @@ TEST(evaluator_the_en_passant_care) {
     CHECK(ev.stats().relations_reused >= 1);
   }
   {
-    Evaluator ev(net1(), 16, &hash_constant);
+    Evaluator ev(net1(), 16, &hash_constant, counting());
     int k = 0;
     for (const GameState* s : {&white, &plain, &white, &black, &plain, &white}) {
       expect_reference(ev, *s, "one hash, reading " + std::to_string(k++));
@@ -959,7 +1047,7 @@ TEST(evaluator_the_relation_part_is_keyed_on_the_rules) {
   without.en_passant_brawns = false;
   const GameState off(on.multiverse(), without);
   REQUIRE(on_board_facts(facts_of(on), 0) != on_board_facts(facts_of(off), 0));
-  Evaluator ev(net1(), kLarge);
+  Evaluator ev(net1(), kLarge, counting());
   int k = 0;
   for (const GameState* s : {&on, &off, &on, &off}) expect_reference(ev, *s, "brawn en passant, reading " + std::to_string(k++));
   CHECK_EQ(ev.stats().relations_not_serving, std::uint64_t{3});
@@ -1100,6 +1188,94 @@ TEST(evaluator_reproduces_the_reference_pins) {
   CHECK_EQ(pins[2], std::uint64_t{2767655654371349052ull});  // test net 2
 }
 
+// ==== 9b. every path of the kernels (spec 8.4; NM4) ==============================================
+
+TEST(evaluator_every_path_equals_the_reference) {
+  // Every supported path's kernels, counting off (the default): every node of the set -
+  // turn starts, the tree below a sample, the hand-built positions - with each of the three
+  // nets, through a large cache and through a cache of 4 entries (records evicted and built
+  // again constantly, from parents and from scratch). Every field equal to the reference's
+  // but the clip counters and pooled caps, which are zero.
+  const NodeSet& set = node_set();
+  for (const fractal::Path path : supported_paths()) {
+    for (std::size_t k = 0; k < 3; ++k) {
+      for (const std::size_t capacity : {kLarge, std::size_t{4}}) {
+        Evaluator ev(*nets()[k], capacity, on(path, false));
+        REQUIRE(!ev.counting());
+        const std::string how = std::string(fractal::path_name(path)) + " path, " + std::to_string(capacity) + " entries";
+        for (std::size_t i = 0; i < set.nodes.size(); ++i) compare_uncounted(ev, set, k, i, how);
+        if (capacity == 4) CHECK(ev.stats().evictions > 0);
+      }
+    }
+  }
+}
+
+TEST(evaluator_every_path_counts_as_the_reference) {
+  // Every supported path's kernels, counting on: every node, each net, a large cache; every
+  // field equal to the reference's, the counters included (a clip is counted from the value
+  // the kernels are about to clip, so counting works on every path).
+  const NodeSet& set = node_set();
+  for (const fractal::Path path : supported_paths()) {
+    for (std::size_t k = 0; k < 3; ++k) {
+      Evaluator ev(*nets()[k], kLarge, on(path, true));
+      REQUIRE(ev.counting());
+      for (std::size_t i = 0; i < set.nodes.size(); ++i) {
+        compare(ev, set, k, i, std::string(fractal::path_name(path)) + " path, counting");
+      }
+    }
+  }
+}
+
+TEST(evaluator_nm4_one_checksum_per_net_on_every_path) {
+  // NM4: one checksum per net over the position set (every random turn start, then the
+  // hand-built positions: tests/test_eval.cpp's pins, FNV-1a over score, output, material
+  // term and stack), through each supported path's evaluator, counting off: the same on
+  // every path, and equal to the pins. And a position and its colour swap score the same on
+  // every path: every position of the set where the swap is exact, which is all but those
+  // under Q8's alternative (tests/test_eval.cpp's "swappable"), which reads absolute turns.
+  // The paths run are printed, so that a CI log shows them.
+  const std::array<std::uint64_t, 3> pins = {8271279728929755492ull, 7171407181150327557ull, 2767655654371349052ull};
+  std::vector<GameState> positions;
+  for (const Played& game : games()) {
+    for (const GameState& s : game.turn_starts) positions.push_back(s);
+  }
+  for (const auto& [name, s] : fractal_test::hand_built()) positions.push_back(s);
+  REQUIRE_EQ(positions.size(), std::size_t{823});
+  std::vector<std::pair<std::size_t, GameState>> swaps;
+  for (std::size_t i = 0; i < positions.size(); ++i) {
+    if (positions[i].rules().turn_zero_reachable) swaps.emplace_back(i, fractal_test::colour_swapped(positions[i]));
+  }
+  REQUIRE(swaps.size() > 600);
+  std::string line = "NM4: paths " + path_names() + "; checksums";
+  for (const fractal::Path path : supported_paths()) {
+    line += std::string(" | ") + fractal::path_name(path) + ":";
+    for (std::size_t k = 0; k < 3; ++k) {
+      Evaluator ev(*nets()[k], kLarge, on(path, false));
+      fractal_test::Fnv f;
+      for (const GameState& s : positions) {
+        const Evaluation e = ev.evaluate(s);
+        f.feed(e.score);
+        f.feed(e.output);
+        f.feed(e.material);
+        f.feed(e.stack);
+      }
+      line += " " + std::to_string(f.h);
+      CHECK_EQ(std::string(fractal::path_name(path)) + ", " + net_name(k) + ": " + std::to_string(f.h),
+               std::string(fractal::path_name(path)) + ", " + net_name(k) + ": " + std::to_string(pins[k]));
+      std::size_t swaps_differing = 0;
+      for (const auto& [i, swapped] : swaps) {
+        const Evaluation a = ev.evaluate(positions[i]);
+        const Evaluation b = ev.evaluate(swapped);
+        if (a.score != b.score || a.head_input != b.head_input) ++swaps_differing;
+      }
+      CHECK_EQ(std::string(fractal::path_name(path)) + ", " + net_name(k) + ": swaps differing " + std::to_string(swaps_differing),
+               std::string(fractal::path_name(path)) + ", " + net_name(k) + ": swaps differing 0");
+    }
+  }
+  std::printf("%s\n", line.c_str());
+  CHECK(!supported_paths().empty());
+}
+
 // ==== 10. the evaluator's contract ===============================================================
 
 TEST(evaluator_refuses_what_it_cannot_serve) {
@@ -1148,14 +1324,14 @@ TEST(long_evaluator_equals_the_reference_on_a_wide_tree) {
   // one where every board has one hash.
   const NodeSet& set = wide_node_set();
   for (std::size_t k = 0; k < 3; ++k) {
-    Evaluator ev(*nets()[k], kLarge);
+    Evaluator ev(*nets()[k], kLarge, counting());
     for (std::size_t i = 0; i < set.nodes.size(); ++i) compare(ev, set, k, i, "wide tree");
   }
   for (const std::size_t capacity : {std::size_t{1}, std::size_t{16}}) {
-    Evaluator ev(net1(), capacity);
+    Evaluator ev(net1(), capacity, counting());
     for (std::size_t i = 0; i < set.nodes.size(); ++i) compare(ev, set, 1, i, "wide tree, small cache");
   }
-  Evaluator ev(net1(), 16, &hash_constant);
+  Evaluator ev(net1(), 16, &hash_constant, counting());
   for (std::size_t i = 0; i < set.nodes.size(); ++i) compare(ev, set, 1, i, "wide tree, one hash");
 }
 
@@ -1181,7 +1357,7 @@ TEST(long_evaluator_report) {
     std::printf("%s node set: %zu turn starts, %zu tree nodes, %zu hand-built (evaluated twice in the first case)\n",
                 set == &node_set() ? "the default" : "the wide", kinds[0], kinds[1], kinds[2]);
     for (std::size_t k = 0; k < 3; ++k) {
-      Evaluator ev(*nets()[k], kLarge);
+      Evaluator ev(*nets()[k], kLarge, counting());
       for (std::size_t i = 0; i < all.size(); ++i) {
         if (all[i].kind != Node::Kind::HandBuilt) compare(ev, *set, k, i, "report");
       }
@@ -1191,7 +1367,7 @@ TEST(long_evaluator_report) {
   }
   const std::vector<Node>& all = nodes();
   for (const std::size_t capacity : {std::size_t{1}, std::size_t{16}, std::size_t{256}}) {
-    Evaluator ev(net1(), capacity);
+    Evaluator ev(net1(), capacity, counting());
     for (std::size_t i = 0; i < all.size(); ++i) {
       if (all[i].kind != Node::Kind::HandBuilt) compare(ev, 1, i, "report, small cache");
     }
@@ -1257,4 +1433,80 @@ TEST(long_evaluator_report) {
               us(first_split.leaving).c_str(), us(first_split.head).c_str(), us(second_ns).c_str(),
               tenths(100 * ev.stats().hits, ev.stats().lookups).c_str(), us(second_split.facts).c_str(),
               us(second_split.records).c_str(), us(second_split.leaving).c_str(), us(second_split.head).c_str(), sink);
+}
+
+TEST(long_evaluator_paths_timings) {
+  // Rough timings, one run each, in integer nanoseconds, test net 1, the random games' turn
+  // starts in order: the reference; each supported path's evaluator (counting off), cold
+  // (the first pass) and warm (the second), with the four phases of each; then the first head
+  // layer alone over those positions' head inputs, each path with and without its zero-block
+  // skip, and how many blocks of 32 inputs are not all zero.
+  using Clock = std::chrono::steady_clock;
+  std::vector<const GameState*> starts;
+  for (const Node& n : nodes()) {
+    if (n.kind == Node::Kind::TurnStart) starts.push_back(&n.state);
+  }
+  const std::uint64_t count = starts.size();
+  const auto since = [](Clock::time_point a) {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - a).count());
+  };
+  const auto us = [&](std::uint64_t ns) { return tenths(ns, 1000 * count); };
+  long long sink = 0;
+  Clock::time_point mark = Clock::now();
+  for (const GameState* s : starts) sink += fractal::evaluate(net1(), *s).score;
+  std::printf("timings, test net 1, %llu turn starts: reference %s us a position\n", static_cast<unsigned long long>(count),
+              us(since(mark)).c_str());
+  const auto split = [&](const fractal::EvaluatorTimes& t) {
+    return "facts " + us(t.facts) + ", records " + us(t.records) + ", leaving rows " + us(t.leaving) + ", pooling and head " + us(t.head);
+  };
+  for (const fractal::Path path : supported_paths()) {
+    Evaluator ev(net1(), kLarge, on(path, false));
+    ev.set_timing(true);
+    mark = Clock::now();
+    for (const GameState* s : starts) sink += ev.evaluate(*s).score;
+    const std::uint64_t cold = since(mark);
+    const fractal::EvaluatorTimes cold_split = ev.times();
+    ev.reset_stats();
+    mark = Clock::now();
+    for (const GameState* s : starts) sink += ev.evaluate(*s).score;
+    const std::uint64_t warm = since(mark);
+    std::printf("  %s: cold %s us (%s); warm %s us (%s)\n", fractal::path_name(path), us(cold).c_str(), split(cold_split).c_str(),
+                us(warm).c_str(), split(ev.times()).c_str());
+  }
+  // The first head layer alone.
+  struct HeadCall {
+    std::array<std::uint16_t, fractal::kHeadInputs> input;
+    int stack;
+  };
+  std::vector<HeadCall> calls;
+  std::uint64_t live_blocks = 0;
+  for (const GameState* s : starts) {
+    const Evaluation e = fractal::evaluate(net1(), *s);
+    calls.push_back({e.head_input, e.stack});
+    for (std::size_t b = 0; b < e.head_input.size(); b += 32) {
+      bool any = false;
+      for (std::size_t i = b; i < b + 32; ++i) any = any || e.head_input[i] != 0;
+      live_blocks += any ? std::uint64_t{1} : std::uint64_t{0};
+    }
+  }
+  std::printf("  head inputs: %s blocks of 32 of 92 not all zero, on average\n", tenths(live_blocks, count).c_str());
+  constexpr int kRepeats = 50;
+  std::array<std::int32_t, fractal::kHidden1> out{};
+  for (const fractal::Path path : supported_paths()) {
+    const fractal::Kernels& k = fractal::kernels(path);
+    std::string line = std::string("  head1, ") + fractal::path_name(path) + ":";
+    for (const bool skip : {true, false}) {
+      mark = Clock::now();
+      for (int r = 0; r < kRepeats; ++r) {
+        for (const HeadCall& c : calls) {
+          const fractal::HeadWeights& hw = net1().params().heads[static_cast<std::size_t>(c.stack)];
+          (skip ? k.head1 : k.head1_all_blocks)(out.data(), hw.w1.data(), hw.b1.data(), c.input.data());
+          sink += out[0];
+        }
+      }
+      const std::uint64_t ns = since(mark);
+      line += std::string(skip ? " skipping zero blocks " : "; every block ") + tenths(ns, count * std::uint64_t{kRepeats}) + " ns a call";
+    }
+    std::printf("%s (sink %lld)\n", line.c_str(), sink);
+  }
 }

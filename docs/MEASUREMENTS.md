@@ -887,3 +887,47 @@ The `Evaluator` of spec §8.2 and §8.3 (`docs/gates/G1b-evaluator.md`) is run b
 - **The evaluator takes half the reference's time** here. Its lookups are 7.2 a position: each head board and up to four past boards of each active timeline.
 - **The times are not NM6's.** Both include reading the position's facts through movegen, which the evaluator does not cache.
 - **Entry 15's checksums are unchanged** by the royal flags added to the reference: 16000372583468422575 and 16538610305817644518.
+
+## 17. The kernels' paths: scalar, AVX2 and AVX-512, on the random games and on t0database (2026-12-03)
+
+The evaluator of entry 16 with its arithmetic in the kernels of spec §8.4 (`include/fractal/kernels.hpp`), on each path this machine runs, counting off. Rough figures: one run each.
+
+- **Engine:** `fb4ffa5`'s, with the kernels added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked; `src/kernels_avx2.cpp` alone with `-mavx2`, `src/kernels_avx512.cpp` alone with `-mavx512f -mavx512bw`.
+- **Machine:** the desktop of entry 1. Not fully quiet: about 10% busy before the runs (other applications), one run of each command. The times are the tools' own clocks, and are rough.
+- **Commands:** `build/engine/fractal-tests long_evaluator_paths_timings` (the random games' 812 turn starts in order, test net 1, a cache of 16,384 entries; cold is the first pass, warm the second); `build/engine/fractal-relhist --records build/t0db --check-source` (entry 16's run, now with an evaluator a net for each path).
+
+Microseconds a position on the random games, test net 1:
+
+| | Total | Facts | Records | Leaving rows | Pooling and head |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reference (`fractal::evaluate`) | 110.8 | | | | |
+| Scalar path, cold | 54.9 | 13.5 | 12.0 | 12.8 | 16.4 |
+| Scalar path, warm | 42.9 | 13.2 | 0.6 | 12.6 | 16.3 |
+| AVX2, cold | 25.7 | 13.3 | 4.2 | 6.7 | 1.3 |
+| AVX2, warm | 21.8 | 13.2 | 0.5 | 6.6 | 1.3 |
+| AVX-512, cold | 24.7 | 13.2 | 3.6 | 6.5 | 1.2 |
+| AVX-512, warm | 21.3 | 13.0 | 0.4 | 6.5 | 1.2 |
+
+The first head layer alone, over those positions' head inputs (on average 33.9 of its 92 blocks of 32 inputs are not all zero), nanoseconds a call:
+
+| Path | Skipping zero blocks | Every block |
+| --- | ---: | ---: |
+| Scalar (reads every input) | 12,180 | 12,253 |
+| AVX2 | 661 | 1,668 |
+| AVX-512 | 555 | 1,328 |
+
+On t0database, 23,308 turn starts, microseconds a position for the two nets (bootstrap and test net 1):
+
+| | |
+| --- | ---: |
+| From scratch (entry 15's measure) | 123.7 |
+| Evaluator, scalar path | 59.3 |
+| Evaluator, AVX2 | 19.5 |
+| Evaluator, AVX-512 | 18.1 |
+
+- **Every path equals the reference** on all 23,308 turn starts with both nets, and entry 15's checksums are unchanged: 16000372583468422575 and 16538610305817644518.
+- **The kernels take pooling and the head from 16 µs to about 1.3**, and halve the rows leaving the board and a cold record. What is left is reading the facts through movegen (13 µs) and finding the leaving rows (about 6.5), which are scalar.
+- **The zero-block skip of the first head layer saves about 1 µs a call** on both SIMD paths, so it is kept.
+- **On t0database the paths run one after another on each position,** each with its own evaluators: the later ones may find more of the position's data in the CPU's caches. The random games' figures run each path over every position in turn and do not have this bias.
+- **The times are not NM6's.**

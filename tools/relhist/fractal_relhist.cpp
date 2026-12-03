@@ -28,7 +28,11 @@
 //                       and map every fact to its feature row in both views
 //                       (include/fractal/features.hpp), counting the facts on live rows,
 //                       on the dropped half of a symmetric pair and not inputs, and the
-//                       live rows that fire - failing if any fact lands on a dead row.
+//                       live rows that fire - failing if any fact lands on a dead row;
+//                       and evaluate every turn start from scratch (include/fractal/
+//                       eval.hpp) and through an Evaluator on every kernel path this
+//                       machine runs (evaluator.hpp, kernels.hpp), failing if any path's
+//                       evaluation differs from the one from scratch.
 //   --probe FILE        the reachability table, JSON (independent of --records).
 //
 // Relation semantics (also written into the output; see kSemantics): a relation
@@ -608,11 +612,17 @@ struct SourceCheck {
   std::int64_t bootstrap_high = 0;
   double eval_seconds = 0;  // both nets' evaluations, the inputs read once
   // The same through board records and the content cache (include/fractal/evaluator.hpp,
-  // spec 8.2 and 8.3; NM2): one Evaluator a net, kept across every game, each result held
-  // to the evaluation from scratch.
-  std::array<std::optional<fractal::Evaluator>, 2> evaluators;
+  // spec 8.2 and 8.3; NM2), on every kernel path this machine runs (include/fractal/
+  // kernels.hpp, spec 8.4; NM4): for each path, one Evaluator a net, kept across every game,
+  // each result held to the evaluation from scratch.
+  struct PathRun {
+    fractal::Path path = fractal::Path::Scalar;
+    std::array<std::optional<fractal::Evaluator>, 2> evaluators;
+    std::uint64_t differing = 0;
+    double seconds = 0;
+  };
+  std::vector<PathRun> paths;
   std::uint64_t evaluator_differing = 0;
-  double evaluator_seconds = 0;
 };
 
 constexpr std::size_t kCheckCacheEntries = 16384;
@@ -638,10 +648,19 @@ void add_evaluation(const GameState& s, SourceCheck& check) {
   const std::array<const fractal::Net*, 2> nets = {&*check.bootstrap, &*check.test};
   for (std::size_t n = 0; n < nets.size(); ++n) {
     const fractal::Evaluation e = fractal::evaluate(*nets[n], check.eval_inputs);
-    const auto cached_start = std::chrono::steady_clock::now();
-    const fractal::Evaluation cached = check.evaluators[n]->evaluate(s);
-    cached_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - cached_start).count();
-    if (!same_evaluation(e, cached)) ++check.evaluator_differing;
+    bool differs = false;
+    for (SourceCheck::PathRun& run : check.paths) {
+      const auto cached_start = std::chrono::steady_clock::now();
+      const fractal::Evaluation cached = run.evaluators[n]->evaluate(s);
+      const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - cached_start).count();
+      run.seconds += t;
+      cached_seconds += t;
+      if (!same_evaluation(e, cached)) {
+        ++run.differing;
+        differs = true;
+      }
+    }
+    if (differs) ++check.evaluator_differing;
     mix(check.score_hash[n], static_cast<std::uint64_t>(static_cast<std::int64_t>(e.score)));
     if (e.score == fractal::kScoreClamp || e.score == -fractal::kScoreClamp) ++check.clamped[n];
     if (n == 0) {
@@ -654,7 +673,6 @@ void add_evaluation(const GameState& s, SourceCheck& check) {
   ++check.evaluated;
   check.eval_seconds +=
       std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() - cached_seconds;
-  check.evaluator_seconds += cached_seconds;
 }
 
 /// visit()'s role of a head, in the library's terms.
@@ -919,8 +937,16 @@ int run_records(const Options& opt) {
     source.fired.assign(static_cast<std::size_t>(map.live_count()), false);
     source.bootstrap.emplace(fractal::bootstrap_net());
     source.test.emplace(fractal::test_net(1));
-    source.evaluators[0].emplace(*source.bootstrap, kCheckCacheEntries);
-    source.evaluators[1].emplace(*source.test, kCheckCacheEntries);
+    source.paths.reserve(fractal::kPaths);  // each run holds its evaluators in place
+    for (const fractal::Path p : {fractal::Path::Scalar, fractal::Path::Avx2, fractal::Path::Avx512, fractal::Path::Neon}) {
+      if (!fractal::supported(p)) continue;
+      SourceCheck::PathRun& run = source.paths.emplace_back();
+      run.path = p;
+      fractal::EvaluatorOptions options;
+      options.path = p;
+      run.evaluators[0].emplace(*source.bootstrap, kCheckCacheEntries, options);
+      run.evaluators[1].emplace(*source.test, kCheckCacheEntries, options);
+    }
   }
   std::set<std::pair<std::uint64_t, int>> seen;
   std::set<std::pair<std::string, int>> seen_fp;
@@ -1351,13 +1377,18 @@ int run_records(const Options& opt) {
                 static_cast<unsigned long long>(source.clamped[1]),
                 static_cast<unsigned long long>(source.score_hash[1]),
                 source.evaluated > 0 ? 1e6 * source.eval_seconds / static_cast<double>(source.evaluated) : 0.0);
-    const fractal::EvaluatorStats& es = source.evaluators[1]->stats();
+    // Every path's evaluators met the same positions in the same order, so their stats are
+    // the same: the scalar path's are printed.
+    const fractal::EvaluatorStats& es = source.paths.front().evaluators[1]->stats();
     std::uint64_t more = 0;
     for (std::size_t i = 5; i < es.squares_changed.size(); ++i) more += es.squares_changed[i];
+    std::string run_names;
+    for (const SourceCheck::PathRun& run : source.paths) run_names += std::string(" ") + fractal::path_name(run.path);
+    std::printf("evaluator paths run:%s (best here %s)\n", run_names.c_str(), fractal::path_name(fractal::best_path()));
     std::printf("evaluator: board records and a cache of %zu entries a net; turn starts differing from the "
                 "evaluation from scratch %llu; test net 1: %llu of %llu lookups hit, %llu records built from a "
                 "parent and %llu from scratch, %llu evictions; squares changed 0: %llu, 1: %llu, 2: %llu, 3: %llu, "
-                "4: %llu, more: %llu; %.1f us a position for the two nets\n",
+                "4: %llu, more: %llu\n",
                 kCheckCacheEntries, static_cast<unsigned long long>(source.evaluator_differing),
                 static_cast<unsigned long long>(es.hits), static_cast<unsigned long long>(es.lookups),
                 static_cast<unsigned long long>(es.built_from_parent),
@@ -1368,8 +1399,13 @@ int run_records(const Options& opt) {
                 static_cast<unsigned long long>(es.squares_changed[2]),
                 static_cast<unsigned long long>(es.squares_changed[3]),
                 static_cast<unsigned long long>(es.squares_changed[4]),
-                static_cast<unsigned long long>(more),
-                source.evaluated > 0 ? 1e6 * source.evaluator_seconds / static_cast<double>(source.evaluated) : 0.0);
+                static_cast<unsigned long long>(more));
+    for (const SourceCheck::PathRun& run : source.paths) {
+      std::printf("evaluator, %s path: evaluations differing from the evaluation from scratch %llu; %.1f us a "
+                  "position for the two nets\n",
+                  fractal::path_name(run.path), static_cast<unsigned long long>(run.differing),
+                  source.evaluated > 0 ? 1e6 * run.seconds / static_cast<double>(source.evaluated) : 0.0);
+    }
     if (!equal || !no_dead || !placed || source.evaluator_differing != 0) return 1;
   }
   return 0;
