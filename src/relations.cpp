@@ -205,12 +205,28 @@ void append_head_facts(const Multiverse& real, const HeadReading& reading,
 
 }  // namespace detail
 
+const char* scope_name(RelationScope scope) noexcept {
+  switch (scope) {
+    case RelationScope::AttacksAndDefences: return "attacks and defences";
+    case RelationScope::AttacksAlone: return "attacks alone";
+    case RelationScope::None: return "none";
+  }
+  return "unknown";
+}
+
 void relation_facts(const Multiverse& real, const t5d::RuleOptions& rules, Colour mover,
                     std::span<const int> inactive_timelines, std::vector<RelationFact>& out,
-                    RelationScratch& scratch) {
+                    RelationScratch& scratch, RelationScope scope) {
+  if (scope != RelationScope::AttacksAndDefences && scope != RelationScope::AttacksAlone &&
+      scope != RelationScope::None) {
+    throw std::invalid_argument("relation facts: a relation scope that is none of the three");
+  }
   out.clear();
-  if (real.empty()) return;
-  // Defences only: x-rays and pins are not relations (spec 7.3).
+  ++scratch.counts.readings;
+  if (scope == RelationScope::None || real.empty()) return;
+  // Defences only: x-rays and pins are not relations (spec 7.3). With attacks alone,
+  // movegen is asked for no geometric relation at all; its moves are the same.
+  const bool defences = scope == RelationScope::AttacksAndDefences;
   constexpr t5d::RelationKinds kDefences{/*defence=*/true, /*xray=*/false, /*pin=*/false};
   for (const Colour c : {Colour::White, Colour::Black}) {
     std::optional<Multiverse> passed;  // c's passed multiverse, built when first read
@@ -226,22 +242,33 @@ void relation_facts(const Multiverse& real, const t5d::RuleOptions& rules, Colou
       reading.passed = !(to_move_here && c == mover);
       const Multiverse* read_on = &real;
       if (reading.passed) {
-        if (!passed) passed.emplace(passed_multiverse(real, c));
+        if (!passed) {
+          passed.emplace(passed_multiverse(real, c));
+          ++scratch.counts.passed_multiverses;
+        }
         read_on = &*passed;
       }
       scratch.moves.clear();
       scratch.geo.clear();  // append_moves_of appends to both lists
-      t5d::append_moves_of(*read_on, rules, c, reading.timeline, scratch.moves, scratch.geo,
-                           kDefences, inactive_timelines);
+      ++scratch.counts.calls;
+      if (defences) {
+        ++scratch.counts.defence_requests;
+        t5d::append_moves_of(*read_on, rules, c, reading.timeline, scratch.moves, scratch.geo,
+                             kDefences, inactive_timelines);
+      } else {
+        t5d::append_moves_of(*read_on, rules, c, reading.timeline, scratch.moves, inactive_timelines);
+      }
+      // What came back, whichever call was made: the list is cleared before each.
+      scratch.counts.defence_records += scratch.geo.size();
       detail::append_head_facts(real, reading, scratch.moves, scratch.geo, out);
     }
   }
 }
 
 void relation_facts(const t5d::GameState& turn_start, std::vector<RelationFact>& out,
-                    RelationScratch& scratch) {
+                    RelationScratch& scratch, RelationScope scope) {
   relation_facts(turn_start.multiverse(), turn_start.rules(), turn_start.to_move(),
-                 turn_start.inactive_timelines(), out, scratch);
+                 turn_start.inactive_timelines(), out, scratch, scope);
 }
 
 }  // namespace fractal

@@ -79,7 +79,8 @@
 // of the key: an evaluator serves one net.
 //
 // AN EVALUATION (evaluate), at a turn start, in four phases:
-//  1. FACTS: relations.hpp's facts of the position, every call; the royal flags from them;
+//  1. FACTS: relations.hpp's facts of the position under the evaluator's scope, every
+//     call (none, and movegen not called, with no relations); the royal flags from them;
 //     the facts grouped by the attacker's head, on the board itself or leaving it.
 //  2. RECORDS: for each timeline in ascending order, its past boards with a role
 //     (ascending half-turn), then its head: each board's record from the cache (a hit, or
@@ -105,6 +106,15 @@
 // inputs, clip32_32, dense_32_32, dense_32_1). Placement (5 rows of 16), the material, the
 // past boards' sums (32 values) and the score stay scalar. Every path gives the same
 // result, so an evaluator's result does not depend on its path.
+//
+// THE RELATION SCOPE (relations.hpp, RelationScope; spec 8.5, NM6, arm NX4) is fixed when
+// the evaluator is made (EvaluatorOptions::scope; the full reading by default). Every
+// evaluation reads its facts under it, so every on-board relation part the cache holds was
+// computed from that scope's facts; the cache is the evaluator's own, so a part read under
+// another scope can never be in it, and the part's key need not name the scope. An
+// evaluator equals fractal::evaluate(net, s, its scope) in every field, the royal flags
+// included (false, both, with no relations: eval.hpp, "The relation scope"). Its stats
+// count what its readings asked of movegen (EvaluatorStats::movegen).
 //
 // THE COUNTERS (EvalCounters) depend on a switch, COUNTING, fixed when the evaluator is
 // made (a record keeps its clips only when it is built with counting on):
@@ -229,6 +239,8 @@ struct EvaluatorStats {
   std::uint64_t relations_on_a_hit = 0;
   /// Entries replaced while they held a record.
   std::uint64_t evictions = 0;
+  /// What the evaluations' readings of the facts asked of movegen (relations.hpp).
+  MovegenCounts movegen;
 };
 
 /// Where an evaluation's time went, in nanoseconds, summed over the evaluations made with
@@ -246,6 +258,8 @@ struct EvaluatorOptions {
   std::optional<Path> path;
   /// Count clips and pooled caps, so that every counter equals the reference's.
   bool counting = false;
+  /// The relations every evaluation reads (header comment, "The relation scope").
+  RelationScope scope = RelationScope::AttacksAndDefences;
 };
 
 /// The evaluator: one per thread, not thread-safe (it keeps its cache and working memory
@@ -262,18 +276,21 @@ class Evaluator {
   /// An evaluator of `net` with a content cache of `capacity` entries: rounded down to a
   /// multiple of four, or one set of `capacity` entries below four. Throws
   /// std::logic_error for a net not validated, and std::invalid_argument for a capacity of
-  /// zero, a null hash, a path not supported, or a FRACTAL_SIMD that names no path.
+  /// zero, a null hash, a path not supported, a FRACTAL_SIMD that names no path, or a
+  /// scope that is none of the three.
   Evaluator(const Net& net, std::size_t capacity, BoardHash hash = &content_hash_of, EvaluatorOptions options = {});
   Evaluator(const Net& net, std::size_t capacity, EvaluatorOptions options);
 
-  /// The evaluation of the turn start `s`: equal to fractal::evaluate(net, s) in every
-  /// field, the counters as the header comment says (all of them with counting on). Throws
-  /// as that does, and std::logic_error if the net has been edited since it was validated.
+  /// The evaluation of the turn start `s`: equal to fractal::evaluate(net, s, scope()) in
+  /// every field, the counters as the header comment says (all of them with counting on).
+  /// Throws as that does, and std::logic_error if the net has been edited since it was
+  /// validated.
   Evaluation evaluate(const t5d::GameState& s);
 
-  /// The kernels' path, and whether it counts.
+  /// The kernels' path, whether it counts, and the relations it reads.
   Path path() const noexcept { return kernels_->path; }
   bool counting() const noexcept { return counting_; }
+  RelationScope scope() const noexcept { return scope_; }
 
   /// The record of `board` through the cache, as an evaluation reads it: a hit, or built
   /// on a miss from `parent`'s record if that is cached (parent may be null). Valid until
@@ -339,6 +356,7 @@ class Evaluator {
   BoardHash hash_;
   const Kernels* kernels_;
   bool counting_ = false;
+  RelationScope scope_ = RelationScope::AttacksAndDefences;
   std::size_t sets_ = 1;
   std::size_t ways_ = 1;
   std::vector<Entry> slots_;

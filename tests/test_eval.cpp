@@ -23,7 +23,12 @@
 //  - The cut at 250, on row lists and on a real position.
 //  - Validation refuses a net for each reason, each planted alone, at the exact edge.
 //  - Accumulators wrap; shifts round toward minus infinity.
-//  - The pins at the end are recorded from this implementation.
+//  - The relation scopes (spec 8.5, NM6; arm NX4): the inputs read with attacks alone and
+//    with no relations are those of the facts the test keeps of the full reading for each;
+//    the second evaluator on those facts equals the library under each scope; the royal
+//    flags are the full reading's with attacks alone and false with none.
+//  - The pins at the end are recorded from this implementation: the full reading's with
+//    three nets, and each other scope's with test net 1.
 
 #include <algorithm>
 #include <array>
@@ -1328,7 +1333,172 @@ TEST(eval_the_score_is_clamped_to_32000) {
   }
 }
 
+// ==== 9b. the relation scopes (spec 8.5, NM6; arm NX4) ===========================================
+//
+// The full reading is every case above. Here: the inputs a scope reads, the second
+// evaluator on the facts the test keeps for each scope, the royal flags, each in a case of
+// its own; then a pin for each of the two other scopes, with the others.
+
+namespace {
+
+using fractal::RelationScope;
+
+// What the test keeps of the full reading for a scope: every fact, the attacks, or none.
+std::vector<RelationFact> kept_for(RelationScope scope, const std::vector<RelationFact>& full) {
+  std::vector<RelationFact> out;
+  if (scope == RelationScope::None) return out;
+  for (const RelationFact& f : full) {
+    if (scope == RelationScope::AttacksAndDefences || !f.defence()) out.push_back(f);
+  }
+  return out;
+}
+
+// The first field in which two inputs differ, or "".
+std::string inputs_difference(const EvalInputs& a, const EvalInputs& b) {
+  if (a.mover != b.mover || a.active_timelines != b.active_timelines || a.count_class != b.count_class) return "mover or count";
+  if (a.heads.size() != b.heads.size() || a.pasts.size() != b.pasts.size()) return "boards";
+  if (a.relation_overflow != b.relation_overflow) return "relation overflow";
+  if (a.royal_attacked != b.royal_attacked) return "royal flags";
+  for (std::size_t i = 0; i < a.heads.size(); ++i) {
+    const fractal::HeadBoard& x = a.heads[i];
+    const fractal::HeadBoard& y = b.heads[i];
+    if (x.timeline != y.timeline || x.half_turn != y.half_turn || x.role != y.role || x.board != y.board) {
+      return "head " + std::to_string(i);
+    }
+    for (std::size_t v = 0; v < 2; ++v) {
+      const fractal::HeadView& p = x.views[v];
+      const fractal::HeadView& q = y.views[v];
+      if (p.pieces != q.pieces || p.placement != q.placement) return "head " + std::to_string(i) + "'s pieces or placement";
+      if (p.on_board != q.on_board || p.leaving != q.leaving || p.overflow != q.overflow) {
+        return "head " + std::to_string(i) + "'s relation rows";
+      }
+    }
+  }
+  for (std::size_t i = 0; i < a.pasts.size(); ++i) {
+    const fractal::PastBoard& x = a.pasts[i];
+    const fractal::PastBoard& y = b.pasts[i];
+    if (x.timeline != y.timeline || x.half_turn != y.half_turn || x.role != y.role || x.board != y.board ||
+        x.pieces != y.pieces) {
+      return "past board " + std::to_string(i);
+    }
+  }
+  return "";
+}
+
+constexpr std::array<RelationScope, 2> kOtherScopes = {RelationScope::AttacksAlone, RelationScope::None};
+
+}  // namespace
+
+TEST(eval_inputs_under_a_scope_are_those_of_its_facts) {
+  // On every position of the set: the inputs read under a scope by the library equal the
+  // inputs it builds from the facts the test keeps of the full reading for that scope (its
+  // attacks; none). With no relations every head's relation rows are empty, and with
+  // attacks alone some head somewhere has rows the full reading's defences added to.
+  fractal::InputScratch scratch;
+  EvalInputs read;
+  EvalInputs built;
+  std::size_t rows_alone = 0;
+  std::size_t rows_full = 0;
+  for (const RelationScope scope : kOtherScopes) {
+    for (const Prepared& x : position_set()) {
+      const std::vector<RelationFact> full = facts_of(x.state);
+      fractal::eval_inputs(x.state, read, scratch, scope);
+      fractal::eval_inputs(x.state, kept_for(scope, full), built);
+      const std::string what = inputs_difference(read, built);
+      if (!what.empty()) {
+        t5d_test::record_failure(__FILE__, __LINE__, std::string(fractal::scope_name(scope)) + ", " + x.name + ": " + what);
+      }
+      for (const fractal::HeadBoard& h : read.heads) {
+        for (const fractal::HeadView& v : h.views) {
+          const std::size_t rows = v.on_board.size() + v.leaving.size();
+          if (scope == RelationScope::None && rows != 0) {
+            t5d_test::record_failure(__FILE__, __LINE__, x.name + ": relation rows with no relations");
+          }
+          if (scope == RelationScope::AttacksAlone) rows_alone += rows;
+        }
+      }
+      if (scope == RelationScope::AttacksAlone) {
+        for (const fractal::HeadBoard& h : x.inputs.heads) {
+          for (const fractal::HeadView& v : h.views) rows_full += v.on_board.size() + v.leaving.size();
+        }
+      }
+    }
+  }
+  // As recorded, 33,370 rows with attacks alone and 300,904 with the full reading.
+  CHECK(rows_alone > 10000);
+  CHECK(rows_full > 5 * rows_alone);
+}
+
+TEST(eval_scopes_equal_the_second_evaluator) {
+  // The library's evaluation under each of the two other scopes, fractal::evaluate(net, s,
+  // scope), equals the second evaluator's on the facts the test keeps for that scope, on
+  // every position of the set, with the bootstrap net and test nets 1 and 2: score,
+  // output, material term, stack, royal flags, overflow, capped sums, head inputs, hidden
+  // layers.
+  std::size_t compared = 0;
+  std::size_t scores_moved = 0;
+  for (const RelationScope scope : kOtherScopes) {
+    for (const Net* n : {&boot(), &net1(), &net2()}) {
+      for (const Prepared& x : position_set()) {
+        const Evaluation e = fractal::evaluate(*n, x.state, scope);
+        const ref::Result r = ref::run(n->params(), ref::read(x.state, kept_for(scope, facts_of(x.state))));
+        const std::string what = difference(e, r);
+        if (!what.empty()) {
+          t5d_test::record_failure(__FILE__, __LINE__, std::string(fractal::scope_name(scope)) + ", " + x.name + ": " + what);
+        }
+        if (n == &net1() && e.score != fractal::evaluate(*n, x.inputs).score) ++scores_moved;
+        ++compared;
+      }
+    }
+  }
+  CHECK_EQ(compared, std::size_t{6} * position_set().size());  // two scopes, three nets
+  // The scopes change test net 1's scores (the relation table is live in a test net).
+  CHECK(scores_moved > position_set().size() / 2);
+}
+
+TEST(eval_royal_flags_under_each_scope) {
+  // With attacks alone the royal flags are the full reading's, on every position of the
+  // set: they are read from attacks, which are the same. With no relations both flags are
+  // false on every position, the ones the full reading flags included: nothing is scanned
+  // (eval.hpp, "The relation scope").
+  std::size_t flagged = 0;
+  for (const Prepared& x : position_set()) {
+    const std::array<bool, 2> full = x.inputs.royal_attacked;
+    flagged += full[0] || full[1] ? std::size_t{1} : std::size_t{0};
+    const Evaluation alone = fractal::evaluate(net1(), x.state, RelationScope::AttacksAlone);
+    const Evaluation none = fractal::evaluate(net1(), x.state, RelationScope::None);
+    if (alone.royal_attacked != full) t5d_test::record_failure(__FILE__, __LINE__, x.name + ": attacks alone flag otherwise");
+    if (none.royal_attacked[0] || none.royal_attacked[1]) {
+      t5d_test::record_failure(__FILE__, __LINE__, x.name + ": a royal flag with no relations");
+    }
+  }
+  CHECK(flagged > 100);
+}
+
 // ==== 10. pins ===================================================================================
+
+TEST(eval_pin_the_scores_under_attacks_alone_and_none) {
+  // One checksum per scope over the position set with test net 1, as the pin below:
+  // FNV-1a over each position's score, output, material term and stack, read under attacks
+  // alone and with no relations. RECORDED FROM THIS IMPLEMENTATION (3 December 2026), not
+  // worked out: what an evaluator for either scope, on any path, is held to (arm NX4; NM6's
+  // measurements). Record again only on purpose, with the reason in the gate report.
+  std::array<std::uint64_t, 2> pins{};
+  for (std::size_t k = 0; k < kOtherScopes.size(); ++k) {
+    Fnv f;
+    for (const Prepared& x : position_set()) {
+      const Evaluation e = fractal::evaluate(net1(), x.state, kOtherScopes[k]);
+      f.feed(e.score);
+      f.feed(e.output);
+      f.feed(e.material);
+      f.feed(e.stack);
+    }
+    pins[k] = f.h;
+  }
+  CHECK_EQ(position_set().size(), std::size_t{823});
+  CHECK_EQ(pins[0], std::uint64_t{12387624108887707937ull});  // attacks alone, test net 1
+  CHECK_EQ(pins[1], std::uint64_t{4570644792422761473ull});   // no relations, test net 1
+}
 
 TEST(eval_pin_the_scores_of_the_position_set) {
   // One checksum per net over the position set (every random turn start, then the

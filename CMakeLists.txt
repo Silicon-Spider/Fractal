@@ -14,6 +14,7 @@
 #   fractal-legality where the time of legality goes, and its answers by second routes
 #   fractal-relhist  attack-distance and placement histograms over t0database
 #   fractal-net      writes the bootstrap and test nets to net files, and inspects a net file
+#   fractal-evalcost what an evaluation costs by bucket, and the attack channel's share (NM6)
 #
 # Configure into build/engine: the harness runs ./build/engine/t5d-gate.
 #   cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -342,6 +343,14 @@ target_compile_definitions(fractal-legality PRIVATE
   "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
   "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
 
+# NM6 (spec 8.5, 12.1): the evaluation's cost by bucket, under each relation scope.
+add_executable(fractal-evalcost tools/bench/fractal_evalcost.cpp)
+target_link_libraries(fractal-evalcost PRIVATE fractal_core t5d_core)
+target_compile_definitions(fractal-evalcost PRIVATE
+  "FRACTAL_BUILD_TYPE=\"${CMAKE_BUILD_TYPE}\""
+  "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
+  "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
+
 # ---- MinGW: no dependence on the toolchain's runtime DLLs ---------------------------
 #
 # With MSYS2's MinGW-w64 g++, libstdc++, libgcc and winpthreads are DLLs of the
@@ -349,7 +358,7 @@ target_compile_definitions(fractal-legality PRIVATE
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality)
+  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()

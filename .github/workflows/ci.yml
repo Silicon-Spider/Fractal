@@ -82,6 +82,8 @@ jobs:
         run: build/engine/fractal-relhist --records build/t0db --check-source
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
+      - name: Evaluation cost smoke test (NM6's tool, every 50th turn start of each bucket, one pass)
+        run: build/engine/fractal-evalcost --records build/t0db --passes 1 --no-pin --stride 50
       - name: Harness self-test
         run: $PY oracles/harness.py selftest
       - name: Gate, restricted to the four local records
@@ -160,6 +162,8 @@ jobs:
         run: build/engine/fractal-relhist --records build/t0db --check-source
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
+      - name: Evaluation cost smoke test (NM6's tool, every 50th turn start of each bucket, one pass)
+        run: build/engine/fractal-evalcost --records build/t0db --passes 1 --no-pin --stride 50
       - name: Harness self-test
         run: $PY oracles/harness.py selftest
       - name: Gate, restricted to the four local records

@@ -32,6 +32,12 @@
 //    cache and a cache of 4 entries, counting off; and counting on, the counters too; one
 //    checksum per net on every path, equal to the pins, and a position and its colour swap
 //    scoring the same, the paths printed; a record from a parent through every path.
+//  - The relation scopes (spec 8.5, NM6; arm NX4): an evaluator made for attacks alone or
+//    for no relations equal to the reference under that scope on every node, every path,
+//    with the bootstrap net and test net 1; evaluators of the three scopes run side by side
+//    on the same nodes, each equal to its own scope's reference; and, from the evaluator's
+//    own counts, no call of movegen with no relations and no defence record asked for with
+//    attacks alone.
 // The evaluators the cases above hold to every field of the reference count (evaluator.hpp,
 // "The counters") and run the default path, so that the suite run with FRACTAL_SIMD set
 // runs them all through that path.
@@ -1274,6 +1280,173 @@ TEST(evaluator_nm4_one_checksum_per_net_on_every_path) {
   }
   std::printf("%s\n", line.c_str());
   CHECK(!supported_paths().empty());
+}
+
+// ==== 9c. the relation scopes (spec 8.5, NM6; arm NX4) =============================================
+//
+// The full reading is every case above. Here, each in a case of its own: an evaluator made
+// for attacks alone or for no relations equals the reference under that scope on every
+// path; evaluators of the three scopes run side by side mix nothing; and the movegen work
+// each scope saves, read from the evaluator's own counts.
+
+namespace {
+
+using fractal::RelationScope;
+
+constexpr std::array<RelationScope, 3> kScopes = {RelationScope::AttacksAndDefences, RelationScope::AttacksAlone,
+                                                  RelationScope::None};
+
+fractal::EvaluatorOptions scoped(fractal::Path path, RelationScope scope) {
+  fractal::EvaluatorOptions o = on(path, true);
+  o.scope = scope;
+  return o;
+}
+
+// The reference's digest of every node of the default set under `scope`, net k: computed
+// once (the full reading's are the node set's own).
+const std::vector<std::uint64_t>& scoped_digests(std::size_t k, RelationScope scope) {
+  if (scope == RelationScope::AttacksAndDefences) return node_set().digests[k];
+  static std::map<std::pair<std::size_t, int>, std::vector<std::uint64_t>> cache;
+  const auto [it, fresh] = cache.try_emplace({k, static_cast<int>(scope)});
+  if (fresh) {
+    fractal::InputScratch scratch;
+    fractal::EvalInputs in;
+    for (const Node& n : nodes()) {
+      fractal::eval_inputs(n.state, in, scratch, scope);
+      it->second.push_back(digest(fractal::evaluate(*nets()[k], in)));
+    }
+  }
+  return it->second;
+}
+
+// The evaluator's evaluation of node i against the reference under the evaluator's scope.
+void compare_scoped(Evaluator& ev, std::size_t k, std::size_t i, const std::string& how) {
+  const Node& n = nodes()[i];
+  const Evaluation e = ev.evaluate(n.state);
+  if (digest(e) == scoped_digests(k, ev.scope())[i]) return;
+  t5d_test::record_failure(__FILE__, __LINE__,
+                           how + ", " + fractal::scope_name(ev.scope()) + ", " + net_name(k) + ", " + n.name + ": " +
+                               difference(e, fractal::evaluate(*nets()[k], n.state, ev.scope())));
+}
+
+}  // namespace
+
+TEST(evaluator_equals_the_reference_under_each_scope_on_every_path) {
+  // Attacks alone and no relations: on every supported path, counting on, with the
+  // bootstrap net and test net 1, an evaluator made for the scope and kept across every
+  // node of the set (turn starts, the tree below a sample, the hand-built positions):
+  // every field equal to fractal::evaluate(net, s, scope)'s, the counters and the royal
+  // flags included.
+  std::size_t compared = 0;
+  for (const fractal::Path path : supported_paths()) {
+    for (const std::size_t k : {std::size_t{0}, std::size_t{1}}) {
+      for (const RelationScope scope : {RelationScope::AttacksAlone, RelationScope::None}) {
+        Evaluator ev(*nets()[k], kLarge, scoped(path, scope));
+        REQUIRE(ev.scope() == scope);
+        const std::string how = std::string(fractal::path_name(path)) + " path";
+        for (std::size_t i = 0; i < nodes().size(); ++i) compare_scoped(ev, k, i, how);
+        compared += nodes().size();
+      }
+    }
+  }
+  CHECK_EQ(compared, supported_paths().size() * std::size_t{4} * nodes().size());  // two nets, two scopes
+  // The scopes are not one another: test net 1's digests differ from the full reading's.
+  std::size_t alone_differs = 0;
+  std::size_t none_differs = 0;
+  for (std::size_t i = 0; i < nodes().size(); ++i) {
+    alone_differs += scoped_digests(1, RelationScope::AttacksAlone)[i] != node_set().digests[1][i] ? std::size_t{1} : std::size_t{0};
+    none_differs += scoped_digests(1, RelationScope::None)[i] != scoped_digests(1, RelationScope::AttacksAlone)[i] ? std::size_t{1}
+                                                                                                                  : std::size_t{0};
+  }
+  CHECK(alone_differs > nodes().size() / 2);
+  CHECK(none_differs > nodes().size() / 2);
+}
+
+TEST(evaluator_scopes_side_by_side_mix_nothing) {
+  // Three evaluators of test net 1 on the default path, one for each scope, made together
+  // with the same capacity and run in turn on each node of the set - each node to all three
+  // before the next: none refuses a node, and each equals the reference under its own
+  // scope. So no record, relation part or working memory passes from one to another. Then
+  // the same with a cache of 4 entries each, where records are evicted and built again
+  // constantly.
+  for (const std::size_t capacity : {kLarge, std::size_t{4}}) {
+    std::vector<Evaluator> evs;
+    evs.reserve(kScopes.size());
+    for (const RelationScope scope : kScopes) {
+      fractal::EvaluatorOptions o = counting();
+      o.scope = scope;
+      evs.emplace_back(net1(), capacity, o);
+    }
+    std::size_t refused = 0;
+    for (std::size_t i = 0; i < nodes().size(); ++i) {
+      for (Evaluator& ev : evs) {
+        try {
+          compare_scoped(ev, 1, i, std::to_string(capacity) + " entries, side by side");
+        } catch (const std::exception& e) {
+          ++refused;
+          t5d_test::record_failure(__FILE__, __LINE__, nodes()[i].name + ": refused under " + fractal::scope_name(ev.scope()) + ": " + e.what());
+        }
+      }
+    }
+    CHECK_EQ(refused, std::size_t{0});
+    for (std::size_t s = 0; s < kScopes.size(); ++s) {
+      CHECK(evs[s].scope() == kScopes[s]);
+      CHECK_EQ(evs[s].stats().evaluations, static_cast<std::uint64_t>(nodes().size()));
+    }
+  }
+}
+
+TEST(evaluator_with_no_relations_never_calls_movegen) {
+  // From the evaluator's own counts, over every turn start of the random games: an
+  // evaluator with no relations makes one reading an evaluation and no call of movegen;
+  // the full reading's evaluator does call it (so the count is live).
+  Evaluator none(net1(), kLarge, scoped(fractal::default_path(), RelationScope::None));
+  Evaluator full(net1(), kLarge, scoped(fractal::default_path(), RelationScope::AttacksAndDefences));
+  std::uint64_t turn_starts = 0;
+  for (const Node& n : nodes()) {
+    if (n.kind != Node::Kind::TurnStart) continue;
+    none.evaluate(n.state);
+    full.evaluate(n.state);
+    ++turn_starts;
+  }
+  const fractal::MovegenCounts& c = none.stats().movegen;
+  CHECK_EQ(c.readings, turn_starts);
+  CHECK_EQ(c.calls, std::uint64_t{0});
+  CHECK_EQ(c.passed_multiverses, std::uint64_t{0});
+  CHECK_EQ(c.defence_requests, std::uint64_t{0});
+  CHECK_EQ(c.defence_records, std::uint64_t{0});
+  CHECK(full.stats().movegen.calls > 3000);  // as recorded, 4,125
+}
+
+TEST(evaluator_with_attacks_alone_asks_for_no_defence_record) {
+  // From the evaluator's own counts, over every turn start of the random games: an
+  // evaluator with attacks alone calls movegen as often as the full reading's, builds the
+  // same passed multiverses, and asks for no defence record nor gets one; the full
+  // reading's asks at every call and gets them.
+  Evaluator alone(net1(), kLarge, scoped(fractal::default_path(), RelationScope::AttacksAlone));
+  Evaluator full(net1(), kLarge, scoped(fractal::default_path(), RelationScope::AttacksAndDefences));
+  for (const Node& n : nodes()) {
+    if (n.kind != Node::Kind::TurnStart) continue;
+    alone.evaluate(n.state);
+    full.evaluate(n.state);
+  }
+  const fractal::MovegenCounts& a = alone.stats().movegen;
+  const fractal::MovegenCounts& f = full.stats().movegen;
+  CHECK_EQ(a.readings, f.readings);
+  CHECK_EQ(a.calls, f.calls);
+  CHECK_EQ(a.passed_multiverses, f.passed_multiverses);
+  CHECK_EQ(a.defence_requests, std::uint64_t{0});
+  CHECK_EQ(a.defence_records, std::uint64_t{0});
+  CHECK_EQ(f.defence_requests, f.calls);
+  CHECK_EQ(f.defence_records, std::uint64_t{247166});  // the defences tests/test_relations.cpp pins
+}
+
+TEST(evaluator_the_scope_defaults_to_the_full_reading_and_an_unknown_one_is_refused) {
+  CHECK(Evaluator(net1(), 16).scope() == RelationScope::AttacksAndDefences);
+  CHECK(fractal::EvaluatorOptions{}.scope == RelationScope::AttacksAndDefences);
+  fractal::EvaluatorOptions o;
+  o.scope = static_cast<RelationScope>(3);
+  CHECK_THROWS_WITH(Evaluator(net1(), 16, o), std::invalid_argument, "none of the three");
 }
 
 // ==== 10. the evaluator's contract ===============================================================
