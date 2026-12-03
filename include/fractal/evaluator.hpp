@@ -10,8 +10,9 @@
 // New code written for Fractal, from the spec's text and ordinary integer arithmetic. It
 // calls the rules engine copied from Temporal-5D only through its public headers and
 // relations.hpp, features.hpp and eval.hpp, and implements no rule. It is no hand-crafted
-// evaluation: every number comes from the net's weights. Scalar code only; no floating
-// point; no signed overflow; every narrowing explicit.
+// evaluation: every number comes from the net's weights. Its arithmetic on vectors runs in
+// the kernels of fractal/kernels.hpp, through one path's table (below); the rest is scalar.
+// No floating point; no signed overflow; every narrowing explicit.
 //
 // THE DEFINITIONS, in this file's words, with the spec's sections.
 //
@@ -93,10 +94,29 @@
 //  4. POOLING AND HEAD: placement read again, vectors, pooling, the head, the material
 //     term and the score, as eval.hpp defines them.
 //
-// The counters (EvalCounters) equal the reference's: a record keeps the piece-activation
-// and embedding clips its views met when it was built, and they are added each time the
-// record is read; the relation, placement and head clips, the pooled caps and the relation
-// overflow are counted at each call.
+// THE KERNELS (8.4; fractal/kernels.hpp). An evaluator runs one PATH's kernels, chosen when
+// it is made: by default default_path() (FRACTAL_SIMD if set, else the widest the machine
+// runs); a path that is not supported is refused. They do: a record's parent update (the
+// piece rows that come off and go on, piece_update) and its build from scratch (the piece
+// bias plus its rows), each view's embedding (clip16_256, dense_256_32, clip32_32); the
+// on-board relation sum and the leaving rows (relation_add) and the relation clip
+// (clip16_128); pooling (pool, into the head input itself, each role's sums saturating in
+// 16 bits and capped at 8,191 afterwards); the head (head1, which skips blocks of 32 zero
+// inputs, clip32_32, dense_32_32, dense_32_1). Placement (5 rows of 16), the material, the
+// past boards' sums (32 values) and the score stay scalar. Every path gives the same
+// result, so an evaluator's result does not depend on its path.
+//
+// THE COUNTERS (EvalCounters) depend on a switch, COUNTING, fixed when the evaluator is
+// made (a record keeps its clips only when it is built with counting on):
+//  - Counting on: every counter equals the reference's. A record keeps the piece-activation
+//    and embedding clips its views met when it was built, and they are added each time the
+//    record is read; the relation, placement and head clips, the pooled caps and the
+//    relation overflow are counted at each call. A clip is counted from the value the
+//    kernels clip - the accumulator, or the 32-bit sum - before the clip kernel runs, and a
+//    pooled cap from the role's saturated sum before the cap, which is above 8,191 exactly
+//    when the true sum is; so counting works on every path.
+//  - Counting off (the default): the clip counters and pooled_capped are zero; the relation
+//    overflow is counted as with counting on. Every other field equals the reference's.
 
 #ifndef FRACTAL_EVALUATOR_HPP
 #define FRACTAL_EVALUATOR_HPP
@@ -104,10 +124,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "fractal/eval.hpp"
 #include "fractal/features.hpp"
+#include "fractal/kernels.hpp"
 #include "fractal/net.hpp"
 #include "fractal/relations.hpp"
 #include "t5d/board.hpp"
@@ -167,9 +189,11 @@ void record_from_scratch(const Net& net, const t5d::Board& board, PerBoardRecord
 
 /// `record`, the record of `parent`, made the record of `board` (header comment): the
 /// squares that differ come off and go on, the embeddings are computed again, the relation
-/// part is dropped. Returns how many squares differed (0 to 64). Throws std::logic_error
-/// for a net not validated and std::invalid_argument for boards of different sizes.
-int record_from_parent(const Net& net, const t5d::Board& parent, const t5d::Board& board, PerBoardRecord& record);
+/// part is dropped. Returns how many squares differed (0 to 64). Through `path`'s kernels,
+/// with the clips counted. Throws std::logic_error for a net not validated and
+/// std::invalid_argument for boards of different sizes or a path not supported.
+int record_from_parent(const Net& net, const t5d::Board& parent, const t5d::Board& board, PerBoardRecord& record,
+                       Path path = Path::Scalar);
 
 /// The lineage parent of the board at (timeline, half_turn) of `mv` (header comment), or
 /// nullptr. Throws std::invalid_argument for a place `mv` holds no board at.
@@ -216,6 +240,14 @@ struct EvaluatorTimes {
   std::uint64_t head = 0;
 };
 
+/// How an evaluator computes (header comment, "The kernels" and "The counters").
+struct EvaluatorOptions {
+  /// The kernels' path; none: default_path() (FRACTAL_SIMD if set, else best_path()).
+  std::optional<Path> path;
+  /// Count clips and pooled caps, so that every counter equals the reference's.
+  bool counting = false;
+};
+
 /// The evaluator: one per thread, not thread-safe (it keeps its cache and working memory
 /// in itself). It keeps a REFERENCE to its net, not a copy: a net is about 10 MB, every
 /// search thread would otherwise hold its own, and the net does not change while a search
@@ -229,14 +261,19 @@ class Evaluator {
 
   /// An evaluator of `net` with a content cache of `capacity` entries: rounded down to a
   /// multiple of four, or one set of `capacity` entries below four. Throws
-  /// std::logic_error for a net not validated and std::invalid_argument for a capacity of
-  /// zero or a null hash.
-  Evaluator(const Net& net, std::size_t capacity, BoardHash hash = &content_hash_of);
+  /// std::logic_error for a net not validated, and std::invalid_argument for a capacity of
+  /// zero, a null hash, a path not supported, or a FRACTAL_SIMD that names no path.
+  Evaluator(const Net& net, std::size_t capacity, BoardHash hash = &content_hash_of, EvaluatorOptions options = {});
+  Evaluator(const Net& net, std::size_t capacity, EvaluatorOptions options);
 
   /// The evaluation of the turn start `s`: equal to fractal::evaluate(net, s) in every
-  /// field. Throws as that does, and std::logic_error if the net has been edited since it
-  /// was validated.
+  /// field, the counters as the header comment says (all of them with counting on). Throws
+  /// as that does, and std::logic_error if the net has been edited since it was validated.
   Evaluation evaluate(const t5d::GameState& s);
+
+  /// The kernels' path, and whether it counts.
+  Path path() const noexcept { return kernels_->path; }
+  bool counting() const noexcept { return counting_; }
 
   /// The record of `board` through the cache, as an evaluation reads it: a hit, or built
   /// on a miss from `parent`'s record if that is cached (parent may be null). Valid until
@@ -300,6 +337,8 @@ class Evaluator {
 
   const Net& net_;
   BoardHash hash_;
+  const Kernels* kernels_;
+  bool counting_ = false;
   std::size_t sets_ = 1;
   std::size_t ways_ = 1;
   std::vector<Entry> slots_;

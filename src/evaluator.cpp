@@ -1,16 +1,17 @@
 // Fractal - src/evaluator.cpp
 //
-// The evaluator of include/fractal/evaluator.hpp (docs/SPEC.md 8.2, 8.3): per-board
+// The evaluator of include/fractal/evaluator.hpp (docs/SPEC.md 8.2, 8.3, 8.4): per-board
 // records built from the lineage parent, the content cache that holds them, and the
-// evaluation that reads them, as defined there.
+// evaluation that reads them, as defined there, its arithmetic on vectors in one path's
+// kernels (include/fractal/kernels.hpp).
 //
 // New code written for Fractal, from the spec's text and ordinary integer arithmetic. No
-// rule: facts are relations.hpp's, rows, roles and placement features.hpp's, a record from
-// scratch eval.hpp's board_record. No floating point (the optional timing counts integer
-// nanoseconds). The 16-bit accumulators wrap by an explicit step (wrap16), never by an
-// implicit narrowing; every 32-bit sum is proven in range by the net's validation, which
-// the evaluator requires, as in src/eval.cpp; a right shift of a negative value is C++20's,
-// which rounds toward minus infinity.
+// rule: facts are relations.hpp's, rows, roles and placement features.hpp's. No floating
+// point (the optional timing counts integer nanoseconds). The 16-bit accumulators wrap, in
+// the kernels or here by an explicit step (wrap16), never by an implicit narrowing; every
+// 32-bit sum is proven in range by the net's validation, which the evaluator requires, as in
+// src/eval.cpp; a right shift of a negative value is C++20's, which rounds toward minus
+// infinity, as the kernels' shifts do.
 
 #include "fractal/evaluator.hpp"
 
@@ -37,11 +38,14 @@ constexpr std::size_t kRelZ = static_cast<std::size_t>(kRelationWidth);
 constexpr std::size_t kPlaceZ = static_cast<std::size_t>(kPlacementWidth);
 constexpr std::size_t kStacksZ = static_cast<std::size_t>(kStacks);
 constexpr std::size_t kPooledZ = static_cast<std::size_t>(kPooledWidth);
-constexpr std::size_t kInputsZ = static_cast<std::size_t>(kHeadInputs);
+constexpr std::size_t kVectorZ = static_cast<std::size_t>(kBoardVectorWidth);
 constexpr std::size_t kBoundZ = static_cast<std::size_t>(kRelationBound);
 constexpr std::size_t kSquaresZ = static_cast<std::size_t>(t5d::kSquareCount);
 // Entries per set (8.3: the set size of this cache, a ruling).
 constexpr std::size_t kWays = 4;
+// Rows a view's parent update may take off, or put on: a kind row and an unmoved row for
+// each of the 64 squares.
+constexpr std::size_t kMaxRowChanges = 2 * kSquaresZ;
 
 constexpr Colour colour_of(std::size_t view) noexcept { return view == 0 ? Colour::White : Colour::Black; }
 
@@ -56,97 +60,116 @@ constexpr std::int16_t wrap16(std::int32_t x) noexcept {
 constexpr std::int32_t rescale(std::int32_t x, int s) noexcept { return x >> s; }
 constexpr std::int64_t rescale64(std::int64_t x, int s) noexcept { return x >> s; }
 
-// CLIP to 0..127, counting where it acts.
+// CLIP to 0..127, counting where it acts when asked.
 template <class Count>
-std::uint8_t clip(std::int32_t x, Count& below, Count& above) noexcept {
+std::uint8_t clip(std::int32_t x, Count& below, Count& above, bool counting) noexcept {
   if (x < 0) {
-    ++below;
+    if (counting) ++below;
     return 0;
   }
   if (x > kActivationMax) {
-    ++above;
+    if (counting) ++above;
     return static_cast<std::uint8_t>(kActivationMax);
   }
   return static_cast<std::uint8_t>(x);
 }
 
-std::uint8_t clip_at(std::int32_t x, Clip site, EvalCounters& c) noexcept {
-  const auto i = static_cast<std::size_t>(site);
-  return clip(x, c.below[i], c.above[i]);
+// The clips that clip(x[i] >> shift) meets over n values, counted: the values a clip kernel
+// is about to clip, read before it runs.
+template <class Value, class Count>
+void count_clips(const Value* x, std::size_t n, int shift, Count& below, Count& above) noexcept {
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::int32_t v = static_cast<std::int32_t>(x[i]) >> shift;
+    if (v < 0) {
+      ++below;
+    } else if (v > kActivationMax) {
+      ++above;
+    }
+  }
 }
 
 void require_validated(const Net& net) {
   if (!net.validated()) throw std::logic_error("evaluator: the net has not passed validation");
 }
 
-// One piece row added to (or taken off) a view's record: the accumulator 16-bit
-// wrapping, the material in 32 bits.
-void apply_row(const NetParams& p, int row, BoardRecord& r, bool add) noexcept {
-  const std::size_t base = static_cast<std::size_t>(row) * kAccZ;
-  for (std::size_t c = 0; c < kAccZ; ++c) {
-    const std::int32_t w = p.piece[base + c];
-    r.accumulator[c] = wrap16(add ? std::int32_t{r.accumulator[c]} + w : std::int32_t{r.accumulator[c]} - w);
-  }
-  const std::size_t mbase = static_cast<std::size_t>(row) * kStacksZ;
-  for (std::size_t s = 0; s < kStacksZ; ++s) {
-    const std::int32_t m = p.material[mbase + s];
-    r.material[s] = add ? r.material[s] + m : r.material[s] - m;
-  }
-}
-
-// A piece's rows on `square` in a view - its kind row, then its unmoved row if flagged -
-// added or taken off.
-void apply_piece(const NetParams& p, Piece piece, int square, Colour view, int height, BoardRecord& r, bool add) {
-  const int vsq = view_square(square, view, height);
-  const Side side = side_in_view(piece.colour(), view);
-  apply_row(p, piece_row(piece.kind(), side, vsq), r, add);
-  if (piece.unmoved()) {
-    const int u = unmoved_row(piece.kind(), side, vsq);
-    if (u < 0) throw std::logic_error("evaluator: an unmoved flag on a kind the engine never flags");
-    apply_row(p, u, r, add);
-  }
-}
-
-// A view's embedding from its accumulator (eval.hpp, step 1), and the clips it met.
-void embed(const NetParams& p, BoardRecord& r, RecordClips& clips) noexcept {
+// A view's embedding from its accumulator (eval.hpp, step 1), through the kernels, and the
+// clips it met when counting.
+void embed(const Kernels& k, bool counting, const NetParams& p, BoardRecord& r, RecordClips& clips) noexcept {
   clips = RecordClips{};
-  std::array<std::uint8_t, kAccumulatorWidth> activation{};
-  for (std::size_t c = 0; c < kAccZ; ++c) {
-    activation[c] = clip(rescale(r.accumulator[c], p.shifts.piece), clips.piece_below, clips.piece_above);
-  }
-  for (std::size_t j = 0; j < kEmbedZ; ++j) {
-    std::int32_t sum = p.embedding_bias[j];
-    const std::size_t base = j * kAccZ;
-    for (std::size_t i = 0; i < kAccZ; ++i) sum += std::int32_t{p.embedding[base + i]} * std::int32_t{activation[i]};
-    r.embedding[j] = clip(rescale(sum, p.shifts.embedding), clips.embedding_below, clips.embedding_above);
-  }
+  std::array<std::uint8_t, kAccumulatorWidth> activation;
+  std::array<std::int32_t, kEmbeddingWidth> sums;
+  if (counting) count_clips(r.accumulator.data(), kAccZ, p.shifts.piece, clips.piece_below, clips.piece_above);
+  k.clip16_256(activation.data(), r.accumulator.data(), p.shifts.piece);
+  k.dense_256_32(sums.data(), p.embedding.data(), p.embedding_bias.data(), activation.data());
+  if (counting) count_clips(sums.data(), kEmbedZ, p.shifts.embedding, clips.embedding_below, clips.embedding_above);
+  k.clip32_32(r.embedding.data(), sums.data(), p.shifts.embedding);
 }
 
-std::uint16_t clip_count(std::uint64_t n) noexcept { return static_cast<std::uint16_t>(n); }
+void drop_relations(PerBoardRecord& r) noexcept {
+  r.has_relations = false;
+  r.relation_rules = 0;
+  r.relation_colour = kServesBothColours;
+  r.on_board = {};
+}
 
-// The piece part from scratch: eval.hpp's board_record of each view's piece rows. A view
-// meets at most 256 + 32 clips, so each count fits 16 bits.
-void scratch_record(const Net& net, const Board& board, std::vector<std::int32_t>& rows, PerBoardRecord& out) {
+// The piece part from scratch: each view's accumulator is the piece bias plus its piece
+// rows (eval.hpp's board_record), its material their sum, its embedding computed from it.
+void scratch_record(const Kernels& k, bool counting, const NetParams& p, const Board& board,
+                    std::vector<std::int32_t>& rows, PerBoardRecord& out) {
   for (std::size_t v = 0; v < 2; ++v) {
     piece_rows(board, colour_of(v), rows);
-    EvalCounters c;
-    out.views[v] = board_record(net, rows, &c);
-    const auto piece = static_cast<std::size_t>(Clip::PieceActivation);
-    const auto embedding = static_cast<std::size_t>(Clip::Embedding);
-    out.clips[v] = RecordClips{clip_count(c.below[piece]), clip_count(c.above[piece]), clip_count(c.below[embedding]),
-                               clip_count(c.above[embedding])};
+    BoardRecord& r = out.views[v];
+    r.accumulator = p.piece_bias;
+    k.piece_update(r.accumulator.data(), p.piece.data(), rows.data(), rows.size(), nullptr, 0);
+    r.material = {};
+    for (const std::int32_t row : rows) {
+      const std::size_t base = static_cast<std::size_t>(row) * kStacksZ;
+      for (std::size_t s = 0; s < kStacksZ; ++s) r.material[s] += std::int32_t{p.material[base + s]};
+    }
+    embed(k, counting, p, r, out.clips[v]);
   }
-  out.has_relations = false;
-  out.relation_rules = 0;
-  out.relation_colour = kServesBothColours;
-  out.on_board = {};
+  drop_relations(out);
 }
 
-// The record of `parent` made `board`'s (evaluator.hpp, "A record built from a record").
-int parent_record(const NetParams& p, const Board& parent, const Board& board, PerBoardRecord& r) {
+// A view's rows that come off or go on in a parent update.
+struct RowList {
+  std::array<std::int32_t, kMaxRowChanges> rows;
+  std::size_t n = 0;
+};
+
+// A piece's rows on `square` in a view - its kind row, then its unmoved row if flagged -
+// listed to come off or go on, and its material taken off or added.
+void list_piece(const NetParams& p, Piece piece, int square, Colour view, int height, RowList& list,
+                std::array<std::int32_t, kStacks>& material, bool add) {
+  const int vsq = view_square(square, view, height);
+  const Side side = side_in_view(piece.colour(), view);
+  std::array<int, 2> rows = {piece_row(piece.kind(), side, vsq), -1};
+  if (piece.unmoved()) {
+    rows[1] = unmoved_row(piece.kind(), side, vsq);
+    if (rows[1] < 0) throw std::logic_error("evaluator: an unmoved flag on a kind the engine never flags");
+  }
+  for (const int row : rows) {
+    if (row < 0) continue;
+    list.rows[list.n++] = row;
+    const std::size_t mbase = static_cast<std::size_t>(row) * kStacksZ;
+    for (std::size_t s = 0; s < kStacksZ; ++s) {
+      const std::int32_t m = p.material[mbase + s];
+      material[s] = add ? material[s] + m : material[s] - m;
+    }
+  }
+}
+
+// The record of `parent` made `board`'s (evaluator.hpp, "A record built from a record"):
+// the rows of the squares that differ are listed, then each view's accumulator takes them
+// off and puts them on in one kernel call (wrapping, so in any order), and its embedding is
+// computed again.
+int parent_record(const Kernels& k, bool counting, const NetParams& p, const Board& parent, const Board& board,
+                  PerBoardRecord& r) {
   const int height = board.height();
   const std::uint8_t* was = parent.codes();
   const std::uint8_t* now = board.codes();
+  std::array<RowList, 2> off;
+  std::array<RowList, 2> on;
   int changed = 0;
   for (std::size_t word = 0; word < kSquaresZ; word += 8) {
     std::uint64_t a = 0;
@@ -154,23 +177,23 @@ int parent_record(const NetParams& p, const Board& parent, const Board& board, P
     std::memcpy(&a, was + word, sizeof a);
     std::memcpy(&b, now + word, sizeof b);
     if (a == b) continue;
-    for (std::size_t k = word; k < word + 8; ++k) {
-      if (was[k] == now[k]) continue;
+    for (std::size_t sq = word; sq < word + 8; ++sq) {
+      if (was[sq] == now[sq]) continue;
       ++changed;
-      const int square = static_cast<int>(k);
-      const Piece off = Piece::from_code(was[k]);
-      const Piece on = Piece::from_code(now[k]);
+      const int square = static_cast<int>(sq);
+      const Piece leaving = Piece::from_code(was[sq]);
+      const Piece arriving = Piece::from_code(now[sq]);
       for (std::size_t v = 0; v < 2; ++v) {
-        if (!off.empty()) apply_piece(p, off, square, colour_of(v), height, r.views[v], false);
-        if (!on.empty()) apply_piece(p, on, square, colour_of(v), height, r.views[v], true);
+        if (!leaving.empty()) list_piece(p, leaving, square, colour_of(v), height, off[v], r.views[v].material, false);
+        if (!arriving.empty()) list_piece(p, arriving, square, colour_of(v), height, on[v], r.views[v].material, true);
       }
     }
   }
-  for (std::size_t v = 0; v < 2; ++v) embed(p, r.views[v], r.clips[v]);
-  r.has_relations = false;
-  r.relation_rules = 0;
-  r.relation_colour = kServesBothColours;
-  r.on_board = {};
+  for (std::size_t v = 0; v < 2; ++v) {
+    k.piece_update(r.views[v].accumulator.data(), p.piece.data(), on[v].rows.data(), on[v].n, off[v].rows.data(), off[v].n);
+    embed(k, counting, p, r.views[v], r.clips[v]);
+  }
+  drop_relations(r);
   return changed;
 }
 
@@ -195,13 +218,25 @@ std::uint64_t nanoseconds_since(std::chrono::steady_clock::time_point& mark) noe
 void record_from_scratch(const Net& net, const Board& board, PerBoardRecord& out) {
   require_validated(net);
   std::vector<std::int32_t> rows;
-  scratch_record(net, board, rows, out);
+  for (std::size_t v = 0; v < 2; ++v) {
+    piece_rows(board, colour_of(v), rows);
+    EvalCounters c;
+    out.views[v] = board_record(net, rows, &c);
+    const auto piece = static_cast<std::size_t>(Clip::PieceActivation);
+    const auto embedding = static_cast<std::size_t>(Clip::Embedding);
+    // A view meets at most 256 + 32 clips, so each count fits 16 bits.
+    out.clips[v] = RecordClips{static_cast<std::uint16_t>(c.below[piece]), static_cast<std::uint16_t>(c.above[piece]),
+                               static_cast<std::uint16_t>(c.below[embedding]),
+                               static_cast<std::uint16_t>(c.above[embedding])};
+  }
+  drop_relations(out);
 }
 
-int record_from_parent(const Net& net, const Board& parent, const Board& board, PerBoardRecord& record) {
+int record_from_parent(const Net& net, const Board& parent, const Board& board, PerBoardRecord& record, Path path) {
   require_validated(net);
+  const Kernels& k = kernels(path);
   if (!(parent.size() == board.size())) throw std::invalid_argument("evaluator: a parent of another board size");
-  return parent_record(net.params(), parent, board, record);
+  return parent_record(k, true, net.params(), parent, board, record);
 }
 
 const Board* lineage_parent(const t5d::Multiverse& mv, int timeline, int half_turn) {
@@ -215,7 +250,11 @@ const Board* lineage_parent(const t5d::Multiverse& mv, int timeline, int half_tu
 
 // ==== B. The evaluator ============================================================
 
-Evaluator::Evaluator(const Net& net, std::size_t capacity, BoardHash hash) : net_(net), hash_(hash) {
+Evaluator::Evaluator(const Net& net, std::size_t capacity, BoardHash hash, EvaluatorOptions options)
+    : net_(net),
+      hash_(hash),
+      kernels_(&kernels(options.path ? *options.path : default_path())),
+      counting_(options.counting) {
   require_validated(net);
   if (capacity == 0) throw std::invalid_argument("evaluator: a content cache of no entries");
   if (hash == nullptr) throw std::invalid_argument("evaluator: no hash");
@@ -228,6 +267,9 @@ Evaluator::Evaluator(const Net& net, std::size_t capacity, BoardHash hash) : net
   }
   slots_.resize(sets_ * ways_);
 }
+
+Evaluator::Evaluator(const Net& net, std::size_t capacity, EvaluatorOptions options)
+    : Evaluator(net, capacity, &content_hash_of, options) {}
 
 std::size_t Evaluator::occupied() const noexcept {
   std::size_t n = 0;
@@ -302,11 +344,11 @@ Evaluator::Entry& Evaluator::obtain(const Board& board, const Board* parent) {
 
   if (from != nullptr) {
     if (from != slot) slot->record = from->record;
-    const int changed = parent_record(net_.params(), *parent, board, slot->record);
+    const int changed = parent_record(*kernels_, counting_, net_.params(), *parent, board, slot->record);
     ++stats_.built_from_parent;
     ++stats_.squares_changed[static_cast<std::size_t>(changed)];
   } else {
-    scratch_record(net_, board, rows_, slot->record);
+    scratch_record(*kernels_, counting_, net_.params(), board, rows_, slot->record);
     ++stats_.built_from_scratch;
     ++(parent == nullptr ? stats_.scratch_no_parent : stats_.scratch_parent_not_cached);
   }
@@ -337,6 +379,7 @@ void Evaluator::add_clips(const PerBoardRecord& r, EvalCounters& counters) const
 Evaluation Evaluator::evaluate(const t5d::GameState& s) {
   require_validated(net_);
   const NetParams& p = net_.params();
+  const Kernels& k = *kernels_;
   std::chrono::steady_clock::time_point mark;
   if (timing_) mark = std::chrono::steady_clock::now();
   ++stats_.evaluations;
@@ -352,6 +395,7 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
   const auto stack = static_cast<std::size_t>(e.stack);
   const auto mover = static_cast<std::size_t>(t5d::index_of(s.to_move()));
   const std::size_t other = 1 - mover;
+  const auto at = [](Clip c) { return static_cast<std::size_t>(c); };
 
   // ---- 1. The facts, the royal flags, and the facts grouped by head: group 2i holds head
   // i's facts on the board itself, 2i + 1 those leaving it.
@@ -369,8 +413,8 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
   for (const RelationFact& f : facts_) ++group_start_[group_of(f) + 2];
   for (std::size_t g = 2; g < group_start_.size(); ++g) group_start_[g] += group_start_[g - 1];
   fact_order_.resize(facts_.size());
-  for (std::size_t k = 0; k < facts_.size(); ++k) {
-    fact_order_[group_start_[group_of(facts_[k]) + 1]++] = static_cast<std::uint32_t>(k);
+  for (std::size_t n = 0; n < facts_.size(); ++n) {
+    fact_order_[group_start_[group_of(facts_[n]) + 1]++] = static_cast<std::uint32_t>(n);
   }
   // group_start_[g] is now where group g begins, group_start_[g + 1] where it ends.
   if (timing_) times_.facts += nanoseconds_since(mark);
@@ -378,17 +422,11 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
   // The live rows of a group's facts in a view, ascending.
   const auto group_rows = [&](std::size_t g, Colour view) {
     rows_.clear();
-    for (std::uint32_t k = group_start_[g]; k < group_start_[g + 1]; ++k) {
-      const RelationRow r = relation_row(facts_[fact_order_[k]], view, height);
+    for (std::uint32_t n = group_start_[g]; n < group_start_[g + 1]; ++n) {
+      const RelationRow r = relation_row(facts_[fact_order_[n]], view, height);
       if (r.outcome == FactOutcome::Live) rows_.push_back(r.live);
     }
     std::sort(rows_.begin(), rows_.end());
-  };
-  const auto add_rows = [&](std::array<std::int16_t, kRelationWidth>& acc, std::size_t n) {
-    for (std::size_t j = 0; j < n; ++j) {
-      const std::size_t base = static_cast<std::size_t>(rows_[j]) * kRelZ;
-      for (std::size_t c = 0; c < kRelZ; ++c) acc[c] = wrap16(std::int32_t{acc[c]} + std::int32_t{p.relation[base + c]});
-    }
   };
 
   // ---- 2. Records: per timeline, its past boards with a role, then its head.
@@ -403,7 +441,7 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
       const PastRole role = past_role(s, position, ht);
       if (role == PastRole::None) continue;
       const Entry& x = obtain(*t.board_at(ht), parent_on(mv, t, ht));
-      add_clips(x.record, e.counters);
+      if (counting_) add_clips(x.record, e.counters);
       PastWork w;
       w.role = role;
       for (std::size_t v = 0; v < 2; ++v) w.embedding[v] = x.record.views[v].embedding;
@@ -414,7 +452,7 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
     h.role = head_role(s, position);
     const Board& board = *t.head();
     PerBoardRecord& r = obtain(board, parent_on(mv, t, last)).record;
-    add_clips(r, e.counters);
+    if (counting_) add_clips(r, e.counters);
     const auto here = static_cast<std::uint8_t>(t5d::index_of(t5d::to_move_at(last)));
     const bool serves = r.has_relations && r.relation_rules == rules &&
                         (r.relation_colour == kServesBothColours || r.relation_colour == here);
@@ -433,7 +471,7 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
         const std::size_t keep = std::min(rows_.size(), kBoundZ);
         part[v].rows = static_cast<std::int32_t>(keep);
         part[v].overflow = static_cast<std::int32_t>(rows_.size() - keep);
-        add_rows(part[v].sum, keep);
+        k.relation_add(part[v].sum.data(), p.relation.data(), rows_.data(), keep);
       }
       r.on_board = part;
       r.has_relations = true;
@@ -450,7 +488,8 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
   }
   if (timing_) times_.records += nanoseconds_since(mark);
 
-  // ---- 3. The rows leaving each head, up to what its on-board part left of 250.
+  // ---- 3. The rows leaving each head, up to what its on-board part left of 250, onto the
+  // on-board sum and the relation bias.
   for (std::size_t i = 0; i < heads; ++i) {
     HeadWork& h = heads_[i];
     for (std::size_t v = 0; v < 2; ++v) {
@@ -460,74 +499,87 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
       e.counters.relation_overflow += static_cast<std::uint64_t>(h.on_overflow[v]) + (rows_.size() - take);
       std::array<std::int16_t, kRelationWidth>& acc = h.relation[v];
       for (std::size_t c = 0; c < kRelZ; ++c) acc[c] = wrap16(std::int32_t{acc[c]} + std::int32_t{p.relation_bias[c]});
-      add_rows(acc, take);
+      k.relation_add(acc.data(), p.relation.data(), rows_.data(), take);
     }
   }
   if (timing_) times_.leaving += nanoseconds_since(mark);
 
   // ---- 4. Vectors, pooling, the head, the material term and the score (eval.hpp, steps
-  // 2 to 6). The pooled sums are not yet capped: each component is at most 127, so no sum
-  // passes 127 x 4 x (2^21 + 2) < 2^31, as there.
-  std::array<std::array<std::int32_t, kPooledWidth>, 2> pooled{};
+  // 2 to 6). Each head board's vector is pooled straight into the head input: the mover's
+  // view at 0, the other's at 1,472, each role's sums saturating in 16 bits and its maxes
+  // from zero (kernels.hpp, pool), the sums capped at 8,191 once every board is in. (The head
+  // input starts at zero: an Evaluation's arrays are value-initialised.)
   std::array<std::int64_t, kHeadRoles> difference{};
+  std::array<bool, kHeadRoles> filled{};
   std::array<std::uint8_t, kBoardVectorWidth> vec{};
+  const std::array<std::size_t, 2> view_at = {mover == 0 ? 0 : kPooledZ, mover == 1 ? 0 : kPooledZ};
   for (const HeadWork& h : heads_) {
     const auto pool = static_cast<std::size_t>(pool_index(h.role));
+    filled[pool] = true;
     const auto sum_at = static_cast<std::size_t>(pooled_sum_offset(static_cast<int>(pool)));
-    const auto max_at = static_cast<std::size_t>(pooled_max_offset(static_cast<int>(pool)));
     for (std::size_t v = 0; v < 2; ++v) {
       for (std::size_t c = 0; c < kEmbedZ; ++c) vec[c] = h.embedding[v][c];
-      for (std::size_t c = 0; c < kRelZ; ++c) {
-        vec[kEmbedZ + c] = clip_at(rescale(h.relation[v][c], p.shifts.relation), Clip::Relation, e.counters);
+      if (counting_) {
+        count_clips(h.relation[v].data(), kRelZ, p.shifts.relation, e.counters.below[at(Clip::Relation)],
+                    e.counters.above[at(Clip::Relation)]);
       }
+      k.clip16_128(vec.data() + kEmbedZ, h.relation[v].data(), p.shifts.relation);
       const std::array<int, 5> features = placement(s, h.timeline, colour_of(v)).features();
       for (std::size_t c = 0; c < kPlaceZ; ++c) {
         std::int32_t sum = p.placement_bias[c];
         for (const int f : features) sum += std::int32_t{p.placement[static_cast<std::size_t>(f) * kPlaceZ + c]};
-        vec[kEmbedZ + kRelZ + c] = clip_at(rescale(sum, p.shifts.placement), Clip::Placement, e.counters);
+        vec[kEmbedZ + kRelZ + c] = clip(rescale(sum, p.shifts.placement), e.counters.below[at(Clip::Placement)],
+                                        e.counters.above[at(Clip::Placement)], counting_);
       }
-      std::array<std::int32_t, kPooledWidth>& out = pooled[v];
-      for (std::size_t c = 0; c < vec.size(); ++c) {
-        out[sum_at + c] += std::int32_t{vec[c]};
-        out[max_at + c] = std::max(out[max_at + c], std::int32_t{vec[c]});
-      }
+      std::uint16_t* block = e.head_input.data() + view_at[v] + sum_at;
+      k.pool(block, block + kVectorZ, vec.data());
     }
     difference[pool] += std::int64_t{h.material[mover]} - std::int64_t{h.material[other]};
   }
+  std::array<std::array<std::int32_t, 2 * kEmbeddingWidth>, 2> past{};  // near, then far
   for (const PastWork& b : pasts_) {
-    const auto at = static_cast<std::size_t>(b.role == PastRole::Near ? kPastOffsetNear : kPastOffsetFar);
+    const std::size_t to = b.role == PastRole::Near ? 0 : kEmbedZ;
     for (std::size_t v = 0; v < 2; ++v) {
-      for (std::size_t c = 0; c < kEmbedZ; ++c) pooled[v][at + c] += std::int32_t{b.embedding[v][c]};
+      for (std::size_t c = 0; c < kEmbedZ; ++c) past[v][to + c] += std::int32_t{b.embedding[v][c]};
     }
   }
-  for (std::array<std::int32_t, kPooledWidth>& view : pooled) {
-    for (std::size_t c = 0; c < kPooledZ; ++c) {
-      if (view[c] > kPooledSumCap) {
-        ++e.counters.pooled_capped;
-        view[c] = kPooledSumCap;
+  for (std::size_t v = 0; v < 2; ++v) {
+    std::uint16_t* view = e.head_input.data() + view_at[v];
+    for (std::size_t pool = 0; pool < filled.size(); ++pool) {
+      if (!filled[pool]) continue;  // a role with no board holds zeros
+      std::uint16_t* sums = view + static_cast<std::size_t>(pooled_sum_offset(static_cast<int>(pool)));
+      for (std::size_t c = 0; c < kVectorZ; ++c) {
+        if (sums[c] > kPooledSumCap) {
+          if (counting_) ++e.counters.pooled_capped;
+          sums[c] = static_cast<std::uint16_t>(kPooledSumCap);
+        }
       }
     }
-  }
-  for (std::size_t c = 0; c < kPooledZ; ++c) {
-    e.head_input[c] = static_cast<std::uint16_t>(pooled[mover][c]);
-    e.head_input[kPooledZ + c] = static_cast<std::uint16_t>(pooled[other][c]);
+    for (std::size_t c = 0; c < past[v].size(); ++c) {
+      std::int32_t x = past[v][c];
+      if (x > kPooledSumCap) {
+        if (counting_) ++e.counters.pooled_capped;
+        x = kPooledSumCap;
+      }
+      view[static_cast<std::size_t>(kPastOffsetNear) + c] = static_cast<std::uint16_t>(x);
+    }
   }
   const HeadWeights& hw = p.heads[stack];
-  for (std::size_t j = 0; j < e.hidden1.size(); ++j) {
-    std::int32_t sum = hw.b1[j];
-    const std::size_t base = j * kInputsZ;
-    for (std::size_t c = 0; c < kInputsZ; ++c) sum += std::int32_t{hw.w1[base + c]} * std::int32_t{e.head_input[c]};
-    e.hidden1[j] = clip_at(rescale(sum, p.shifts.hidden1), Clip::Hidden1, e.counters);
+  std::array<std::int32_t, kHidden1> sums1;
+  std::array<std::int32_t, kHidden2> sums2;
+  k.head1(sums1.data(), hw.w1.data(), hw.b1.data(), e.head_input.data());
+  if (counting_) {
+    count_clips(sums1.data(), sums1.size(), p.shifts.hidden1, e.counters.below[at(Clip::Hidden1)],
+                e.counters.above[at(Clip::Hidden1)]);
   }
-  for (std::size_t j = 0; j < e.hidden2.size(); ++j) {
-    std::int32_t sum = hw.b2[j];
-    const std::size_t base = j * e.hidden1.size();
-    for (std::size_t c = 0; c < e.hidden1.size(); ++c) sum += std::int32_t{hw.w2[base + c]} * std::int32_t{e.hidden1[c]};
-    e.hidden2[j] = clip_at(rescale(sum, p.shifts.hidden2), Clip::Hidden2, e.counters);
+  k.clip32_32(e.hidden1.data(), sums1.data(), p.shifts.hidden1);
+  k.dense_32_32(sums2.data(), hw.w2.data(), hw.b2.data(), e.hidden1.data());
+  if (counting_) {
+    count_clips(sums2.data(), sums2.size(), p.shifts.hidden2, e.counters.below[at(Clip::Hidden2)],
+                e.counters.above[at(Clip::Hidden2)]);
   }
-  std::int32_t out = hw.b3;
-  for (std::size_t c = 0; c < e.hidden2.size(); ++c) out += std::int32_t{hw.w3[c]} * std::int32_t{e.hidden2[c]};
-  e.output = rescale(out, p.shifts.output);
+  k.clip32_32(e.hidden2.data(), sums2.data(), p.shifts.hidden2);
+  e.output = rescale(k.dense_32_1(hw.w3.data(), hw.b3, e.hidden2.data()), p.shifts.output);
   std::int64_t weighted = 0;
   for (std::size_t r = 0; r < difference.size(); ++r) weighted += std::int64_t{p.role_weights[stack][r]} * difference[r];
   e.material = rescale64(weighted, p.shifts.role + 1);

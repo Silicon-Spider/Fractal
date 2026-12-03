@@ -203,23 +203,52 @@ target_compile_definitions(t5d-tests PRIVATE
 #   evaluator  the same evaluation through per-board records built from the lineage parent
 #              and kept in a bounded content cache (spec 8.2, 8.3)
 #   net_file   the net file (spec 10, NL5): the format, its hashes, writing and reading
+#   kernels    the integer pipeline's kernels (spec 8.4, NM4): the scalar path, and the SIMD
+#              paths of the target - AVX2 and AVX-512 on x86-64, NEON on AArch64 - chosen at
+#              run time (include/fractal/kernels.hpp)
+#
+# Each SIMD path is a file of its own, and only that file is compiled with its instruction
+# set: kernels_avx2.cpp with -mavx2, kernels_avx512.cpp with -mavx512f -mavx512bw. Those
+# files export nothing but a table of kernels, which kernels.cpp hands out only on a machine
+# that runs them (src/kernels_avx2.cpp says why). NEON is part of every AArch64 processor and
+# needs no flag. Another architecture, or another compiler on x86-64, builds the scalar path
+# alone.
+
+set(FRACTAL_KERNEL_SOURCES src/kernels.cpp src/kernels_scalar.cpp)
+set(FRACTAL_KERNEL_PATHS "scalar")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64|X64)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  list(APPEND FRACTAL_KERNEL_SOURCES src/kernels_avx2.cpp src/kernels_avx512.cpp)
+  set_source_files_properties(src/kernels_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+  set_source_files_properties(src/kernels_avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw")
+  set(FRACTAL_KERNEL_DEFINE FRACTAL_KERNELS_X86)
+  string(APPEND FRACTAL_KERNEL_PATHS " avx2 avx512")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  list(APPEND FRACTAL_KERNEL_SOURCES src/kernels_neon.cpp)
+  set(FRACTAL_KERNEL_DEFINE FRACTAL_KERNELS_NEON)
+  string(APPEND FRACTAL_KERNEL_PATHS " neon")
+endif()
+message(STATUS "Fractal kernel paths compiled: ${FRACTAL_KERNEL_PATHS} (${CMAKE_SYSTEM_PROCESSOR})")
 
 add_library(fractal_core STATIC
   src/eval.cpp
   src/evaluator.cpp
   src/features.cpp
+  ${FRACTAL_KERNEL_SOURCES}
   src/net.cpp
   src/net_file.cpp
   src/relations.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fractal_core PUBLIC t5d_core)
+if(FRACTAL_KERNEL_DEFINE)
+  target_compile_definitions(fractal_core PRIVATE ${FRACTAL_KERNEL_DEFINE})
+endif()
 
 # ---- Fractal's own tests (new code, not copied; spec 3.6) ----------------------------
 #
 # The copied runner and framework (engine/tests/test_main.cpp, test_framework.hpp),
 # unchanged, with test sources written for Fractal in tests/: tests of the copied code,
-# and test_relations, test_features, test_eval, test_evaluator and test_net_file of
-# Fractal's own (which share the random games and the colour swap of
+# and test_relations, test_features, test_eval, test_evaluator, test_kernels and
+# test_net_file of Fractal's own (which share the random games and the colour swap of
 # tests/relation_games.hpp, and the last three the hand-built positions of
 # tests/eval_positions.hpp). A second runner, so the copied suite stays exactly the copied
 # suite. test_net_file replaces the program's global operator new and delete with malloc
@@ -236,6 +265,7 @@ add_executable(fractal-tests
   tests/test_evaluator.cpp
   tests/test_features.cpp
   tests/test_inline_vector.cpp
+  tests/test_kernels.cpp
   tests/test_legality.cpp
   tests/test_net_file.cpp
   tests/test_pool.cpp

@@ -1,10 +1,13 @@
 # CI: build the engine and run every check on every push (NE7; spec 3.5, 3.6).
 # Every step is a plain command that runs the same way on the desktop (AGENTS.md).
 #
-# Two kinds of job:
+# Three kinds of job:
 #   linux, windows  no submodules and no oracle builds: the engine builds and passes
 #                   its own tests alone (NS2). The harness runs only what needs no
-#                   oracle.
+#                   oracle. Their logs show which kernel paths ran (spec 8.4; NM4).
+#   linux-arm       the same build on AArch64, so that the NEON kernels are compiled and
+#                   held to the scalar path and the evaluation from scratch on real
+#                   hardware: Fractal's suite and the t0database cross-check.
 #   gate            the five pinned oracle checkouts as submodules: every static check
 #                   of the harness, the copy check among them, and the gate's commit
 #                   tier, which compares the engine with an independent implementation.
@@ -57,6 +60,10 @@ jobs:
         # The pins of the turn generator's output and of the check verdicts are here:
         # the same on every job, or the engine is not deterministic across targets.
         run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
+      - name: The kernel paths this runner has, and NM4's checksums on each
+        # Run alone so that what the two cases print shows in the log: the paths compiled
+        # and supported, what the feature check read, and one checksum per net and path.
+        run: build/engine/fractal-tests kernels_report_the_paths evaluator_nm4_one_checksum_per_net_on_every_path
       - name: Provenance of the copied files
         run: $PY tools/check_provenance.py
       - name: Spec and register agree
@@ -68,7 +75,7 @@ jobs:
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
-      - name: The relation-fact source, held to Phase 0's reading on every t0database turn start
+      - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
         run: build/engine/fractal-relhist --records build/t0db --check-source
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
@@ -133,6 +140,8 @@ jobs:
         run: $PY tools/run_tests.py --exe build/engine/t5d-tests --inventory tools/inventory/t5d-tests.tsv
       - name: Fractal's tests of the copied code, held to their inventory
         run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
+      - name: The kernel paths this runner has, and NM4's checksums on each
+        run: build/engine/fractal-tests kernels_report_the_paths evaluator_nm4_one_checksum_per_net_on_every_path
       - name: Provenance of the copied files
         run: $PY tools/check_provenance.py
       - name: Spec and register agree
@@ -144,7 +153,7 @@ jobs:
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
-      - name: The relation-fact source, held to Phase 0's reading on every t0database turn start
+      - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
         run: build/engine/fractal-relhist --records build/t0db --check-source
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
@@ -163,6 +172,44 @@ jobs:
           grep -q ': 0 declined$' gate.txt
       - name: The build wrote nothing under the harness
         run: test -z "$(git status --porcelain -- oracles/)"
+
+  linux-arm:
+    # AArch64 (spec 8.4; NM4): the NEON kernels, compiled and run on real hardware. The
+    # build is the Linux job's; then Fractal's suite with its inventory - every kernel of
+    # every path this machine runs held to the scalar path, every path's evaluator to the
+    # evaluation from scratch, NM4's checksums - and the cross-check on every t0database turn
+    # start, which runs every path's evaluator.
+    name: linux arm64 (gcc)
+    runs-on: ubuntu-24.04-arm
+    env:
+      PY: python3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          uname -m
+          g++ --version
+          cmake --version
+          python3 --version
+      - name: Configure
+        run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DFRACTAL_WERROR=ON
+      - name: Build
+        run: cmake --build build/engine
+      - name: The kernel paths this runner has, and NM4's checksums on each
+        run: build/engine/fractal-tests kernels_report_the_paths evaluator_nm4_one_checksum_per_net_on_every_path
+      - name: Copied tests, held to their inventory
+        # The copied rules engine on AArch64 too: the same suite and inventory as the other jobs.
+        run: $PY tools/run_tests.py --exe build/engine/t5d-tests --inventory tools/inventory/t5d-tests.tsv
+      - name: Fractal's tests, held to their inventory
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
+      - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
+        run: |
+          $PY -I data/t0database/to_5dpgn.py build/t0db
+          build/engine/fractal-relhist --records build/t0db --check-source
 
   copy-check:
     # Fractal's own copy check (spec 3.5; NR8, NF12): this repository against the engines whose
