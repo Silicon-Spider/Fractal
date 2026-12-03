@@ -254,10 +254,15 @@ Evaluator::Evaluator(const Net& net, std::size_t capacity, BoardHash hash, Evalu
     : net_(net),
       hash_(hash),
       kernels_(&kernels(options.path ? *options.path : default_path())),
-      counting_(options.counting) {
+      counting_(options.counting),
+      scope_(options.scope) {
   require_validated(net);
   if (capacity == 0) throw std::invalid_argument("evaluator: a content cache of no entries");
   if (hash == nullptr) throw std::invalid_argument("evaluator: no hash");
+  if (scope_ != RelationScope::AttacksAndDefences && scope_ != RelationScope::AttacksAlone &&
+      scope_ != RelationScope::None) {
+    throw std::invalid_argument("evaluator: a relation scope that is none of the three");
+  }
   if (capacity < kWays) {
     ways_ = capacity;
     sets_ = 1;
@@ -397,9 +402,11 @@ Evaluation Evaluator::evaluate(const t5d::GameState& s) {
   const std::size_t other = 1 - mover;
   const auto at = [](Clip c) { return static_cast<std::size_t>(c); };
 
-  // ---- 1. The facts, the royal flags, and the facts grouped by head: group 2i holds head
-  // i's facts on the board itself, 2i + 1 those leaving it.
-  relation_facts(s, facts_, relation_scratch_);
+  // ---- 1. The facts under the evaluator's scope, the royal flags, and the facts grouped by
+  // head: group 2i holds head i's facts on the board itself, 2i + 1 those leaving it.
+  relation_scratch_.counts = MovegenCounts{};
+  relation_facts(s, facts_, relation_scratch_, scope_);
+  stats_.movegen.add(relation_scratch_.counts);
   e.royal_attacked = royals_attacked(facts_);
   group_start_.assign(2 * heads + 2, 0);
   const auto group_of = [&](const RelationFact& f) {

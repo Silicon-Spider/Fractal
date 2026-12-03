@@ -16,6 +16,10 @@
 //    shared with tests/test_features.cpp): generate_moves for the mover, piece-by-piece
 //    moves on a passed multiverse the test builds itself, and a recoloured piece's
 //    captures for a defence.
+//  - The scopes (spec 8.5, NM6; arm NX4): with attacks alone the facts are the full
+//    reading's attacks in order, and movegen is asked for no defence record (read from the
+//    scratch's counts, since the facts cannot show it); with none there are no facts and
+//    movegen is not called; the default is the full reading.
 //  - The totals at the end are pins recorded from this implementation, so that a later,
 //    faster scan can be held equal to it.
 
@@ -1259,6 +1263,181 @@ TEST(relations_movegens_contract_broken_throws) {
                     "an odd half-turn difference");
   CHECK_THROWS_WITH(defences(broken_relation([](GeometricRelation& x) { x.to_timeline = 2; })), std::logic_error,
                     "which the real multiverse lacks");
+}
+
+// ==== the scopes (spec 8.5, NM6; arm NX4) ========================================================
+//
+// Each property in a case of its own: the facts read with attacks alone; the work that
+// reading asks of movegen, from the scratch's counts (the facts cannot show it); no
+// relations; the default; an unknown scope.
+
+namespace {
+
+// The full reading's attacks, in its order.
+std::vector<RelationFact> attacks_of(const std::vector<RelationFact>& facts) {
+  std::vector<RelationFact> out;
+  for (const RelationFact& f : facts) {
+    if (!f.defence()) out.push_back(f);
+  }
+  return out;
+}
+
+// The head readings a reading makes, counted here from the reading's definition: one per
+// colour and head holding that colour's pieces.
+std::uint64_t head_readings(const GameState& s) {
+  std::uint64_t n = 0;
+  for (const Colour c : {Colour::White, Colour::Black}) {
+    for (const TimelineRef& t : s.multiverse().timelines()) n += t->head()->pieces(c) != 0 ? std::uint64_t{1} : std::uint64_t{0};
+  }
+  return n;
+}
+
+}  // namespace
+
+TEST(relations_attacks_alone_are_the_full_readings_attacks_in_order) {
+  // On every turn start of the random games, through both entry points: the facts read
+  // with attacks alone are exactly the attacks of the full reading - every one, field for
+  // field, in the same order - and no defence.
+  using fractal::RelationScope;
+  std::size_t turn_starts = 0;
+  std::size_t attacks = 0;
+  std::size_t dropped = 0;
+  RelationScratch scratch;
+  std::vector<RelationFact> full;
+  std::vector<RelationFact> alone;
+  std::vector<RelationFact> alone_by_multiverse;
+  for (const Played& game : games()) {
+    for (std::size_t turn = 0; turn < game.turn_starts.size(); ++turn) {
+      const GameState& s = game.turn_starts[turn];
+      fractal::relation_facts(s, full, scratch);
+      fractal::relation_facts(s, alone, scratch, RelationScope::AttacksAlone);
+      fractal::relation_facts(s.multiverse(), s.rules(), s.to_move(), s.inactive_timelines(), alone_by_multiverse, scratch,
+                              RelationScope::AttacksAlone);
+      const std::vector<RelationFact> expected = attacks_of(full);
+      if (alone != expected) fail_at(__FILE__, __LINE__, game, turn, "attacks alone are not the full reading's attacks");
+      if (alone_by_multiverse != expected) {
+        fail_at(__FILE__, __LINE__, game, turn, "attacks alone, read from the multiverse, are not the full reading's attacks");
+      }
+      ++turn_starts;
+      attacks += alone.size();
+      dropped += full.size() - expected.size();
+    }
+  }
+  CHECK_EQ(turn_starts, std::size_t{812});
+  CHECK_EQ(attacks, std::size_t{16714});    // the attacks pinned below
+  CHECK_EQ(dropped, std::size_t{247166});  // the defences pinned below, onto heads and onto history
+}
+
+TEST(relations_attacks_alone_ask_movegen_for_no_defence_record) {
+  // The saving, from the scratch's counts, on every turn start of the random games: with
+  // attacks alone, movegen is called once per colour and head holding its pieces, as in
+  // the full reading, and no call asks for a defence record nor gets one back. The full
+  // reading's counts show the counts are live: every call asks, and one record comes back
+  // per defence fact.
+  using fractal::RelationScope;
+  std::uint64_t calls = 0;
+  std::uint64_t records = 0;
+  std::vector<RelationFact> facts;
+  for (const Played& game : games()) {
+    for (std::size_t turn = 0; turn < game.turn_starts.size(); ++turn) {
+      const GameState& s = game.turn_starts[turn];
+      const std::uint64_t heads = head_readings(s);
+      RelationScratch alone;
+      fractal::relation_facts(s, facts, alone, RelationScope::AttacksAlone);
+      const fractal::MovegenCounts& a = alone.counts;
+      if (a.readings != 1 || a.calls != heads || a.defence_requests != 0 || a.defence_records != 0) {
+        fail_at(__FILE__, __LINE__, game, turn,
+                "attacks alone: " + std::to_string(a.calls) + " calls of " + std::to_string(heads) + ", " +
+                    std::to_string(a.defence_requests) + " asking for defences, " + std::to_string(a.defence_records) +
+                    " defence records");
+      }
+      RelationScratch full;
+      fractal::relation_facts(s, facts, full);
+      const fractal::MovegenCounts& f = full.counts;
+      const auto defences = static_cast<std::uint64_t>(std::count_if(facts.begin(), facts.end(), [](const RelationFact& x) { return x.defence(); }));
+      if (f.readings != 1 || f.calls != heads || f.defence_requests != heads || f.defence_records != defences) {
+        fail_at(__FILE__, __LINE__, game, turn, "the full reading's counts are not its calls and its defences");
+      }
+      // The same passed multiverses are built.
+      if (a.passed_multiverses != f.passed_multiverses) fail_at(__FILE__, __LINE__, game, turn, "passed multiverses differ");
+      calls += a.calls;
+      records += f.defence_records;
+    }
+  }
+  CHECK(calls > 3000);  // as recorded, 4,125: the heads the order case reads
+  CHECK_EQ(records, std::uint64_t{247166});
+}
+
+TEST(relations_none_reads_nothing) {
+  // With no relations, on every turn start of the random games and through both entry
+  // points: no facts - a list that held some is cleared - and movegen is never called, nor
+  // a passed multiverse built.
+  using fractal::RelationScope;
+  std::size_t turn_starts = 0;
+  std::size_t cleared = 0;
+  fractal::MovegenCounts one_reading;
+  one_reading.readings = 1;
+  for (const Played& game : games()) {
+    for (std::size_t turn = 0; turn < game.turn_starts.size(); ++turn) {
+      const GameState& s = game.turn_starts[turn];
+      const std::vector<RelationFact> full = facts_of(s);
+      cleared += full.empty() ? std::size_t{0} : std::size_t{1};
+      RelationScratch by_state;
+      std::vector<RelationFact> facts = full;
+      fractal::relation_facts(s, facts, by_state, RelationScope::None);
+      if (!facts.empty()) fail_at(__FILE__, __LINE__, game, turn, "facts with no relations");
+      if (!(by_state.counts == one_reading)) {
+        fail_at(__FILE__, __LINE__, game, turn, "no relations, yet movegen was called " + std::to_string(by_state.counts.calls) + " times");
+      }
+      RelationScratch by_multiverse;
+      facts = full;
+      fractal::relation_facts(s.multiverse(), s.rules(), s.to_move(), s.inactive_timelines(), facts, by_multiverse,
+                              RelationScope::None);
+      if (!facts.empty()) fail_at(__FILE__, __LINE__, game, turn, "facts with no relations, read from the multiverse");
+      if (!(by_multiverse.counts == one_reading)) {
+        fail_at(__FILE__, __LINE__, game, turn, "no relations, read from the multiverse, yet movegen was called");
+      }
+      ++turn_starts;
+    }
+  }
+  CHECK_EQ(turn_starts, std::size_t{812});
+  CHECK(cleared > 800);  // lists that held facts were cleared
+}
+
+TEST(relations_the_default_scope_is_attacks_and_defences) {
+  // A caller that names no scope reads the whole reading: the same facts as with the full
+  // scope named, on every turn start of the random games.
+  RelationScratch scratch;
+  std::vector<RelationFact> unnamed;
+  std::vector<RelationFact> named;
+  std::size_t facts = 0;
+  for (const Played& game : games()) {
+    for (std::size_t turn = 0; turn < game.turn_starts.size(); ++turn) {
+      const GameState& s = game.turn_starts[turn];
+      fractal::relation_facts(s, unnamed, scratch);
+      fractal::relation_facts(s, named, scratch, fractal::RelationScope::AttacksAndDefences);
+      if (unnamed != named) fail_at(__FILE__, __LINE__, game, turn, "the default reading is not the full one");
+      facts += named.size();
+    }
+  }
+  CHECK_EQ(facts, std::size_t{16714 + 130891 + 116275});
+  CHECK_EQ(std::string(fractal::scope_name(fractal::RelationScope::AttacksAndDefences)), std::string("attacks and defences"));
+  CHECK_EQ(std::string(fractal::scope_name(fractal::RelationScope::AttacksAlone)), std::string("attacks alone"));
+  CHECK_EQ(std::string(fractal::scope_name(fractal::RelationScope::None)), std::string("none"));
+}
+
+TEST(relations_an_unknown_scope_is_refused) {
+  // A scope that is none of the three throws std::invalid_argument, before anything is
+  // read or cleared.
+  const GameState s = variant_start(variant_named("Standard"));
+  RelationScratch scratch;
+  std::vector<RelationFact> facts = facts_of(s);
+  const std::size_t before = facts.size();
+  REQUIRE(before > 0);
+  CHECK_THROWS_WITH(fractal::relation_facts(s, facts, scratch, static_cast<fractal::RelationScope>(3)), std::invalid_argument,
+                    "none of the three");
+  CHECK_EQ(facts.size(), before);
+  CHECK_EQ(scratch.counts.readings, std::uint64_t{0});
 }
 
 // ==== the pins ===================================================================================

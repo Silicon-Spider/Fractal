@@ -931,3 +931,81 @@ On t0database, 23,308 turn starts, microseconds a position for the two nets (boo
 - **The zero-block skip of the first head layer saves about 1 µs a call** on both SIMD paths, so it is kept.
 - **On t0database the paths run one after another on each position,** each with its own evaluators: the later ones may find more of the position's data in the CPU's caches. The random games' figures run each path over every position in turn and do not have this bias.
 - **The times are not NM6's.**
+
+## 18. What an evaluation costs, and the attack channel's share: NM6 at G1b (2026-12-03)
+
+Spec §8.5 has G1b record microseconds an evaluation by bucket, and NM6 the attack channel's cost with attacks alone and with defences. `fractal-evalcost` (`docs/gates/G1b-cost.md`) times the evaluator of entries 16 and 17 over every t0database turn start in Phase 0's buckets, under three relation scopes: none, attacks alone (arm NX4's inputs) and attacks and defences (v1's).
+
+- **Machine:** the desktop of entry 1, quiet: nothing else of this project running; the counter read 6.6% busy just before the runs and 1.8% just after. One thread, pinned to logical processor 2, priority above normal.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked; the kernel files with their own flags (entry 17).
+- **Engine:** the commit that adds this entry; no copied file differs from `ad4d0ba`'s.
+- **Records:** the relabelled ones (entry 10): 733 records, 23,308 distinct turn starts, in record order. No position has 200 boards or more.
+- **Net:** the test net of seed 1. Its weights are random; the time does not depend on them.
+- **Commands:**
+
+  ```
+  fractal-evalcost --records build/t0db --passes 9                    (three times)
+  fractal-evalcost --records build/t0db --passes 9 --cache 131072
+  fractal-evalcost --records build/t0db --passes 9 --path avx2
+  fractal-evalcost --records build/t0db --passes 9 --path scalar
+  ```
+
+- **What is timed.** Each figure is the median of nine passes over a bucket, in nanoseconds a position. *As met:* a fresh evaluator carried through the bucket's positions in record order, which is how a search moving along lines meets boards; its cache holds 16,384 records. *Warm:* the same evaluator over the same positions again. *The scan:* `relation_facts` alone. *From scratch:* `fractal::evaluate`, which rebuilds every board. The evaluator's totals are taken with its timers off, and the stages in passes of their own with them on.
+
+### An evaluation, on the AVX-512 path
+
+Nanoseconds a position, as met. The three runs' medians are within 0.5% of each other in the first two buckets and 0.6% in the third; the first run's are given, with the lowest and highest of the three in brackets for v1's reading.
+
+| Boards | Turn starts | No relations | Attacks alone | Attacks and defences | From scratch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Under 50 | 19,927 | 1,754 | 5,957 | 11,069 (11,024-11,069) | 68,922 |
+| 50-99 | 3,192 | 3,155 | 11,172 | 20,469 (20,429-20,469) | 107,597 |
+| 100-199 | 189 | 4,128 | 16,784 | 32,217 (32,024-32,217) | 169,787 |
+
+### The attack channel
+
+What reading relations adds to an evaluation with none, as met:
+
+| Boards | Attacks alone | Attacks and defences | The channel's share of v1's evaluation |
+| --- | ---: | ---: | ---: |
+| Under 50 | 4,203 | 9,315 | 84% |
+| 50-99 | 8,017 | 17,314 | 85% |
+| 100-199 | 12,656 | 28,089 | 87% |
+
+The scan alone, `relation_facts`, and what it returns a position:
+
+| Boards | Attacks alone | Attacks and defences | Attacks | Defences onto heads | Defences onto history | Movegen calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Under 50 | 3,609 | 5,406 | 13.4 | 58.3 | 70.2 | 2.82 |
+| 50-99 | 6,891 | 10,334 | 30.3 | 107.3 | 136.2 | 5.66 |
+| 100-199 | 10,965 | 16,939 | 42.9 | 199.3 | 226.2 | 10.71 |
+
+### Where v1's evaluation spends its time
+
+Under 50 boards, as met, timers on, AVX-512:
+
+| | In all | Reading the facts | Records | Rows leaving the board | Pooling and the head |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No relations | 1,859 | 61 | 747 | 92 | 931 |
+| Attacks alone | 6,044 | 3,897 | 771 | 361 | 977 |
+| Attacks and defences | 11,160 | 6,093 | 2,265 | 1,783 | 1,000 |
+
+At 50 to 99 boards the full reading's stages are 20,513 in all: 11,610, 3,102, 4,298 and 1,501. At 100 to 199: 32,233 in all: 19,201, 3,933, 7,063 and 2,040.
+
+### The cache, and the other paths
+
+Attacks and defences, nanoseconds a position:
+
+| Boards | As met, 16,384 entries | Warm, 16,384 | Warm, 131,072 | Hits as met | AVX2, as met | Scalar, as met |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Under 50 | 11,069 | 10,587 | 9,035 | 82.9% | 11,349 | 30,516 |
+| 50-99 | 20,469 | 17,864 | 17,624 | 82.1% | 21,001 | 47,025 |
+| 100-199 | 32,217 | 28,346 | 28,256 | 85.0% | 32,622 | 66,458 |
+
+- **An evaluation under 50 boards takes 11.1 µs,** where 85% of human turn starts fall, and 1.75 µs with no relations.
+- **The attack channel is 84% of it:** 9.3 µs with defences and 4.2 µs with attacks alone. Defences cost 5.1 µs of that, more than the attacks do.
+- **More than half of the evaluation is reading the facts through movegen:** 6.1 µs of 11.2. The move generator is asked 2.8 times a position, and builds a passed multiverse for 1.1 colours.
+- **Asking movegen for defence records costs 1.8 µs** of the scan. The rest of what defences cost is in the rows: 1.5 µs in records, for the on-board sums of boards the cache does not hold, and 1.4 µs in the rows leaving the board.
+- **The under-50 bucket is not warm at 16,384 entries:** its second pass hits 87.0%, because the bucket's 19,927 positions hold more boards than the cache does. At 131,072 entries it hits 99.9% and takes 9.0 µs, so a miss costs about 2 µs in all.
+- **AVX2 is within 3% of AVX-512,** and the scalar path takes 2.8 times as long under 50 boards: pooling and the head are 14.5 µs there against 1.0.
+- **For scale:** the turn generator's eight-turn node under 50 boards takes 21,959 ns on the records of entries 1 to 9 (entry 9). How the two add up in a search is NN12's question, measured at G1c.

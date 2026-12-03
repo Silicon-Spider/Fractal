@@ -44,6 +44,15 @@
 // per-board record; here it comes from the facts read at every call instead, so no record
 // holds it (a ruling).
 //
+// The relation scope (relations.hpp, RelationScope; spec 8.5, NM6, arm NX4). The inputs
+// that read their facts themselves read them under a scope, the full reading by default.
+// Under ATTACKS ALONE a head's relation rows are those of its attack facts alone, and the
+// royal flags are the full reading's: they are read from attacks, which are the same.
+// Under NONE there are no facts: every head's relation rows are empty, so its relation
+// part is clip(relation bias >> relation shift), and BOTH ROYAL FLAGS ARE FALSE. Nothing is
+// scanned, so they say nothing: a search that evaluates with no relations must ask the
+// rules engine for check status itself. The arithmetic is the same under every scope.
+//
 // The evaluation (8, 8.4; evaluate). Every number is an integer. A right shift rounds
 // toward minus infinity; CLIP is a clamp to 0..127; WRAPPING arithmetic keeps the low 16
 // bits as a two's-complement value.
@@ -155,8 +164,9 @@ struct InputScratch {
   RelationScratch relations;
 };
 
-/// The same, reading the facts itself.
-void eval_inputs(const t5d::GameState& s, EvalInputs& out, InputScratch& scratch);
+/// The same, reading the facts itself under `scope` (header comment, "The relation scope").
+void eval_inputs(const t5d::GameState& s, EvalInputs& out, InputScratch& scratch,
+                 RelationScope scope = RelationScope::AttacksAndDefences);
 
 // ==== B. The evaluation ===========================================================
 
@@ -193,7 +203,8 @@ struct Evaluation {
   std::array<std::uint8_t, kHidden1> hidden1{};
   std::array<std::uint8_t, kHidden2> hidden2{};
   EvalCounters counters;
-  /// The inputs' royal_attacked, by colour: White, then Black. Not read by the net.
+  /// The inputs' royal_attacked, by colour: White, then Black. Not read by the net. Both
+  /// false when the relations were not read (header comment, "The relation scope").
   std::array<bool, 2> royal_attacked{};
 };
 
@@ -217,8 +228,8 @@ std::array<std::int16_t, kRelationWidth> relation_accumulator(const Net& net, st
 /// not one of each group, a count class out of range, more head boards than kMaxHeadBoards.
 Evaluation evaluate(const Net& net, const EvalInputs& inputs);
 
-/// The evaluation of a turn start: its inputs, then evaluate.
-Evaluation evaluate(const Net& net, const t5d::GameState& s);
+/// The evaluation of a turn start: its inputs read under `scope`, then evaluate.
+Evaluation evaluate(const Net& net, const t5d::GameState& s, RelationScope scope = RelationScope::AttacksAndDefences);
 
 }  // namespace fractal
 

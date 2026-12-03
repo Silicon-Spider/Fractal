@@ -46,6 +46,18 @@
 // is empty on the real board, a move or relation from another board than the one read,
 // an odd half-turn difference, ...) throws std::logic_error naming it. Nothing is
 // skipped silently.
+//
+// THE SCOPE (RelationScope; spec 8.5 and NM6, which measure the channel with attacks alone
+// and with defences, and arm NX4, which drops defences). A reading is made under one:
+//  - ATTACKS AND DEFENCES, the default everywhere: the reading above, whole.
+//  - ATTACKS ALONE: the same heads read on the same multiverses, but movegen is asked for
+//    no geometric relation, so it returns no defence record. The facts are exactly the
+//    attacks of the full reading, in the same order: movegen's moves do not depend on what
+//    relations it is asked for (tests/test_relations.cpp holds both).
+//  - NONE: no reading. Movegen is not called, no passed multiverse is built, and there are
+//    no facts.
+// The scratch counts what each reading asks of movegen (MovegenCounts), so that the work
+// a scope saves, which its facts alone do not show, can be read.
 
 #ifndef FRACTAL_RELATIONS_HPP
 #define FRACTAL_RELATIONS_HPP
@@ -106,26 +118,63 @@ constexpr bool is_input(const RelationFact& fact) noexcept {
   return !fact.defence() || fact.victim_on_head;
 }
 
-/// Working memory reused across calls.
+/// Which relations a reading asks movegen for (header comment, "The scope").
+enum class RelationScope : std::uint8_t {
+  AttacksAndDefences = 0,  // the whole reading: the default
+  AttacksAlone = 1,        // no defence record asked for: the full reading's attacks
+  None = 2,                // movegen not called: no facts
+};
+
+/// "attacks and defences", "attacks alone", "none"; "unknown" for any other value.
+const char* scope_name(RelationScope scope) noexcept;
+
+/// What readings have asked of movegen. relation_facts adds to its scratch's counts at
+/// every call and never resets them.
+struct MovegenCounts {
+  /// Calls of relation_facts.
+  std::uint64_t readings = 0;
+  /// Head readings: calls of append_moves_of, one per colour and head holding its pieces.
+  std::uint64_t calls = 0;
+  /// Of those calls, the ones that asked for defence records.
+  std::uint64_t defence_requests = 0;
+  /// Defence records movegen returned.
+  std::uint64_t defence_records = 0;
+  /// Passed multiverses built: at most one per colour and reading.
+  std::uint64_t passed_multiverses = 0;
+
+  void add(const MovegenCounts& other) noexcept {
+    readings += other.readings;
+    calls += other.calls;
+    defence_requests += other.defence_requests;
+    defence_records += other.defence_records;
+    passed_multiverses += other.passed_multiverses;
+  }
+  friend constexpr bool operator==(const MovegenCounts&, const MovegenCounts&) noexcept = default;
+};
+
+/// Working memory reused across calls, and what the calls asked of movegen.
 struct RelationScratch {
   t5d::MoveList moves;
   t5d::RelationList geo;
+  MovegenCounts counts;
 };
 
 /// Every relation of the turn start of `mover` in `real` under `rules`, inputs and
-/// history defences alike. Clears `out`, then appends in this fixed order: White's, then
-/// Black's; within a colour by ascending timeline of the attacker's head; within a head,
-/// the attacks in movegen's order, then the defences in movegen's order.
-/// `inactive_timelines` (ascending) is what Q20's alternative reads (a GameState's
-/// inactive_timelines()). Throws std::logic_error where movegen breaks its contract.
+/// history defences alike, as `scope` asks (header comment). Clears `out`, then appends in
+/// this fixed order: White's, then Black's; within a colour by ascending timeline of the
+/// attacker's head; within a head, the attacks in movegen's order, then the defences in
+/// movegen's order. `inactive_timelines` (ascending) is what Q20's alternative reads (a
+/// GameState's inactive_timelines()). Adds to scratch.counts. Throws std::logic_error
+/// where movegen breaks its contract, and std::invalid_argument for a scope that is none
+/// of the three.
 void relation_facts(const t5d::Multiverse& real, const t5d::RuleOptions& rules, t5d::Colour mover,
                     std::span<const int> inactive_timelines, std::vector<RelationFact>& out,
-                    RelationScratch& scratch);
+                    RelationScratch& scratch, RelationScope scope = RelationScope::AttacksAndDefences);
 
 /// The same for a turn start held as a GameState: its multiverse, rules, player to move
 /// and inactive timelines.
 void relation_facts(const t5d::GameState& turn_start, std::vector<RelationFact>& out,
-                    RelationScratch& scratch);
+                    RelationScratch& scratch, RelationScope scope = RelationScope::AttacksAndDefences);
 
 namespace detail {
 

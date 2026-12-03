@@ -251,8 +251,8 @@ std::array<bool, 2> royals_attacked(std::span<const RelationFact> facts) noexcep
   return attacked;
 }
 
-void eval_inputs(const t5d::GameState& s, EvalInputs& out, InputScratch& scratch) {
-  relation_facts(s, scratch.facts, scratch.relations);
+void eval_inputs(const t5d::GameState& s, EvalInputs& out, InputScratch& scratch, RelationScope scope) {
+  relation_facts(s, scratch.facts, scratch.relations, scope);
   eval_inputs(s, scratch.facts, out);
 }
 
@@ -372,11 +372,11 @@ Evaluation evaluate(const Net& net, const EvalInputs& in) {
   return e;
 }
 
-Evaluation evaluate(const Net& net, const t5d::GameState& s) {
+Evaluation evaluate(const Net& net, const t5d::GameState& s, RelationScope scope) {
   require_validated(net);
   EvalInputs in;
   InputScratch scratch;
-  eval_inputs(s, in, scratch);
+  eval_inputs(s, in, scratch, scope);
   return evaluate(net, in);
 }
 
