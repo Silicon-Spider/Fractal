@@ -1009,3 +1009,71 @@ Attacks and defences, nanoseconds a position:
 - **The under-50 bucket is not warm at 16,384 entries:** its second pass hits 87.0%, because the bucket's 19,927 positions hold more boards than the cache does. At 131,072 entries it hits 99.9% and takes 9.0 µs, so a miss costs about 2 µs in all.
 - **AVX2 is within 3% of AVX-512,** and the scalar path takes 2.8 times as long under 50 boards: pooling and the head are 14.5 µs there against 1.0.
 - **For scale:** the turn generator's eight-turn node under 50 boards takes 21,959 ns on the records of entries 1 to 9 (entry 9). How the two add up in a search is NN12's question, measured at G1c.
+
+## 19. The base search on every t0database turn start, and what a generator spends in its trees (2026-12-04)
+
+Spec §5.4 has the generator's budget "sized at G1 from positions in Fractal's own search trees". `fractal-searchcheck` (`docs/gates/G1c-base-search.md`) runs the base search of step 8 on every distinct t0database turn start, holds each search to the rules engine, and records what each generator the search built spent. This entry is the first data for that sizing. It does not size the budgets: the trees are two turns deep and 1,000 nodes at most.
+
+- **Machine:** the desktop of entry 1, nothing else of this project running. One thread, not pinned, normal priority. The times are for scale.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked; the kernel files with their own flags (entry 17).
+- **Engine:** the commit that adds this entry; no copied file differs from `ad4d0ba`'s.
+- **Records:** the relabelled ones (entry 10): 733 records, 23,308 distinct turn starts, in record order. No position has 200 boards or more.
+- **Search:** depth 2, a limit of 1,000 nodes a search, the evaluator on the AVX-512 path with 4,096 cache entries. A generator may spend 100,000 nodes on top of its position's move count and hold 100,000 positions; the detector 100,000 nodes and 100,000 positions.
+- **Commands:**
+
+  ```
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net bootstrap
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net test:1
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net test:1 --limit off --stride 4
+  ```
+
+- **Every run found nothing:** each root turn replays as a legal turn, a turn is returned exactly where the detector finds one, and each proven mate is a checkmate by the detector. Every tenth position is searched twice and gave the same result, line and counters.
+
+### The three runs
+
+| | Bootstrap net, limit on | Test net 1, limit on | Test net 1, limit off, every fourth |
+| --- | ---: | ---: | ---: |
+| Positions | 23,308 | 23,308 | 5,827 |
+| Search nodes | 11,800,086 | 19,122,678 | 5,346,917 |
+| Leaves | 10,691,483 | 18,492,578 | 5,281,149 |
+| Generators built | 1,108,603 | 630,100 | 65,768 |
+| Generators exhausted | 55,825 | 55,608 | 12,436 |
+| Generators stopped, all by nodes | 43 | 60 | 0 |
+| Generators that threw | 0 | 0 | 0 |
+| Generator nodes spent | 169,917,794 | 167,422,850 | 37,606,327 |
+| Turns pulled | 11,786,028 | 19,119,594 | 5,346,235 |
+| Cut-offs | 1,023,973 | 511,719 | 43,073 |
+| Candidate stops | 15,354 | 31,789 | 0 |
+| Widenings | 2,734 | 2,348 | 0 |
+| Verdicts: mated, stalemate | 21,543, 45 | 23,866, 13 | 5,689, 0 |
+| Detector calls, stopped | 39, 1 | 59, 1 | 0 |
+| Witnesses searched | 38 | 58 | 0 |
+| Unproven evaluations | 1 | 1 | 0 |
+| Proven losses at distance 0 | 611 | 611 | 154 |
+| Proven wins at distance 1 | 434 | 388 | 61 |
+| Root turn: best searched, first pulled, none | 18,992, 3,704, 612 | 19,246, 3,450, 612 | 3,304, 2,369, 154 |
+| Searches the node limit stopped | 6,952 | 15,671 | 5,145 |
+| Checksum | 5524131176771300913 | 7794781173325365430 | 7277671440006013630 |
+| Search seconds | 315.2 | 460.2 | 121.4 |
+| Nodes a second | 37,435 | 41,552 | 44,038 |
+
+Nodes a second by boards on the position: under 50, 41,201, 44,492 and 45,526; 50 to 99, 27,493, 29,845 and 37,521; 100 to 199, 27,760, 27,917 and 26,833.
+
+### A generator, in these trees
+
+| | Bootstrap net, limit on | Test net 1, limit on | Test net 1, limit off |
+| --- | --- | --- | --- |
+| Nodes spent: median, 90%, 99%, 99.9%, most | 68, 195, 1,713, 8,333, 100,684 | 78, 398, 3,630, 10,153, 100,739 | 106, 752, 6,398, 14,539, 95,140 |
+| Positions held: median, 90%, 99%, 99.9%, most | 0, 1, 257, 998, 999 | 1, 60, 581, 998, 999 | 1, 111, 998, 998, 999 |
+| Bytes a position held, where 100 or more were held: median, 99%, most | 2,873, 8,337, 15,905 | 2,935, 6,348, 14,058 | 2,677, 6,790, 12,183 |
+
+The detector on each of the 23,308 positions, with 10,000,000 nodes allowed: 40 nodes at the median, 96 at the 90th percentile, 227 at the 99th, 412 at the 99.9th, 1,394 at most; 8 positions held at most.
+
+- **The node budget is far above the usual spend and still binds.** 100,000 is twelve times the bootstrap run's 99.9th percentile, and 43 generators in 1,108,603 reached it. The most one spent is the budget plus its move count.
+- **The detector covers almost every stop.** It supplied a turn on 38 of 39 calls, and on 58 of 59. Once in each run it stopped too, below the root, and the node took its unproven evaluation.
+- **Positions held is capped by the node limit here,** not by the position: a generator keeps each successor it emits, and no node pulled more than 999 turns. The bytes a position costs are the figure to carry forward: 100,000 positions at the most seen, 15.9 KB, are 1.6 GB, under the copied ceiling of 2 GiB.
+- **The memory ceiling and the positions budget never bound.**
+- **The bytes are the engine's estimate and are not reproducible:** it counts tables lent from a per-thread pool that earlier searches have grown. They are printed and never compared.
+- **With the bootstrap net the search cuts off twice as often** as with random weights (1,023,973 cut-offs against 511,719) and so enters fewer nodes on the same positions.
+- **3,704 of 23,308 depth-2 searches did not finish one root turn in 1,000 nodes.** The base search has no table, no hint and no pruning. This is the figure the later pieces move.
+- **Sizing is owed** before G1c closes, from deeper trees with the whole search.

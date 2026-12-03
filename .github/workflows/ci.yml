@@ -71,11 +71,17 @@ jobs:
         run: $PY tools/check_provenance.py
       - name: Spec and register agree
         run: $PY tools/check_docs.py
+      - name: The search calls neither per-move exact legality nor the unbudgeted verdicts (spec 6.3, NF13)
+        run: |
+          $PY tools/check_search_calls.py
+          $PY -m unittest tools/tests/test_check_search_calls.py
       - name: Legality by second routes, and the generator's allocation ceilings, on every t0database turn start
         run: |
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
@@ -151,11 +157,17 @@ jobs:
         run: $PY tools/check_provenance.py
       - name: Spec and register agree
         run: $PY tools/check_docs.py
+      - name: The search calls neither per-move exact legality nor the unbudgeted verdicts (spec 6.3, NF13)
+        run: |
+          $PY tools/check_search_calls.py
+          $PY -m unittest tools/tests/test_check_search_calls.py
       - name: Legality by second routes, and the generator's allocation ceilings, on every t0database turn start
         run: |
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
@@ -217,6 +229,8 @@ jobs:
         run: |
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-relhist --records build/t0db --check-source
+      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1
 
   sanitise-address-undefined:
     # NM17 (spec 12.1) and spec 8.4 ("no signed overflow: CI builds the scalar path with the

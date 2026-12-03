@@ -15,6 +15,7 @@
 #   fractal-relhist  attack-distance and placement histograms over t0database
 #   fractal-net      writes the bootstrap and test nets to net files, and inspects a net file
 #   fractal-evalcost what an evaluation costs by bucket, and the attack channel's share (NM6)
+#   fractal-searchcheck the search held to the rules engine on every t0database turn start
 #
 # Configure into build/engine: the harness runs ./build/engine/t5d-gate.
 #   cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -243,6 +244,10 @@ target_compile_definitions(t5d-tests PRIVATE
 #   kernels    the integer pipeline's kernels (spec 8.4, NM4): the scalar path, and the SIMD
 #              paths of the target - AVX2 and AVX-512 on x86-64, NEON on AArch64 - chosen at
 #              run time (include/fractal/kernels.hpp)
+#   search     the base of the search (spec 5.3-5.5, 6.1, 6.3): option scores, the candidate
+#              set, the budget rule, alpha-beta over whole turns with the proof rules
+#              (include/fractal/search.hpp); tools/check_search_calls.py holds its sources to
+#              the calls the search may not make
 #
 # Each SIMD path is a file of its own, and only that file is compiled with its instruction
 # set: kernels_avx2.cpp with -mavx2, kernels_avx512.cpp with -mavx512f -mavx512bw. Those
@@ -273,7 +278,8 @@ add_library(fractal_core STATIC
   ${FRACTAL_KERNEL_SOURCES}
   src/net.cpp
   src/net_file.cpp
-  src/relations.cpp)
+  src/relations.cpp
+  src/search.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fractal_core PUBLIC t5d_core)
 if(FRACTAL_KERNEL_DEFINE)
@@ -288,7 +294,9 @@ endif()
 # test_net_file of Fractal's own (which share the random games and the colour swap of
 # tests/relation_games.hpp, and the last three the hand-built positions of
 # tests/eval_positions.hpp). test_symmetry holds the copied rules engine to the colour swap
-# and the file mirror (spec 12.1, NM18). A second runner, so the copied suite stays exactly
+# and the file mirror (spec 12.1, NM18). test_search_base holds the base of the search to plain
+# minimax on tiny multiverses (NM15) and to the proof rules (spec 5.3-5.5, 6.3); it shares the
+# hand-built checkmate and stalemate of tests/mate_positions.hpp with test_symmetry. A second runner, so the copied suite stays exactly
 # the copied suite. test_net_file replaces the program's global operator new and delete with
 # malloc and free, to watch allocations (its header comment).
 #
@@ -308,6 +316,7 @@ add_executable(fractal-tests
   tests/test_net_file.cpp
   tests/test_pool.cpp
   tests/test_relations.cpp
+  tests/test_search_base.cpp
   tests/test_small_words.cpp
   tests/test_symmetry.cpp
   tests/test_turn_state.cpp
@@ -351,6 +360,11 @@ target_compile_definitions(fractal-evalcost PRIVATE
   "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
   "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
 
+# Spec 5.4, 6.3 (NA6, NA9), NM16: the search on every t0database turn start under a node limit,
+# held to the rules engine, with what its generators spent.
+add_executable(fractal-searchcheck tools/bench/fractal_searchcheck.cpp)
+target_link_libraries(fractal-searchcheck PRIVATE fractal_core t5d_core)
+
 # ---- MinGW: no dependence on the toolchain's runtime DLLs ---------------------------
 #
 # With MSYS2's MinGW-w64 g++, libstdc++, libgcc and winpthreads are DLLs of the
@@ -358,7 +372,7 @@ target_compile_definitions(fractal-evalcost PRIVATE
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost)
+  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
