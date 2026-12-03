@@ -1282,6 +1282,102 @@ TEST(evaluator_nm4_one_checksum_per_net_on_every_path) {
   CHECK(!supported_paths().empty());
 }
 
+TEST(evaluator_nm4_every_set_up_the_engine_has) {
+  // NM4 asks for a position set "covering every variant". The pinned set of the case above
+  // holds nine of the engine's set-ups. Here, every one the engine has (t5d::variants()):
+  // the start and the turn starts of one short seeded game of each, under the default
+  // rules. On each position every supported path's evaluator equals the evaluation from
+  // scratch in every field, counters too, with the bootstrap net and both test nets; and the
+  // position and its colour swap score the same. And one checksum a net over all of these
+  // positions in order (FNV-1a over score, output, material term and stack, as the case
+  // above), the same on every path and equal to the pins below, so that a build on another
+  // target is held to the same numbers. The pins were recorded from this implementation on
+  // 4 December 2026 (docs/gates/G1b.md, ruling 9); they stand apart from the pinned set's
+  // three, which the net file's guard reads.
+  const std::array<std::uint64_t, 3> every_set_up_pins = {14526129453069932623ull, 5813552660486135477ull,
+                                                          1845451623571133724ull};
+  std::array<std::array<fractal_test::Fnv, 3>, 4> sums{};  // by path, then net
+  std::size_t set_ups = 0;
+  std::size_t positions = 0;
+  std::size_t evaluated = 0;
+  std::string names;
+  for (const Variant& v : t5d::variants()) {
+    t5d::synthetic::Spec spec;
+    spec.variant = std::string(v.name);
+    spec.seed = 9700 + 41 * static_cast<std::uint64_t>(set_ups);
+    spec.target_active = 1 + static_cast<int>(set_ups % 3);
+    spec.branch_percent = 30;
+    spec.active_branches_only = set_ups % 2 == 0;
+    // Sixteen boards past the set-up's own: some set-ups start with more than twenty.
+    spec.target_boards = static_cast<int>(t5d::variant_start(v).multiverse().board_count()) + 16;
+    spec.max_actions = 200;
+    const t5d::synthetic::Game game = t5d::synthetic::play_until_reached(spec, 4);
+    std::vector<GameState> turn_starts;
+    GameState s = game.start;
+    turn_starts.push_back(s);
+    for (const std::vector<Move>& action : game.actions) {
+      for (const Move& m : action) s.apply(m);
+      s.submit(CheckRuling::none());
+      turn_starts.push_back(s);
+    }
+    // The copied random player gives up at the start of some set-ups (it cannot finish an
+    // action on their two present boards). There, play on with the turn generator's own
+    // first legal turn, so that no set-up is covered by its start alone.
+    bool generated = false;
+    while (turn_starts.size() < 7) {
+      const OrderScorer scorer;
+      TurnGenerator gen(turn_starts.back(), scorer, TurnUnit::Successors, SearchBudget::nodes(kGeneratorNodes));
+      std::optional<GeneratedTurn> turn = gen.next();
+      if (!turn) break;
+      turn_starts.push_back(turn->result);
+      generated = true;
+    }
+    CHECK_EQ(std::string(v.name) + (turn_starts.size() >= 7 ? ": played" : ": only " + std::to_string(turn_starts.size()) + " turn starts"),
+             std::string(v.name) + ": played");
+    std::vector<GameState> swapped;
+    for (const GameState& t : turn_starts) swapped.push_back(fractal_test::colour_swapped(t));
+    for (const fractal::Path path : supported_paths()) {
+      for (std::size_t k = 0; k < 3; ++k) {
+        Evaluator ev(*nets()[k], kLarge, on(path, true));
+        fractal_test::Fnv& sum = sums[static_cast<std::size_t>(path)][k];
+        for (std::size_t i = 0; i < turn_starts.size(); ++i) {
+          const std::string where = std::string(v.name) + ", turn start " + std::to_string(i) + ", " +
+                                    fractal::path_name(path) + ", " + net_name(k);
+          expect_reference(ev, turn_starts[i], where);
+          const Evaluation a = ev.evaluate(turn_starts[i]);
+          sum.feed(a.score);
+          sum.feed(a.output);
+          sum.feed(a.material);
+          sum.feed(a.stack);
+          const Evaluation b = ev.evaluate(swapped[i]);
+          if (a.score != b.score || a.head_input != b.head_input) {
+            t5d_test::record_failure(__FILE__, __LINE__, where + ": its colour swap scores " + std::to_string(b.score) +
+                                                             " against " + std::to_string(a.score));
+          }
+          ++evaluated;
+        }
+      }
+    }
+    positions += turn_starts.size();
+    names += (set_ups == 0 ? "" : "; ") + std::string(v.name) + " " + std::to_string(turn_starts.size()) +
+             (generated ? " (played on by the generator)" : "");
+    ++set_ups;
+  }
+  CHECK_EQ(set_ups, std::size_t{16});
+  std::string line = "NM4, every set-up: checksums";
+  for (const fractal::Path path : supported_paths()) {
+    line += std::string(" | ") + fractal::path_name(path) + ":";
+    for (std::size_t k = 0; k < 3; ++k) {
+      const std::uint64_t got = sums[static_cast<std::size_t>(path)][k].h;
+      line += " " + std::to_string(got);
+      CHECK_EQ(std::string(fractal::path_name(path)) + ", " + net_name(k) + ": " + std::to_string(got),
+               std::string(fractal::path_name(path)) + ", " + net_name(k) + ": " + std::to_string(every_set_up_pins[k]));
+    }
+  }
+  std::printf("NM4, every set-up the engine has: %zu set-ups, %zu turn starts, %zu evaluations held to the reference on paths %s\n  (%s)\n%s\n",
+              set_ups, positions, evaluated, path_names().c_str(), names.c_str(), line.c_str());
+}
+
 // ==== 9c. the relation scopes (spec 8.5, NM6; arm NX4) =============================================
 //
 // The full reading is every case above. Here, each in a case of its own: an evaluator made
