@@ -7,8 +7,8 @@
 // 14.2, its second part, and step 6. The evaluation that runs a net is fractal/eval.hpp.
 //
 // New code written for Fractal, from the spec's text and ordinary integer arithmetic. No
-// floating point anywhere. No net file: nothing here reads, writes or hashes one; a net
-// lives in memory only.
+// floating point anywhere. No net file: nothing here reads, writes or hashes one; the net
+// file is fractal/net_file.hpp.
 //
 // THE NET, in this file's words, with the spec's sections. Every table is the same in
 // both views; the feature indices are features.hpp's.

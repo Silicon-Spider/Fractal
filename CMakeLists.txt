@@ -13,6 +13,7 @@
 #   fractal-bench    Phase 0 baseline speeds (docs/MEASUREMENTS.md)
 #   fractal-legality where the time of legality goes, and its answers by second routes
 #   fractal-relhist  attack-distance and placement histograms over t0database
+#   fractal-net      writes the bootstrap and test nets to net files, and inspects a net file
 #
 # Configure into build/engine: the harness runs ./build/engine/t5d-gate.
 #   cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -201,12 +202,14 @@ target_compile_definitions(t5d-tests PRIVATE
 #   eval       a position's inputs and the scalar integer evaluation from scratch (spec 8)
 #   evaluator  the same evaluation through per-board records built from the lineage parent
 #              and kept in a bounded content cache (spec 8.2, 8.3)
+#   net_file   the net file (spec 10, NL5): the format, its hashes, writing and reading
 
 add_library(fractal_core STATIC
   src/eval.cpp
   src/evaluator.cpp
   src/features.cpp
   src/net.cpp
+  src/net_file.cpp
   src/relations.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fractal_core PUBLIC t5d_core)
@@ -215,10 +218,12 @@ target_link_libraries(fractal_core PUBLIC t5d_core)
 #
 # The copied runner and framework (engine/tests/test_main.cpp, test_framework.hpp),
 # unchanged, with test sources written for Fractal in tests/: tests of the copied code,
-# and test_relations, test_features, test_eval and test_evaluator of Fractal's own (which
-# share the random games and the colour swap of tests/relation_games.hpp, and the last two
-# the hand-built positions of tests/eval_positions.hpp). A second runner, so the copied
-# suite stays exactly the copied suite.
+# and test_relations, test_features, test_eval, test_evaluator and test_net_file of
+# Fractal's own (which share the random games and the colour swap of
+# tests/relation_games.hpp, and the last three the hand-built positions of
+# tests/eval_positions.hpp). A second runner, so the copied suite stays exactly the copied
+# suite. test_net_file replaces the program's global operator new and delete with malloc
+# and free, to watch allocations (its header comment).
 #
 # test_capi_game and test_turn_state cover the copied-code cases of the two copied
 # test files of those names, which cannot be built (above). They need the C API's
@@ -232,6 +237,7 @@ add_executable(fractal-tests
   tests/test_features.cpp
   tests/test_inline_vector.cpp
   tests/test_legality.cpp
+  tests/test_net_file.cpp
   tests/test_pool.cpp
   tests/test_relations.cpp
   tests/test_small_words.cpp
@@ -257,6 +263,9 @@ add_executable(fractal-relhist tools/relhist/fractal_relhist.cpp)
 # --check-source holds its reading equal to the library's (fractal_core, relations).
 target_link_libraries(fractal-relhist PRIVATE fractal_core t5d_core)
 
+add_executable(fractal-net tools/net/fractal_net.cpp)
+target_link_libraries(fractal-net PRIVATE fractal_core t5d_core)
+
 add_executable(fractal-legality tools/bench/fractal_legality.cpp)
 target_link_libraries(fractal-legality PRIVATE t5d_core)
 target_compile_definitions(fractal-legality PRIVATE
@@ -271,7 +280,7 @@ target_compile_definitions(fractal-legality PRIVATE
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-legality)
+  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
