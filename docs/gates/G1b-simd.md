@@ -2,13 +2,13 @@
 
 The last part of step 5 of spec §14.2: the integer pipeline of §8.4 on scalar, AVX2, AVX-512 and NEON paths, each bit-identical to the evaluation from scratch (NM4). It is on `phase-1b-net`, after the net file (`docs/gates/G1b-net-file.md`), under the same conditions as the parts before it: no copied file is changed, nothing rests on an open ruling of G1a's, and nothing trains.
 
-**Result.** Three paths are built and tested here and are bit-identical; the fourth, NEON, is written and is first compiled and run by CI.
+**Result.** All four paths are built and bit-identical: scalar, AVX2 and AVX-512 on the desktop and on CI's x86 runners, NEON on CI's ARM runner.
 
 - **Scalar, AVX2 and AVX-512 give one checksum a net** over the position set, the evaluation tests' pins, and equal the reference on every t0database turn start, 23,308 of them, with both nets.
 - **The evaluator takes about 21 µs a position** on the random games on either SIMD path, against 43 on the scalar path and 111 from scratch. Pooling and the head go from 16 µs to 1.3.
 - **What is left is the relation scan:** 13 µs reading the facts through movegen and 6.5 finding the rows that leave each board. Neither is arithmetic a kernel can take.
 - **13 kernel cases and three new evaluator cases** pass. 53 planted faults, 27 in the AVX2 kernels and 26 in the AVX-512 ones, each fail a case that is not a pin.
-- **NEON has not run yet.** There is no ARM compiler or emulator on the desktop. A new CI job on an ARM runner builds it and holds it to the same checks; its first result is in "NEON", below.
+- **NEON built and passed at its first run,** on CI's ARM runner: the same checksums as every other path, and no t0database turn start differing. The copied rules engine's own suite passes there too, its first run on ARM.
 
 ## What it is
 
@@ -123,7 +123,19 @@ Nine of the 53 are caught by the kernel cases alone: the saturating adds, the wr
 - **CI's new job, `linux arm64 (gcc)`,** on GitHub's `ubuntu-24.04-arm` runner, builds everything with warnings as errors and then runs: the paths and NM4's checksums, printed; the copied suite with its inventory; Fractal's suite with its inventory, which holds every NEON kernel to the scalar one and the NEON evaluator to the reference; and the cross-check on every t0database turn start.
 - **It is also the first build of the copied rules engine on ARM.** Nothing copied was changed for it.
 
-**The first run.** NEON-RESULT
+**The first run** (CI run 47083587362 on `479eef2`, job `linux arm64 (gcc)`, g++ 13.3.0 on aarch64): it built with warnings as errors and every step passed.
+
+| Step | What it printed |
+| --- | --- |
+| The paths | "compiled scalar neon; supported here scalar neon; best neon; default neon" |
+| NM4 | 8271279728929755492, 7171407181150327557 and 2767655654371349052 on the scalar path and on NEON: the same three as on x86 |
+| The copied suite | "total 366 0 3"; "inventory: 29 suites as recorded (t5d-tests.tsv)" |
+| Fractal's suite | "total 182 0 0"; "inventory: 12 suites as recorded (fractal-tests.tsv)" |
+| The cross-check on t0database | The reference's checksums 16000372583468422575 and 16538610305817644518, as on x86; "evaluator, neon path: evaluations differing from the evaluation from scratch 0" |
+
+- **The evaluation is the same bits on ARM as on x86,** from scratch and on every path, over all 23,308 turn starts.
+- **On that runner** the NEON evaluator took 46.9 µs a position for the two nets against 107.0 on its scalar path. A shared runner's clock is no measurement; it shows only that NEON is doing the work.
+- **The same run's x86 jobs** had both AVX2 and AVX-512 on their runners, with gcc and with clang, and ran every path with none differing. A runner without AVX-512 would skip that path and say so in its log.
 
 ## Checks
 
@@ -144,7 +156,7 @@ Nine of the 53 are caught by the kernel cases alone: the saturating adds, the wr
 | `fractal-relhist --records build/t0db --check-source` | "evaluator paths run: scalar avx2 avx512"; each path "evaluations differing from the evaluation from scratch 0"; the reference's checksums unchanged |
 
 - **Not run:** the nightly tier. No copied code changed.
-- **Not built here:** clang, and anything on ARM. CI's clang job is the first clang build of the SIMD files.
+- **Not built on the desktop:** clang, and anything on ARM. CI built both: its clang job and its ARM job passed on `479eef2` ("NEON", above).
 
 ## Rulings needed
 
