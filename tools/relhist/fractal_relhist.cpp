@@ -22,6 +22,17 @@
 //                       '#' starts a comment. Default: every record.
 //   --records-out FILE  one TSV row per record (every record, whatever --games says).
 //   --out FILE          the histograms, JSON.
+//   --check-source      also read every position through fractal::relation_facts (the
+//                       library form of this reading, include/fractal/relations.hpp) and
+//                       fail unless its histogram equals this tool's own, tuple by tuple;
+//                       and map every fact to its feature row in both views
+//                       (include/fractal/features.hpp), counting the facts on live rows,
+//                       on the dropped half of a symmetric pair and not inputs, and the
+//                       live rows that fire - failing if any fact lands on a dead row;
+//                       and evaluate every turn start from scratch (include/fractal/
+//                       eval.hpp) and through an Evaluator on every kernel path this
+//                       machine runs (evaluator.hpp, kernels.hpp), failing if any path's
+//                       evaluation differs from the one from scratch.
 //   --probe FILE        the reachability table, JSON (independent of --records).
 //
 // Relation semantics (also written into the output; see kSemantics): a relation
@@ -56,6 +67,11 @@
 #include <utility>
 #include <vector>
 
+#include "fractal/features.hpp"
+#include "fractal/eval.hpp"
+#include "fractal/evaluator.hpp"
+#include "fractal/net.hpp"
+#include "fractal/relations.hpp"
 #include "t5d/board.hpp"
 #include "t5d/fingerprint.hpp"
 #include "t5d/move.hpp"
@@ -542,7 +558,212 @@ struct Options {
   std::string records_out;
   std::string out;
   std::string probe;
+  bool check_source = false;
 };
+
+/// --check-source: the histogram built again from fractal::relation_facts, the library
+/// form of this tool's reading (include/fractal/relations.hpp, spec 3.3 item 4), to be
+/// held equal to the one visit() builds - tuple by tuple and count by count.
+struct SourceCheck {
+  std::map<RelKey, std::uint64_t> relations;
+  std::uint64_t total = 0;
+  std::uint64_t attacks = 0;
+  std::uint64_t inputs = 0;             // spec 7.3's "which relations"
+  std::uint64_t inputs_off_board = 0;   // of them, leaving the attacker's board
+  std::uint64_t positions_differing = 0;  // positions whose relation count differs from visit()'s
+  std::vector<fractal::RelationFact> facts;
+  fractal::RelationScratch scratch;
+  // Every fact mapped to its feature row in both views (include/fractal/features.hpp,
+  // spec 7.3), index 0 White's view and 1 Black's: on a live row, on the dropped half of
+  // a symmetric pair, not an input, or on a dead row (relation_row throws: must be 0).
+  std::array<std::uint64_t, 2> rows_live{};
+  std::array<std::uint64_t, 2> rows_halves{};
+  std::array<std::uint64_t, 2> rows_not_inputs{};
+  std::array<std::uint64_t, 2> rows_dead{};
+  std::string first_dead;
+  std::vector<bool> fired;  // per live row: fired in either view
+  double map_seconds = 0;   // the live-row map's derivation, timed at its first use
+  // Every head board's role and placement from the library (spec 7.1, 7.4), the role and
+  // who moves there held to visit()'s own reading.
+  std::uint64_t heads = 0;
+  std::uint64_t roles_differing = 0;
+  std::uint64_t playable_differing = 0;
+  std::array<std::uint64_t, 6> delta{};  // Delta t to the present: behind, 0, 1, 2, 3-4, 5+
+  // Live relations a head board and view, which spec 8.4 bounds at 250: the most seen, in
+  // all, on the board itself and leaving it, and how many board-views pass each mark.
+  std::uint64_t board_views = 0;
+  int most_live = 0;
+  int most_same_board = 0;
+  int most_across = 0;
+  std::array<std::uint64_t, 4> over{};         // more than 100, 150, 200, 250
+  std::map<int, std::array<int, 2>> per_board;  // working: timeline -> {same board, across}
+  // The evaluation from scratch (include/fractal/eval.hpp, spec 8) of every turn start,
+  // with the bootstrap net and one test net: that it runs on real play, how the positions
+  // fall into the five output stacks, and a checksum of the scores for a later path to meet.
+  std::optional<fractal::Net> bootstrap;
+  std::optional<fractal::Net> test;
+  fractal::EvalInputs eval_inputs;
+  std::array<std::uint64_t, fractal::kStacks> by_class{};
+  std::uint64_t evaluated = 0;
+  std::uint64_t relation_overflow = 0;
+  std::array<std::uint64_t, 2> clamped{};        // scores at +-32,000: bootstrap, test net
+  std::array<std::uint64_t, 2> score_hash{14695981039346656037ULL, 14695981039346656037ULL};
+  std::int64_t bootstrap_low = 0;
+  std::int64_t bootstrap_high = 0;
+  double eval_seconds = 0;  // both nets' evaluations, the inputs read once
+  // The same through board records and the content cache (include/fractal/evaluator.hpp,
+  // spec 8.2 and 8.3; NM2), on every kernel path this machine runs (include/fractal/
+  // kernels.hpp, spec 8.4; NM4): for each path, one Evaluator a net, kept across every game,
+  // each result held to the evaluation from scratch.
+  struct PathRun {
+    fractal::Path path = fractal::Path::Scalar;
+    std::array<std::optional<fractal::Evaluator>, 2> evaluators;
+    std::uint64_t differing = 0;
+    double seconds = 0;
+  };
+  std::vector<PathRun> paths;
+  std::uint64_t evaluator_differing = 0;
+};
+
+constexpr std::size_t kCheckCacheEntries = 16384;
+
+bool same_evaluation(const fractal::Evaluation& a, const fractal::Evaluation& b) {
+  return a.score == b.score && a.output == b.output && a.material == b.material &&
+         a.count_class == b.count_class && a.stack == b.stack && a.head_input == b.head_input &&
+         a.hidden1 == b.hidden1 && a.hidden2 == b.hidden2 && a.royal_attacked == b.royal_attacked;
+}
+
+void mix(std::uint64_t& h, std::uint64_t v) {
+  for (int i = 0; i < 8; ++i) {
+    h ^= (v >> (8 * i)) & 0xFFU;
+    h *= 1099511628211ULL;
+  }
+}
+
+void add_evaluation(const GameState& s, SourceCheck& check) {
+  const auto start = std::chrono::steady_clock::now();
+  double cached_seconds = 0;
+  // The facts are the ones add_from_source just read for this position.
+  fractal::eval_inputs(s, check.facts, check.eval_inputs);
+  const std::array<const fractal::Net*, 2> nets = {&*check.bootstrap, &*check.test};
+  for (std::size_t n = 0; n < nets.size(); ++n) {
+    const fractal::Evaluation e = fractal::evaluate(*nets[n], check.eval_inputs);
+    bool differs = false;
+    for (SourceCheck::PathRun& run : check.paths) {
+      const auto cached_start = std::chrono::steady_clock::now();
+      const fractal::Evaluation cached = run.evaluators[n]->evaluate(s);
+      const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - cached_start).count();
+      run.seconds += t;
+      cached_seconds += t;
+      if (!same_evaluation(e, cached)) {
+        ++run.differing;
+        differs = true;
+      }
+    }
+    if (differs) ++check.evaluator_differing;
+    mix(check.score_hash[n], static_cast<std::uint64_t>(static_cast<std::int64_t>(e.score)));
+    if (e.score == fractal::kScoreClamp || e.score == -fractal::kScoreClamp) ++check.clamped[n];
+    if (n == 0) {
+      check.bootstrap_low = std::min<std::int64_t>(check.bootstrap_low, e.score);
+      check.bootstrap_high = std::max<std::int64_t>(check.bootstrap_high, e.score);
+      ++check.by_class[static_cast<std::size_t>(e.count_class)];
+      check.relation_overflow += e.counters.relation_overflow;
+    }
+  }
+  ++check.evaluated;
+  check.eval_seconds +=
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() - cached_seconds;
+}
+
+/// visit()'s role of a head, in the library's terms.
+fractal::HeadRole tool_role(const GameState& s, int timeline, int half_turn) {
+  if (!s.active(timeline)) return fractal::HeadRole::Inactive;
+  if (to_move_at(half_turn) != s.to_move()) return fractal::HeadRole::Opponent;
+  return s.mandatory(timeline) ? fractal::HeadRole::Mandatory : fractal::HeadRole::Optional;
+}
+
+void add_placement_from_source(const GameState& s, SourceCheck& check) {
+  for (const TimelineRef& t : s.multiverse().timelines()) {
+    const int p = t->position();
+    const int h = t->last_half_turn();
+    ++check.heads;
+    if (fractal::head_role(s, p) != tool_role(s, p, h)) ++check.roles_differing;
+    const fractal::Placement white = fractal::placement(s, p, Colour::White);
+    const fractal::Placement black = fractal::placement(s, p, Colour::Black);
+    // Who moves there next, and whether the mover must: the same in both views.
+    const bool mover_next = to_move_at(h) == s.to_move();
+    const fractal::Playable expected =
+        !mover_next ? fractal::Playable::No
+                    : s.mandatory(p) ? fractal::Playable::Mandatory : fractal::Playable::Optional;
+    if (white.playable != expected || black.playable != expected) ++check.playable_differing;
+    ++check.delta[static_cast<std::size_t>(white.delta)];
+  }
+}
+
+/// A fact's tuple, as visit() keys its own relations.
+RelKey source_key(const fractal::RelationFact& f, Colour mover) {
+  const int dth = f.victim_half_turn - f.attacker_half_turn;  // between the real boards
+  const bool same = f.dl == 0 && dth == 0;
+  return RelKey{{index_of(f.attacker.kind()), index_of(f.attacker.colour()),
+                 f.attacker.colour() == mover ? 1 : 0, index_of(f.victim.kind()),
+                 index_of(f.victim.colour()), f.defence() ? 1 : 0, f.dl, dth, f.dt,
+                 f.passed ? 1 : 0, f.victim_on_head ? 1 : 0,
+                 same ? f.victim_square : zone_of(f.victim_square)}};
+}
+
+void add_from_source(const GameState& s, std::uint64_t visited, SourceCheck& check) {
+  fractal::relation_facts(s, check.facts, check.scratch);
+  if (check.facts.size() != visited) ++check.positions_differing;
+  for (const fractal::RelationFact& f : check.facts) {
+    ++check.relations[source_key(f, s.to_move())];
+    ++check.total;
+    if (!f.defence()) ++check.attacks;
+    if (fractal::is_input(f)) {
+      ++check.inputs;
+      if (f.dl != 0 || f.victim_half_turn != f.attacker_half_turn) ++check.inputs_off_board;
+    }
+  }
+  // The feature rows of every fact, in both views.
+  const int height = s.multiverse().board_size().height;
+  for (const Colour view : {Colour::White, Colour::Black}) {
+    const auto v = static_cast<std::size_t>(index_of(view));
+    check.per_board.clear();
+    for (const fractal::RelationFact& f : check.facts) {
+      try {
+        const fractal::RelationRow r = fractal::relation_row(f, view, height);
+        switch (r.outcome) {
+          case fractal::FactOutcome::Live: {
+            ++check.rows_live[v];
+            check.fired[static_cast<std::size_t>(r.live)] = true;
+            const bool same = f.dl == 0 && f.victim_half_turn == f.attacker_half_turn;
+            ++check.per_board[f.attacker_timeline][same ? 0 : 1];
+            break;
+          }
+          case fractal::FactOutcome::SymmetricHalf:
+            ++check.rows_halves[v];
+            break;
+          case fractal::FactOutcome::NotAnInput:
+            ++check.rows_not_inputs[v];
+            break;
+        }
+      } catch (const std::logic_error& e) {
+        ++check.rows_dead[v];
+        if (check.first_dead.empty()) check.first_dead = e.what();
+      }
+    }
+    check.board_views += static_cast<std::uint64_t>(s.multiverse().timeline_count());
+    for (const auto& [timeline, counts] : check.per_board) {
+      const int all = counts[0] + counts[1];
+      check.most_live = std::max(check.most_live, all);
+      check.most_same_board = std::max(check.most_same_board, counts[0]);
+      check.most_across = std::max(check.most_across, counts[1]);
+      constexpr std::array<int, 4> kMarks = {100, 150, 200, 250};
+      for (std::size_t i = 0; i < kMarks.size(); ++i) {
+        if (all > kMarks[i]) ++check.over[i];
+      }
+    }
+  }
+}
 
 /// The number at the end of a file stem ("t0db-0042" -> 42), or -1.
 int game_num_of(const std::string& stem) {
@@ -708,6 +929,25 @@ int run_records(const Options& opt) {
   Hist hist;
   Checks ck;
   Scratch sc;
+  SourceCheck source;
+  if (opt.check_source) {
+    const auto map_start = std::chrono::steady_clock::now();
+    const fractal::LiveRowMap& map = fractal::live_row_map();  // derived from movegen on first use
+    source.map_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - map_start).count();
+    source.fired.assign(static_cast<std::size_t>(map.live_count()), false);
+    source.bootstrap.emplace(fractal::bootstrap_net());
+    source.test.emplace(fractal::test_net(1));
+    source.paths.reserve(fractal::kPaths);  // each run holds its evaluators in place
+    for (const fractal::Path p : {fractal::Path::Scalar, fractal::Path::Avx2, fractal::Path::Avx512, fractal::Path::Neon}) {
+      if (!fractal::supported(p)) continue;
+      SourceCheck::PathRun& run = source.paths.emplace_back();
+      run.path = p;
+      fractal::EvaluatorOptions options;
+      options.path = p;
+      run.evaluators[0].emplace(*source.bootstrap, kCheckCacheEntries, options);
+      run.evaluators[1].emplace(*source.test, kCheckCacheEntries, options);
+    }
+  }
   std::set<std::pair<std::uint64_t, int>> seen;
   std::set<std::pair<std::string, int>> seen_fp;
   std::array<Bucket, 4> buckets{};
@@ -792,6 +1032,11 @@ int run_records(const Options& opt) {
       seen_fp.insert({t5d::fingerprint(s.multiverse()).fingerprint, index_of(s.to_move())});
       if (!seen.insert({s.zobrist(), index_of(s.to_move())}).second) continue;
       const std::uint64_t n = visit(s, hist, ck, sc);
+      if (opt.check_source) {
+        add_from_source(s, n, source);
+        add_placement_from_source(s, source);
+        add_evaluation(s, source);
+      }
       const Multiverse& mv = s.multiverse();
       Bucket& b = buckets[bucket_of(mv.board_count())];
       ++b.positions;
@@ -1058,6 +1303,111 @@ int run_records(const Options& opt) {
               static_cast<unsigned long long>(tz.white_onto_t0),
               static_cast<unsigned long long>(starts_at_tz));
   std::printf("time: %.2f s\n", seconds);
+  if (opt.check_source) {
+    const bool equal = source.relations == hist.relations && source.total == hist.total &&
+                       source.attacks == hist.captures && source.positions_differing == 0;
+    std::printf("source check: fractal::relation_facts gives %llu relations (%llu attacks); "
+                "%llu are inputs, %llu of them leaving the attacker's board; positions whose "
+                "count differs %llu; histogram %s this tool's own\n",
+                static_cast<unsigned long long>(source.total),
+                static_cast<unsigned long long>(source.attacks),
+                static_cast<unsigned long long>(source.inputs),
+                static_cast<unsigned long long>(source.inputs_off_board),
+                static_cast<unsigned long long>(source.positions_differing),
+                equal ? "EQUAL to" : "DIFFERS from");
+    const fractal::LiveRowMap& map = fractal::live_row_map();
+    std::uint64_t fired = 0;
+    std::uint64_t fired_gen1 = 0;
+    for (std::size_t r = 0; r < source.fired.size(); ++r) {
+      if (source.fired[r]) ++fired;
+    }
+    for (const std::int32_t r : map.gen1_rows()) {
+      if (source.fired[static_cast<std::size_t>(r)]) ++fired_gen1;
+    }
+    for (std::size_t v = 0; v < 2; ++v) {
+      std::printf("feature rows, %s's view: %llu facts on live rows, %llu on the dropped half of a symmetric "
+                  "pair, %llu not inputs, %llu on dead rows\n",
+                  v == 0 ? "White" : "Black", static_cast<unsigned long long>(source.rows_live[v]),
+                  static_cast<unsigned long long>(source.rows_halves[v]),
+                  static_cast<unsigned long long>(source.rows_not_inputs[v]),
+                  static_cast<unsigned long long>(source.rows_dead[v]));
+    }
+    std::printf("feature rows: live rows that fire at least once, in either view: %llu of %d; among the gen-1 "
+                "kinds %llu of %zu; live-row map derived from movegen in %.3f s\n",
+                static_cast<unsigned long long>(fired), map.live_count(),
+                static_cast<unsigned long long>(fired_gen1), map.gen1_rows().size(), source.map_seconds);
+    const bool no_dead = source.rows_dead[0] == 0 && source.rows_dead[1] == 0;
+    if (!no_dead) std::printf("feature rows: FACTS ON DEAD ROWS; the first: %s\n", source.first_dead.c_str());
+    const bool placed = source.heads == hist.heads && source.roles_differing == 0 &&
+                        source.playable_differing == 0;
+    std::printf("placement: %llu head boards; Delta t to the present, in whole turns: behind %llu, 0 %llu, "
+                "1 %llu, 2 %llu, 3-4 %llu, 5+ %llu; roles differing from this tool's %llu, who moves next "
+                "differing %llu\n",
+                static_cast<unsigned long long>(source.heads),
+                static_cast<unsigned long long>(source.delta[0]),
+                static_cast<unsigned long long>(source.delta[1]),
+                static_cast<unsigned long long>(source.delta[2]),
+                static_cast<unsigned long long>(source.delta[3]),
+                static_cast<unsigned long long>(source.delta[4]),
+                static_cast<unsigned long long>(source.delta[5]),
+                static_cast<unsigned long long>(source.roles_differing),
+                static_cast<unsigned long long>(source.playable_differing));
+    std::printf("relations a head board and view: the most live %d (the most on the board itself %d, the most "
+                "leaving it %d); of %llu board-views, more than 100: %llu, 150: %llu, 200: %llu, 250: %llu\n",
+                source.most_live, source.most_same_board, source.most_across,
+                static_cast<unsigned long long>(source.board_views),
+                static_cast<unsigned long long>(source.over[0]),
+                static_cast<unsigned long long>(source.over[1]),
+                static_cast<unsigned long long>(source.over[2]),
+                static_cast<unsigned long long>(source.over[3]));
+    std::printf("evaluation from scratch: %llu turn starts; by active timelines 1: %llu, 2: %llu, 3-4: %llu, "
+                "5-8: %llu, 9+: %llu; relation rows cut by the bound %llu; bootstrap scores %lld to %lld, "
+                "%llu at the clamp, checksum %llu; test net 1: %llu at the clamp, checksum %llu; %.1f us a "
+                "position for the two nets\n",
+                static_cast<unsigned long long>(source.evaluated),
+                static_cast<unsigned long long>(source.by_class[0]),
+                static_cast<unsigned long long>(source.by_class[1]),
+                static_cast<unsigned long long>(source.by_class[2]),
+                static_cast<unsigned long long>(source.by_class[3]),
+                static_cast<unsigned long long>(source.by_class[4]),
+                static_cast<unsigned long long>(source.relation_overflow),
+                static_cast<long long>(source.bootstrap_low), static_cast<long long>(source.bootstrap_high),
+                static_cast<unsigned long long>(source.clamped[0]),
+                static_cast<unsigned long long>(source.score_hash[0]),
+                static_cast<unsigned long long>(source.clamped[1]),
+                static_cast<unsigned long long>(source.score_hash[1]),
+                source.evaluated > 0 ? 1e6 * source.eval_seconds / static_cast<double>(source.evaluated) : 0.0);
+    // Every path's evaluators met the same positions in the same order, so their stats are
+    // the same: the scalar path's are printed.
+    const fractal::EvaluatorStats& es = source.paths.front().evaluators[1]->stats();
+    std::uint64_t more = 0;
+    for (std::size_t i = 5; i < es.squares_changed.size(); ++i) more += es.squares_changed[i];
+    std::string run_names;
+    for (const SourceCheck::PathRun& run : source.paths) run_names += std::string(" ") + fractal::path_name(run.path);
+    std::printf("evaluator paths run:%s (best here %s)\n", run_names.c_str(), fractal::path_name(fractal::best_path()));
+    std::printf("evaluator: board records and a cache of %zu entries a net; turn starts differing from the "
+                "evaluation from scratch %llu; test net 1: %llu of %llu lookups hit, %llu records built from a "
+                "parent and %llu from scratch, %llu evictions; squares changed 0: %llu, 1: %llu, 2: %llu, 3: %llu, "
+                "4: %llu, more: %llu\n",
+                kCheckCacheEntries, static_cast<unsigned long long>(source.evaluator_differing),
+                static_cast<unsigned long long>(es.hits), static_cast<unsigned long long>(es.lookups),
+                static_cast<unsigned long long>(es.built_from_parent),
+                static_cast<unsigned long long>(es.built_from_scratch),
+                static_cast<unsigned long long>(es.evictions),
+                static_cast<unsigned long long>(es.squares_changed[0]),
+                static_cast<unsigned long long>(es.squares_changed[1]),
+                static_cast<unsigned long long>(es.squares_changed[2]),
+                static_cast<unsigned long long>(es.squares_changed[3]),
+                static_cast<unsigned long long>(es.squares_changed[4]),
+                static_cast<unsigned long long>(more));
+    for (const SourceCheck::PathRun& run : source.paths) {
+      std::printf("evaluator, %s path: evaluations differing from the evaluation from scratch %llu; %.1f us a "
+                  "position for the two nets\n",
+                  fractal::path_name(run.path), static_cast<unsigned long long>(run.differing),
+                  source.evaluated > 0 ? 1e6 * run.seconds / static_cast<double>(source.evaluated) : 0.0);
+    }
+    if (!equal || !no_dead || !placed || source.evaluator_differing != 0) return 1;
+  }
   return 0;
 }
 
@@ -1476,7 +1826,7 @@ int run_probe(const Options& opt) {
 void usage() {
   std::fprintf(stderr,
                "usage: fractal-relhist --records DIR [--games FILE] [--records-out FILE] "
-               "[--out FILE]\n"
+               "[--out FILE] [--check-source]\n"
                "       fractal-relhist --probe FILE\n"
                "(both modes may be given in one run)\n");
 }
@@ -1503,6 +1853,8 @@ int main(int argc, char** argv) {
       ok = value(opt.out);
     } else if (a == "--probe") {
       ok = value(opt.probe);
+    } else if (a == "--check-source") {
+      opt.check_source = true;
     } else if (a == "--help" || a == "-h") {
       usage();
       return 0;
@@ -1518,8 +1870,10 @@ int main(int argc, char** argv) {
     usage();
     return 2;
   }
-  if (opt.records.empty() && (!opt.games.empty() || !opt.records_out.empty() || !opt.out.empty())) {
-    std::fprintf(stderr, "fractal-relhist: --games, --records-out and --out need --records\n");
+  if (opt.records.empty() &&
+      (!opt.games.empty() || !opt.records_out.empty() || !opt.out.empty() || opt.check_source)) {
+    std::fprintf(stderr,
+                 "fractal-relhist: --games, --records-out, --out and --check-source need --records\n");
     return 2;
   }
   try {

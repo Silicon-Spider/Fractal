@@ -68,6 +68,13 @@ struct Text {
   Text(const Text&) = delete;
   Text& operator=(const Text&) = delete;
   ~Text() { t5d_free(p); }
+  /// Where the library writes its next string. What this held is released first: the
+  /// library gives a new string, or NULL, and never frees the old one (capi.h, "Strings").
+  char** out() {
+    t5d_free(p);
+    p = nullptr;
+    return &p;
+  }
   bool has(std::string_view part) const {
     return p != nullptr && std::string_view(p).find(part) != std::string_view::npos;
   }
@@ -181,9 +188,9 @@ TEST(capi_game_replays_a_record_as_the_engine_does) {
   const std::string record = synthetic::record(g);
   Game game;
   Text error;
-  REQUIRE_EQ(t5d_game_new_from_pgn(record.data(), record.size(), T5D_RULES_STANDARD, &game.p, &error.p), T5D_OK);
+  REQUIRE_EQ(t5d_game_new_from_pgn(record.data(), record.size(), T5D_RULES_STANDARD, &game.p, error.out()), T5D_OK);
   // Synthetic play is pseudo-legal, so it is replayed as such.
-  REQUIRE_EQ(t5d_game_set_legality(game.p, T5D_PSEUDO_LEGAL, &error.p), T5D_OK);
+  REQUIRE_EQ(t5d_game_set_legality(game.p, T5D_PSEUDO_LEGAL, error.out()), T5D_OK);
 
   std::size_t total = 0;
   std::size_t played = 99;
@@ -219,7 +226,7 @@ TEST(capi_game_replays_a_record_as_the_engine_does) {
   CHECK_EQ(info.rules, std::uint64_t{0});
 
   // Nothing is left to replay, and saying so changes nothing.
-  CHECK_EQ(t5d_game_replay_next(game.p, &error.p), T5D_ERR_ARGUMENT);
+  CHECK_EQ(t5d_game_replay_next(game.p, error.out()), T5D_ERR_ARGUMENT);
   CHECK(error.p != nullptr);
   CHECK_EQ(fingerprint_of(game.p), fingerprint_of(g.state));
 }
@@ -242,28 +249,28 @@ TEST(capi_game_applies_moves_and_submits) {
   int made = 0;
   for (const Move& m : action) {
     const t5d_move r = record_of(m);
-    REQUIRE_EQ(t5d_game_apply(game.p, &r, &error.p), T5D_OK);
+    REQUIRE_EQ(t5d_game_apply(game.p, &r, error.out()), T5D_OK);
     s.apply(m);
     ++made;
     CHECK_EQ(fingerprint_of(game.p), fingerprint_of(s));
     check_summary(game.p, s, made, true);
   }
   // A move applied by hand leaves the record: it cannot be replayed further.
-  CHECK_EQ(t5d_game_replay_next(game.p, &error.p), T5D_ERR_ARGUMENT);
+  CHECK_EQ(t5d_game_replay_next(game.p, error.out()), T5D_ERR_ARGUMENT);
   CHECK(error.p != nullptr);
   CHECK_EQ(fingerprint_of(game.p), fingerprint_of(s));
 
-  REQUIRE_EQ(t5d_game_submit(game.p, &error.p), T5D_OK);
+  REQUIRE_EQ(t5d_game_submit(game.p, error.out()), T5D_OK);
   s.submit(CheckRuling::none());
   CHECK_EQ(fingerprint_of(game.p), fingerprint_of(s));
   check_summary(game.p, s, 0, true);
 
   // At the next turn start a submission is refused (T5), and a made-up move is no move.
   // Neither changes the game.
-  CHECK_EQ(t5d_game_submit(game.p, &error.p), T5D_ERR_ILLEGAL);
+  CHECK_EQ(t5d_game_submit(game.p, error.out()), T5D_ERR_ILLEGAL);
   CHECK(error.has("T5"));
   t5d_move bogus{};  // from timeline 0, half-turn 0, square a1: no board of this game
-  CHECK_EQ(t5d_game_apply(game.p, &bogus, &error.p), T5D_ERR_ILLEGAL);
+  CHECK_EQ(t5d_game_apply(game.p, &bogus, error.out()), T5D_ERR_ILLEGAL);
   CHECK(error.p != nullptr);
   CHECK_EQ(t5d_game_apply(game.p, nullptr, nullptr), T5D_ERR_ARGUMENT);
   CHECK_EQ(t5d_game_apply(nullptr, &bogus, nullptr), T5D_ERR_ARGUMENT);
@@ -353,7 +360,7 @@ TEST(capi_game_sets_up_the_gen1_variants_as_the_rulebook_gives_them) {
   for (const Expected& e : expected) {
     Game game;
     Text error;
-    REQUIRE_EQ(t5d_game_new_variant(e.name, T5D_RULES_STANDARD, &game.p, &error.p), T5D_OK);
+    REQUIRE_EQ(t5d_game_new_variant(e.name, T5D_RULES_STANDARD, &game.p, error.out()), T5D_OK);
     CHECK(boards_of(game.p) == e.boards);
     const t5d_game_summary info = summary_of(game.p);
     CHECK_EQ(info.width, 8);
@@ -375,7 +382,7 @@ TEST(capi_game_sets_up_the_gen1_variants_as_the_rulebook_gives_them) {
     CHECK_EQ(fingerprint_of(game.p), fingerprint_of(variant_start(*variant)));
     const std::string record = std::string("[Board \"") + e.name + "\"]\n[Mode \"5D\"]\n";
     Game from_record;
-    REQUIRE_EQ(t5d_game_new_from_pgn(record.data(), record.size(), T5D_RULES_STANDARD, &from_record.p, &error.p),
+    REQUIRE_EQ(t5d_game_new_from_pgn(record.data(), record.size(), T5D_RULES_STANDARD, &from_record.p, error.out()),
                T5D_OK);
     CHECK_EQ(fingerprint_of(from_record.p), fingerprint_of(game.p));
   }
@@ -387,33 +394,33 @@ TEST(capi_game_refuses_what_it_cannot_read_or_play) {
   // A set-up that reads, and move text that does not: the game is made, the record
   // is marked as stopping early, and the replay says why.
   const std::string garbage = "1. (0T1)Qz9";
-  REQUIRE_EQ(t5d_game_new_from_pgn(garbage.data(), garbage.size(), T5D_RULES_STANDARD, &g.p, &error.p), T5D_OK);
+  REQUIRE_EQ(t5d_game_new_from_pgn(garbage.data(), garbage.size(), T5D_RULES_STANDARD, &g.p, error.out()), T5D_OK);
   std::size_t total = 9;
   std::int32_t truncated = 0;
   CHECK_EQ(t5d_game_record_actions(g.p, &total, nullptr, &truncated), T5D_OK);
   CHECK_EQ(total, std::size_t{0});
   CHECK_EQ(truncated, 1);
-  CHECK_EQ(t5d_game_replay_next(g.p, &error.p), T5D_ERR_NOTATION);
+  CHECK_EQ(t5d_game_replay_next(g.p, error.out()), T5D_ERR_NOTATION);
   t5d_game_destroy(g.p);
   g.p = nullptr;
 
   // A game the engine does not play, and a variant it does not know.
   const std::string invasion = "[Board \"Misc - Timeline Invasion\"]\n1. e4\n";
-  CHECK_EQ(t5d_game_new_from_pgn(invasion.data(), invasion.size(), T5D_RULES_STANDARD, &g.p, &error.p),
+  CHECK_EQ(t5d_game_new_from_pgn(invasion.data(), invasion.size(), T5D_RULES_STANDARD, &g.p, error.out()),
            T5D_ERR_UNSUPPORTED);
   CHECK(g.p == nullptr);
-  CHECK_EQ(t5d_game_new_variant("No Such Variant", T5D_RULES_STANDARD, &g.p, &error.p), T5D_ERR_UNSUPPORTED);
+  CHECK_EQ(t5d_game_new_variant("No Such Variant", T5D_RULES_STANDARD, &g.p, error.out()), T5D_ERR_UNSUPPORTED);
   CHECK(g.p == nullptr);
 
   // A number that is no ruleset's encoding.
   CHECK_THROWS_AS(RuleOptions::decode(std::uint64_t{1} << 21), std::invalid_argument);
-  CHECK_EQ(t5d_game_new_variant("Standard", std::uint64_t{1} << 21, &g.p, &error.p), T5D_ERR_ARGUMENT);
+  CHECK_EQ(t5d_game_new_variant("Standard", std::uint64_t{1} << 21, &g.p, error.out()), T5D_ERR_ARGUMENT);
   CHECK(g.p == nullptr);
   CHECK(error.p != nullptr);
 
   // NULL where a pointer is needed.
-  CHECK_EQ(t5d_game_new_variant(nullptr, T5D_RULES_STANDARD, &g.p, &error.p), T5D_ERR_ARGUMENT);
-  CHECK_EQ(t5d_game_new_variant("Standard", T5D_RULES_STANDARD, nullptr, &error.p), T5D_ERR_ARGUMENT);
+  CHECK_EQ(t5d_game_new_variant(nullptr, T5D_RULES_STANDARD, &g.p, error.out()), T5D_ERR_ARGUMENT);
+  CHECK_EQ(t5d_game_new_variant("Standard", T5D_RULES_STANDARD, nullptr, error.out()), T5D_ERR_ARGUMENT);
   CHECK_EQ(t5d_game_info(nullptr, nullptr), T5D_ERR_ARGUMENT);
   CHECK_EQ(t5d_game_copy(nullptr, nullptr), T5D_ERR_ARGUMENT);
   CHECK_EQ(t5d_game_state(nullptr, nullptr), T5D_ERR_ARGUMENT);
@@ -476,11 +483,11 @@ TEST(capi_game_submissions_are_legal_by_default) {
   for (const std::int32_t legality : {T5D_LEGAL, T5D_PSEUDO_LEGAL}) {
     Game game;
     Text error;
-    REQUIRE_EQ(t5d_game_new_from_pgn(record.data(), record.size(), T5D_RULES_STANDARD, &game.p, &error.p), T5D_OK);
+    REQUIRE_EQ(t5d_game_new_from_pgn(record.data(), record.size(), T5D_RULES_STANDARD, &game.p, error.out()), T5D_OK);
     if (legality == T5D_PSEUDO_LEGAL) REQUIRE_EQ(t5d_game_set_legality(game.p, legality, nullptr), T5D_OK);
     for (int a = 0; a < 3; ++a) REQUIRE_EQ(t5d_game_replay_next(game.p, nullptr), T5D_OK);
     const std::string before = fingerprint_of(game.p);
-    const t5d_status last = t5d_game_replay_next(game.p, &error.p);
+    const t5d_status last = t5d_game_replay_next(game.p, error.out());
     std::size_t played = 0;
     CHECK_EQ(t5d_game_record_actions(game.p, nullptr, &played, nullptr), T5D_OK);
     if (legality == T5D_LEGAL) {
@@ -509,17 +516,17 @@ TEST(capi_game_submissions_are_legal_by_default) {
   CHECK_EQ(info.present, 5);  // T2, Black to move
   CHECK_EQ(info.may_submit, 0);
   const t5d_move a6 = board_move(0, 5, 0, 6, 0, 5);  // (0T2)a7a6
-  REQUIRE_EQ(t5d_game_apply(game.p, &a6, &error.p), T5D_OK);
+  REQUIRE_EQ(t5d_game_apply(game.p, &a6, error.out()), T5D_OK);
   info = summary_of(game.p);
   CHECK_EQ(info.obligations_met, 1);  // the present has shifted (T5)
   CHECK_EQ(info.may_submit, 0);       // but the king can be taken (C4)
   CHECK_EQ(info.moves_made, 1);
-  CHECK_EQ(t5d_game_submit(game.p, &error.p), T5D_ERR_ILLEGAL);
+  CHECK_EQ(t5d_game_submit(game.p, error.out()), T5D_ERR_ILLEGAL);
   CHECK(error.has("C4"));
   CHECK_EQ(summary_of(game.p).moves_made, 1);
   REQUIRE_EQ(t5d_game_set_legality(game.p, T5D_PSEUDO_LEGAL, nullptr), T5D_OK);
   CHECK_EQ(summary_of(game.p).may_submit, 1);
-  REQUIRE_EQ(t5d_game_submit(game.p, &error.p), T5D_OK);
+  REQUIRE_EQ(t5d_game_submit(game.p, error.out()), T5D_OK);
   CHECK_EQ(summary_of(game.p).to_move, 0);
 
   // A block of the check may be submitted under either setting: 2... g6.
@@ -636,7 +643,7 @@ TEST(capi_game_counts_the_active_timelines) {
     r.to_half_turn = to_h;
     r.to_square = static_cast<std::int8_t>(make_square(to_file, to_rank));
     Text error;
-    REQUIRE_EQ(t5d_game_apply(game.p, &r, &error.p), T5D_OK);
+    REQUIRE_EQ(t5d_game_apply(game.p, &r, error.out()), T5D_OK);
     MoveList moves;
     generate_moves(s, moves);
     bool found = false;

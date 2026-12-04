@@ -732,3 +732,280 @@ Entry 8 left a fix owed: the corpus check asked git four questions about every p
 - **The selftest is back where it was,** with 18 more tests than on 28 November: `test_gate_live.py` runs the gate 14 times, and each run made the corpus check.
 - **The nightly tier's time is the oracles' and the engine's work** over 768 records; the corpus check was 40 seconds of it.
 - **Still one run of git a record:** reading the records a gate run or a recording feeds (`corpus.feed`). At entry 8's 13.5 ms a launch that is about 10 seconds for each reading of all 768 records. It was not timed apart from the tier, and it is left as it is.
+
+## 12. The relation-fact source against Phase 0's histogram (2026-12-03)
+
+The relation-fact source of spec §3.3 item 4 (`docs/gates/G1b-relations.md`) is the library form of the reading `fractal-relhist` made for G0. `fractal-relhist --check-source` builds the histogram a second time from the library's facts and fails unless every tuple and count is the tool's own. Nothing is timed: the counts are the programs' own and do not depend on the machine.
+
+- **Engine:** `ad4d0ba`'s, with the source added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Records:** the `--as-source` records (entries 1 to 9) and the relabelled ones (entry 10).
+- **Commands:**
+
+  ```
+  fractal-relhist --records build/t0db-as-source --games build/g0/start-games.txt --check-source
+  fractal-relhist --records build/t0db-as-source --check-source
+  fractal-relhist --records build/t0db --check-source
+  ```
+
+| | G0's 507 start games, as the source labels them | Every record, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: | ---: |
+| Distinct turn starts | 15,387 | 22,761 | 23,308 |
+| Relations | 2,496,465 | 3,711,610 | 3,791,525 |
+| Attacks | 245,320 | 365,842 | 372,413 |
+| Defences | 2,251,145 | 3,345,768 | 3,419,112 |
+| Read on a passed multiverse | 1,478,807 | 2,195,811 | 2,239,692 |
+| Inputs: attacks, and defences onto heads | 1,254,802 | 1,871,130 | 1,914,428 |
+| Inputs leaving the attacker's board | 331,516 | 503,497 | 515,046 |
+| Tuples of the histogram | 47,026 | 55,852 | 56,513 |
+| Positions whose count differs between the two readings | 0 | 0 | 0 |
+
+- **The first column is entry 2's** to the last digit: 2,496,465 relations over 15,387 turn starts, 162.2 a position, and 1,254,802 inputs, 81.5 a position, 21.5 of them leaving the board.
+- **The histograms are equal** in all three runs, tuple by tuple.
+- **Not a timing:** the tool takes 0.86 s over the relabelled records without the check and 1.35 s with it, three runs each within 0.03 s. That bounds the source with a map update a fact at about 21 µs a position. The cost of the attack channel is NM6's to measure.
+
+## 13. The feature index on t0database: rows that fire, and Δt (2026-12-03)
+
+The feature index of spec §7 (`docs/gates/G1b-features.md`) maps every relation fact to a row in each colour's view. `fractal-relhist --check-source` now does that for every fact of every turn start, fails on an input that lands on a dead row, and holds each head board's role to the tool's own reading. Nothing is timed but the live-row map's derivation: the counts are the programs' own.
+
+- **Engine:** `86f1a27`'s, with the index added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Records:** the `--as-source` records for G0's start games (entries 1 to 9), and the relabelled ones (entry 10).
+- **Commands:**
+
+  ```
+  fractal-relhist --records build/t0db-as-source --games build/g0/start-games.txt --check-source
+  fractal-relhist --records build/t0db --check-source
+  ```
+
+| | G0's 507 start games, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: |
+| Distinct turn starts | 15,387 | 23,308 |
+| Relations, in each view | 2,496,465 | 3,791,525 |
+| Not inputs (defences onto history boards) | 1,241,663 | 1,877,097 |
+| Inputs on live rows: White's view, Black's view | 1,248,131 and 1,248,135 | 1,904,618 and 1,904,617 |
+| Inputs on the dropped half of a symmetric pair: White's, Black's | 6,671 and 6,667 | 9,810 and 9,811 |
+| Inputs on dead rows | 0 | 0 |
+| Live rows that fire at least once, of 68,304 | 9,726 | 10,805 |
+| Of them among the gen-1 kinds, of 18,072 | 9,726 | 10,805 |
+| Head boards | 25,202 | 38,110 |
+| Δt to the present: behind | 611 | 777 |
+| Δt 0 | 17,611 | 26,740 |
+| Δt 1 | 1,663 | 2,568 |
+| Δt 2 | 1,375 | 2,118 |
+| Δt 3-4 | 1,853 | 2,678 |
+| Δt 5+ | 2,089 | 3,229 |
+| Head roles differing from the tool's own reading | 0 | 0 |
+
+- **The first column's Δt buckets are entry 2's** to the last digit, from the library's reading of "the present" and "rounded up" (`docs/gates/G1b-features.md`, rulings 1 and 2).
+- **The 6,671 halves** are G0's count of relations on its dropped symmetric rows.
+- **54% of the gen-1 rows fire in the start games,** and 60% over every record.
+- **The live-row map is derived from movegen in about 6 ms:** the reach of every kind and side, both colours, and the 110,592 rows' fates. One run each; the figure is the tool's own clock around the first call.
+
+## 14. Live relations a head board and view, against the bound of 250 (2026-12-03)
+
+Spec §8.4 bounds the relations one board and view adds to its accumulator at 250, and asks G1 to report how often a position passes it. `fractal-relhist --check-source` now counts, for every head board and view of every turn start, the inputs that land on live rows with that board's piece as the attacker. Nothing is timed.
+
+- **Engine and build:** entry 13's.
+- **Commands:** entry 13's two.
+
+| | G0's 507 start games, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: |
+| Distinct turn starts | 15,387 | 23,308 |
+| Board-views (head boards, twice) | 50,404 | 76,220 |
+| The most live relations on one board-view | 160 | 168 |
+| The most on the board itself | 69 | 69 |
+| The most leaving it | 106 | 119 |
+| Board-views with more than 100 | 744 | 1,410 |
+| More than 150 | 8 | 40 |
+| More than 200 | 0 | 0 |
+| More than 250 | 0 | 0 |
+
+- **No human position reaches the bound.** The largest count is two thirds of it, and one board-view in 1,900 passes 150.
+- **The three maxima are each a column's own:** the board-view with 168 in all is not the one with 69 on the board or the one with 119 leaving it.
+- **These are t0database's games,** whose multiverses reach 186 boards (entry 2). Self-play may go wider; the search's own positions are measured at G1c.
+
+## 15. The evaluation from scratch over t0database: positions a stack, and what it costs (2026-12-03)
+
+The scalar integer evaluation of spec §8 (`docs/gates/G1b-eval.md`) is run by `fractal-relhist --check-source` on every turn start, with the bootstrap net and with the test net of seed 1. It is the reference path: every board's record is rebuilt at every call and nothing is cached.
+
+- **Engine:** `359458c`'s, with the evaluation added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Machine:** the desktop of entry 1, with nothing else of this project running; one run of each command. The time is the tool's own clock around the evaluations, and is a rough figure.
+- **Records:** the `--as-source` records for G0's start games, and the relabelled ones (entry 10).
+- **Commands:** entry 13's two.
+
+| | G0's 507 start games, as the source labels them | Every record, relabelled |
+| --- | ---: | ---: |
+| Turn starts evaluated | 15,387 | 23,308 |
+| With 1 active timeline (stack 1) | 10,643 | 16,125 |
+| With 2 | 2,239 | 3,460 |
+| With 3-4 | 2,089 | 3,066 |
+| With 5-8 | 401 | 612 |
+| With 9 or more | 15 | 45 |
+| Relation rows cut by the bound of 250 | 0 | 0 |
+| Bootstrap net: lowest and highest score | −2,669 and 2,150 | −2,669 and 2,150 |
+| Scores at the clamp of ±32,000, either net | 0 | 0 |
+| Checksum of the bootstrap net's scores | 6824496340402541888 | 16000372583468422575 |
+| Checksum of test net 1's scores | 18438877201470782539 | 16538610305817644518 |
+| Microseconds a position: the inputs read once, then both nets | 123.5 | 123.4 |
+
+- **69% of human turn starts have one active timeline** and 0.2% have nine or more: 45 positions in all for the fifth stack. §8 expects this, and has G2 re-cut the stacks' edges from gen-1 data.
+- **The checksums** are FNV-1a over the scores in the order the tool visits the positions. They are for a later path, the board records or a SIMD one, to meet on the same records.
+- **The time is not NM6's.** It is the cost of reading a position's inputs and running this reference twice, about 62 µs a net.
+
+## 16. Board records and the content cache over t0database: NM2, hits, and what it costs (2026-12-03)
+
+The `Evaluator` of spec §8.2 and §8.3 (`docs/gates/G1b-evaluator.md`) is run by `fractal-relhist --check-source` on every turn start, one evaluator a net kept across every record, and each result is held to the evaluation from scratch of entry 15. The run fails if one differs.
+
+- **Engine:** `63a9264`'s, with the evaluator added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Machine:** the desktop of entry 1, with nothing else of this project running; one run. The times are the tool's own clock around the calls, and are rough.
+- **Records:** the relabelled ones (entry 10), every record in file order.
+- **Command:** `fractal-relhist --records build/t0db --check-source`.
+- **Cache:** 16,384 entries a net, about 29 MB.
+
+| | |
+| --- | ---: |
+| Turn starts | 23,308 |
+| Differing from the evaluation from scratch, bootstrap net or test net 1 | 0 |
+| Lookups of a board's record (test net 1) | 168,811 |
+| Hits | 142,175 (84.2%) |
+| Records built from the lineage parent's | 26,634 |
+| Records built from scratch | 2 |
+| Evictions | 10,982 |
+| Squares changed from the parent: 1 | 3,414 |
+| 2 | 22,879 |
+| 3 | 7 |
+| 4 | 334 |
+| More than 4 | 0 |
+| Microseconds a position, both nets, from scratch (entry 15's measure) | 126.1 |
+| Microseconds a position, both nets, through the evaluators | 62.6 |
+
+- **NM2 holds on human play:** no turn start of 23,308 differs, with either net.
+- **A record is built from its parent by changing at most four squares,** as §8.2 says of the default rules, and two in 86% of cases.
+- **The evaluator takes half the reference's time** here. Its lookups are 7.2 a position: each head board and up to four past boards of each active timeline.
+- **The times are not NM6's.** Both include reading the position's facts through movegen, which the evaluator does not cache.
+- **Entry 15's checksums are unchanged** by the royal flags added to the reference: 16000372583468422575 and 16538610305817644518.
+
+## 17. The kernels' paths: scalar, AVX2 and AVX-512, on the random games and on t0database (2026-12-03)
+
+The evaluator of entry 16 with its arithmetic in the kernels of spec §8.4 (`include/fractal/kernels.hpp`), on each path this machine runs, counting off. Rough figures: one run each.
+
+- **Engine:** `fb4ffa5`'s, with the kernels added; no copied file differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked; `src/kernels_avx2.cpp` alone with `-mavx2`, `src/kernels_avx512.cpp` alone with `-mavx512f -mavx512bw`.
+- **Machine:** the desktop of entry 1. Not fully quiet: about 10% busy before the runs (other applications), one run of each command. The times are the tools' own clocks, and are rough.
+- **Commands:** `build/engine/fractal-tests long_evaluator_paths_timings` (the random games' 812 turn starts in order, test net 1, a cache of 16,384 entries; cold is the first pass, warm the second); `build/engine/fractal-relhist --records build/t0db --check-source` (entry 16's run, now with an evaluator a net for each path).
+
+Microseconds a position on the random games, test net 1:
+
+| | Total | Facts | Records | Leaving rows | Pooling and head |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reference (`fractal::evaluate`) | 110.8 | | | | |
+| Scalar path, cold | 54.9 | 13.5 | 12.0 | 12.8 | 16.4 |
+| Scalar path, warm | 42.9 | 13.2 | 0.6 | 12.6 | 16.3 |
+| AVX2, cold | 25.7 | 13.3 | 4.2 | 6.7 | 1.3 |
+| AVX2, warm | 21.8 | 13.2 | 0.5 | 6.6 | 1.3 |
+| AVX-512, cold | 24.7 | 13.2 | 3.6 | 6.5 | 1.2 |
+| AVX-512, warm | 21.3 | 13.0 | 0.4 | 6.5 | 1.2 |
+
+The first head layer alone, over those positions' head inputs (on average 33.9 of its 92 blocks of 32 inputs are not all zero), nanoseconds a call:
+
+| Path | Skipping zero blocks | Every block |
+| --- | ---: | ---: |
+| Scalar (reads every input) | 12,180 | 12,253 |
+| AVX2 | 661 | 1,668 |
+| AVX-512 | 555 | 1,328 |
+
+On t0database, 23,308 turn starts, microseconds a position for the two nets (bootstrap and test net 1):
+
+| | |
+| --- | ---: |
+| From scratch (entry 15's measure) | 123.7 |
+| Evaluator, scalar path | 59.3 |
+| Evaluator, AVX2 | 19.5 |
+| Evaluator, AVX-512 | 18.1 |
+
+- **Every path equals the reference** on all 23,308 turn starts with both nets, and entry 15's checksums are unchanged: 16000372583468422575 and 16538610305817644518.
+- **The kernels take pooling and the head from 16 µs to about 1.3**, and halve the rows leaving the board and a cold record. What is left is reading the facts through movegen (13 µs) and finding the leaving rows (about 6.5), which are scalar.
+- **The zero-block skip of the first head layer saves about 1 µs a call** on both SIMD paths, so it is kept.
+- **On t0database the paths run one after another on each position,** each with its own evaluators: the later ones may find more of the position's data in the CPU's caches. The random games' figures run each path over every position in turn and do not have this bias.
+- **The times are not NM6's.**
+
+## 18. What an evaluation costs, and the attack channel's share: NM6 at G1b (2026-12-03)
+
+Spec §8.5 has G1b record microseconds an evaluation by bucket, and NM6 the attack channel's cost with attacks alone and with defences. `fractal-evalcost` (`docs/gates/G1b-cost.md`) times the evaluator of entries 16 and 17 over every t0database turn start in Phase 0's buckets, under three relation scopes: none, attacks alone (arm NX4's inputs) and attacks and defences (v1's).
+
+- **Machine:** the desktop of entry 1, quiet: nothing else of this project running; the counter read 6.6% busy just before the runs and 1.8% just after. One thread, pinned to logical processor 2, priority above normal.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked; the kernel files with their own flags (entry 17).
+- **Engine:** the commit that adds this entry; no copied file differs from `ad4d0ba`'s.
+- **Records:** the relabelled ones (entry 10): 733 records, 23,308 distinct turn starts, in record order. No position has 200 boards or more.
+- **Net:** the test net of seed 1. Its weights are random; the time does not depend on them.
+- **Commands:**
+
+  ```
+  fractal-evalcost --records build/t0db --passes 9                    (three times)
+  fractal-evalcost --records build/t0db --passes 9 --cache 131072
+  fractal-evalcost --records build/t0db --passes 9 --path avx2
+  fractal-evalcost --records build/t0db --passes 9 --path scalar
+  ```
+
+- **What is timed.** Each figure is the median of nine passes over a bucket, in nanoseconds a position. *As met:* a fresh evaluator carried through the bucket's positions in record order, which is how a search moving along lines meets boards; its cache holds 16,384 records. *Warm:* the same evaluator over the same positions again. *The scan:* `relation_facts` alone. *From scratch:* `fractal::evaluate`, which rebuilds every board. The evaluator's totals are taken with its timers off, and the stages in passes of their own with them on.
+
+### An evaluation, on the AVX-512 path
+
+Nanoseconds a position, as met. The three runs' medians are within 0.5% of each other in the first two buckets and 0.6% in the third; the first run's are given, with the lowest and highest of the three in brackets for v1's reading.
+
+| Boards | Turn starts | No relations | Attacks alone | Attacks and defences | From scratch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Under 50 | 19,927 | 1,754 | 5,957 | 11,069 (11,024-11,069) | 68,922 |
+| 50-99 | 3,192 | 3,155 | 11,172 | 20,469 (20,429-20,469) | 107,597 |
+| 100-199 | 189 | 4,128 | 16,784 | 32,217 (32,024-32,217) | 169,787 |
+
+### The attack channel
+
+What reading relations adds to an evaluation with none, as met:
+
+| Boards | Attacks alone | Attacks and defences | The channel's share of v1's evaluation |
+| --- | ---: | ---: | ---: |
+| Under 50 | 4,203 | 9,315 | 84% |
+| 50-99 | 8,017 | 17,314 | 85% |
+| 100-199 | 12,656 | 28,089 | 87% |
+
+The scan alone, `relation_facts`, and what it returns a position:
+
+| Boards | Attacks alone | Attacks and defences | Attacks | Defences onto heads | Defences onto history | Movegen calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Under 50 | 3,609 | 5,406 | 13.4 | 58.3 | 70.2 | 2.82 |
+| 50-99 | 6,891 | 10,334 | 30.3 | 107.3 | 136.2 | 5.66 |
+| 100-199 | 10,965 | 16,939 | 42.9 | 199.3 | 226.2 | 10.71 |
+
+### Where v1's evaluation spends its time
+
+Under 50 boards, as met, timers on, AVX-512:
+
+| | In all | Reading the facts | Records | Rows leaving the board | Pooling and the head |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| No relations | 1,859 | 61 | 747 | 92 | 931 |
+| Attacks alone | 6,044 | 3,897 | 771 | 361 | 977 |
+| Attacks and defences | 11,160 | 6,093 | 2,265 | 1,783 | 1,000 |
+
+At 50 to 99 boards the full reading's stages are 20,513 in all: 11,610, 3,102, 4,298 and 1,501. At 100 to 199: 32,233 in all: 19,201, 3,933, 7,063 and 2,040.
+
+### The cache, and the other paths
+
+Attacks and defences, nanoseconds a position:
+
+| Boards | As met, 16,384 entries | Warm, 16,384 | Warm, 131,072 | Hits as met | AVX2, as met | Scalar, as met |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Under 50 | 11,069 | 10,587 | 9,035 | 82.9% | 11,349 | 30,516 |
+| 50-99 | 20,469 | 17,864 | 17,624 | 82.1% | 21,001 | 47,025 |
+| 100-199 | 32,217 | 28,346 | 28,256 | 85.0% | 32,622 | 66,458 |
+
+- **An evaluation under 50 boards takes 11.1 µs,** where 85% of human turn starts fall, and 1.75 µs with no relations.
+- **The attack channel is 84% of it:** 9.3 µs with defences and 4.2 µs with attacks alone. Defences cost 5.1 µs of that, more than the attacks do.
+- **More than half of the evaluation is reading the facts through movegen:** 6.1 µs of 11.2. The move generator is asked 2.8 times a position, and builds a passed multiverse for 1.1 colours.
+- **Asking movegen for defence records costs 1.8 µs** of the scan. The rest of what defences cost is in the rows: 1.5 µs in records, for the on-board sums of boards the cache does not hold, and 1.4 µs in the rows leaving the board.
+- **The under-50 bucket is not warm at 16,384 entries:** its second pass hits 87.0%, because the bucket's 19,927 positions hold more boards than the cache does. At 131,072 entries it hits 99.9% and takes 9.0 µs, so a miss costs about 2 µs in all.
+- **AVX2 is within 3% of AVX-512,** and the scalar path takes 2.8 times as long under 50 boards: pooling and the head are 14.5 µs there against 1.0.
+- **For scale:** the turn generator's eight-turn node under 50 boards takes 21,959 ns on the records of entries 1 to 9 (entry 9). How the two add up in a search is NN12's question, measured at G1c.
