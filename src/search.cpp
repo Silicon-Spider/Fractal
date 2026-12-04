@@ -1,23 +1,33 @@
 // Fractal - src/search.cpp
 //
-// The base of the search of include/fractal/search.hpp (docs/SPEC.md 5.3, 5.4, 5.5, 6.1,
-// 6.3): the ordering values, the option scores and what their sums tell, the candidate set,
-// the budget rule, and alpha-beta over whole turns with the proof rules, as defined there.
+// The search of include/fractal/search.hpp (docs/SPEC.md 5.3, 5.4, 5.5, 6, 6.1, 6.3; NA1,
+// NA2): the ordering values, the option scores and what their sums tell, the candidate set,
+// the budget rule, alpha-beta over whole turns with the proof rules, the table's probe and
+// store, the hint, PVS, and the driver (iterative deepening, aspiration), as defined there.
 //
 // New code written for Fractal, from the spec's text. It calls the rules engine copied from
 // Temporal-5D through its public headers only, and implements no rule. The turns it searches
 // come from the turn generator, or are the depth-first detector's witness replayed whole and
-// submitted under the engine's check ruling; check status is asked only of a node whose
-// generator was exhausted with no turn. No floating point decides anything: exact_integer is
-// the one place a double from the generator is read, and it only converts an integer.
+// submitted under the engine's check ruling, or the hint replayed whole the same way (its
+// sub-moves unpacked from the generator's own moves of one piece, tt.hpp); check status is
+// asked only of a node proven to have no turn. No floating point decides anything:
+// exact_integer is the one place a double from the generator is read, and it only converts an
+// integer.
 
 #include "fractal/search.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "fractal/features.hpp"
 #include "t5d/movegen.hpp"
@@ -105,6 +115,18 @@ const char* node_end_name(NodeEnd e) noexcept {
     case NodeEnd::Unfit: return "unfit";
     case NodeEnd::Refused: return "refused";
     case NodeEnd::Aborted: return "aborted";
+    case NodeEnd::TableCut: return "table cut";
+    case NodeEnd::HintCut: return "hint cut";
+  }
+  return "?";
+}
+
+const char* hint_use_name(HintUse h) noexcept {
+  switch (h) {
+    case HintUse::None: return "none";
+    case HintUse::Replayed: return "replayed";
+    case HintUse::Band: return "band";
+    case HintUse::Failed: return "failed";
   }
   return "?";
 }
@@ -144,6 +166,23 @@ std::vector<std::pair<const char*, std::uint64_t>> named_counters(const SearchCo
       {"witnesses_rejected", c.witnesses_rejected},
       {"unproven_evaluations", c.unproven_evaluations},
       {"nodes_refused", c.nodes_refused},
+      {"table_probes", c.table_probes},
+      {"table_hits", c.table_hits},
+      {"table_cuts", c.table_cuts},
+      {"table_cuts_deeper", c.table_cuts_deeper},
+      {"table_stores", c.table_stores},
+      {"table_mates_unusable", c.table_mates_unusable},
+      {"hints_replayed", c.hints_replayed},
+      {"hints_failed", c.hints_failed},
+      {"hint_cuts", c.hint_cuts},
+      {"hints_matched", c.hints_matched},
+      {"hints_unmatched", c.hints_unmatched},
+      {"hints_outside_candidates", c.hints_outside_candidates},
+      {"hint_band_nodes", c.hint_band_nodes},
+      {"pvs_researches", c.pvs_researches},
+      {"iterations", c.iterations},
+      {"aspiration_fail_lows", c.aspiration_fail_lows},
+      {"aspiration_fail_highs", c.aspiration_fail_highs},
   };
 }
 
@@ -240,7 +279,7 @@ std::optional<std::int64_t> exact_integer(double x) noexcept {
 }
 
 OptionScorer::OptionScorer(const GameState& turn_start, const OrderingValues& ordering, ScoreRole role,
-                           std::span<const Move> hint)
+                           std::span<const PackedMove> hint)
     : state_(turn_start), ordering_(ordering), role_(role), hint_(hint.begin(), hint.end()) {
   if (hint_.size() > static_cast<std::size_t>(kMaxHintMoves)) {
     throw std::invalid_argument("option scorer: a hint holds at most " + std::to_string(kMaxHintMoves) + " moves");
@@ -268,7 +307,9 @@ int OptionScorer::capture_key(const Move& m) const noexcept {
 int OptionScorer::quiet_rank(const Move&) const noexcept { return 0; }
 
 bool OptionScorer::hinted(const Move& m) const noexcept {
-  return std::find(hint_.begin(), hint_.end(), m) != hint_.end();
+  if (hint_.empty()) return false;
+  const std::optional<PackedMove> p = pack(m);
+  return p.has_value() && std::find(hint_.begin(), hint_.end(), *p) != hint_.end();
 }
 
 std::int64_t OptionScorer::leave_score(int) const {
@@ -298,17 +339,90 @@ double OptionScorer::move(const Move& m, int timeline) const { return static_cas
 
 // ==== D. The search ==================================================================
 
+namespace {
+
+// Whether a sub-move of the turn start `s` is a quiet move on one of its optional boards: the
+// candidate set's test (5.5), read from the moves.
+bool optional_quiet(const GameState& s, const Move& m) noexcept {
+  return !(m.capture() || m.promotes()) && s.playable_by_mover(m.from_timeline) && !s.mandatory(m.from_timeline);
+}
+
+bool candidate_turn(const GameState& s, const std::vector<Move>& moves) noexcept {
+  return std::none_of(moves.begin(), moves.end(), [&](const Move& m) { return optional_quiet(s, m); });
+}
+
+// A window's edge, clamped to the open line.
+Value window_edge(std::int64_t v) noexcept {
+  return static_cast<Value>(std::clamp<std::int64_t>(v, -kInfinity, kInfinity));
+}
+
+// The first kTableMoves sub-moves of `moves` that pack.
+std::vector<PackedMove> packed_band(const std::vector<Move>& moves) {
+  std::vector<PackedMove> out;
+  for (const Move& m : moves) {
+    if (out.size() == static_cast<std::size_t>(kTableMoves)) break;
+    if (const std::optional<PackedMove> p = pack(m)) out.push_back(*p);
+  }
+  return out;
+}
+
+}  // namespace
+
 Search::Search(const Net& net, SearchOptions options, SearchSeams seams)
     : net_(net), options_(std::move(options)), seams_(std::move(seams)), ordering_(ordering_values(net)) {
+  check_options();
+  evaluator_ = std::make_unique<Evaluator>(net_, options_.eval_cache, options_.evaluator);
+  if (options_.table_entries > 0) table_ = std::make_shared<TranspositionTable>(options_.table_entries);
+}
+
+Search::Search(const Net& net, SearchOptions options, SearchSeams seams, std::shared_ptr<TranspositionTable> table)
+    : net_(net), options_(std::move(options)), seams_(std::move(seams)), ordering_(ordering_values(net)) {
+  check_options();
+  if (!table) throw std::invalid_argument("search: a shared table must be given");
+  evaluator_ = std::make_unique<Evaluator>(net_, options_.eval_cache, options_.evaluator);
+  net_identity_ = net_identity(net_);
+  shared_ = true;
+  table->bind(tag());
+  table_ = std::move(table);
+}
+
+Search::~Search() = default;
+
+void Search::check_options() const {
   if (seams_.in_check == nullptr || seams_.detect_mate == nullptr) {
     throw std::invalid_argument("search: the in_check and detect_mate seams must be set");
   }
   // 5.4: a generator's budget is always larger than the position's move count.
   if (options_.generator_nodes == 0) throw std::invalid_argument("search: generator_nodes must be at least 1");
-  evaluator_ = std::make_unique<Evaluator>(net_, options_.eval_cache, options_.evaluator);
+  if (options_.aspiration_delta < 0 || options_.aspiration_delta > kInfinity) {
+    throw std::invalid_argument("search: aspiration_delta must be 0 to " + std::to_string(kInfinity));
+  }
+  if (options_.aspiration_depth < 1) throw std::invalid_argument("search: aspiration_depth must be at least 1");
+  if (options_.aspiration_widenings < 0) throw std::invalid_argument("search: aspiration_widenings must not be negative");
 }
 
-Search::~Search() = default;
+TableTag Search::tag() const {
+  TableTag t;
+  t.net = shared_ ? net_identity_ : net_identity(net_);
+  t.candidate_limit = options_.candidate_limit;
+  t.generator_nodes = options_.generator_nodes;
+  t.generator_stored = options_.generator_stored;
+  t.detector_nodes = options_.detector_nodes;
+  t.detector_stored = options_.detector_stored;
+  t.relation_scope = static_cast<std::uint8_t>(options_.evaluator.scope);
+  return t;
+}
+
+bool Search::must_stop() const {
+  if (options_.node_limit && counters_.nodes >= *options_.node_limit) return true;
+  return seams_.should_stop && seams_.should_stop();
+}
+
+void Search::clear() {
+  if (!table_) return;
+  table_->clear();
+  if (shared_) table_->bind(tag());
+}
 
 Value Search::evaluate(const GameState& s) {
   ++counters_.evaluations;
@@ -356,6 +470,52 @@ bool Search::replay(const GameState& s, const std::vector<Move>& moves, GameStat
   return true;
 }
 
+bool Search::replay_packed(const GameState& s, std::span<const PackedMove> moves, Turn& turn, GameState& out) {
+  turn.clear();
+  if (moves.empty()) return false;
+  GameState g = s;
+  try {
+    for (const PackedMove p : moves) {
+      // Unpacked against the state as it stands after the sub-moves before it: one of the
+      // generator's own moves of that state, so pseudo-legal.
+      const std::optional<Move> m = unpack(p, g, scratch_);
+      if (!m) return false;
+      g.apply(*m);
+      turn.push_back(*m);
+    }
+    // The submission test (T5, C4).
+    g.submit();
+  } catch (const std::exception&) {
+    return false;
+  }
+  out = std::move(g);
+  return true;
+}
+
+void Search::store(const GameState& s, int ply, int depth, const SearchResult& r, const Turn* best, NodeReport& rep) {
+  if (!table_) return;
+  TableEntry e;
+  e.value = value_to_table(r.value, ply);
+  e.bound = r.bound;
+  e.proven = r.proven;
+  e.depth = depth;
+  if (best != nullptr) {
+    bool all = best->size() <= static_cast<std::size_t>(kTableMoves);
+    for (const Move& m : *best) {
+      const std::optional<PackedMove> p = pack(m);
+      if (!p) {
+        all = false;
+        continue;
+      }
+      if (e.moves_held < kTableMoves) e.moves[static_cast<std::size_t>(e.moves_held++)] = *p;
+    }
+    e.whole = all && e.moves_held > 0;
+  }
+  ++counters_.table_stores;
+  rep.store_result = table_->store(s.zobrist(), e);
+  rep.stored = e;
+}
+
 SearchOutcome Search::run(const GameState& root, int depth) {
   if (depth < 1 || depth > kMaxPly) {
     throw std::invalid_argument("search: the depth must be 1 to " + std::to_string(kMaxPly) + " turns");
@@ -367,22 +527,123 @@ SearchOutcome Search::run(const GameState& root, int depth) {
   aborted_ = false;
   root_first_.reset();
   root_witness_.reset();
+  root_hint_.reset();
+  root_record_.reset();
+  if (table_) table_->new_search();
 
+  // The last complete iteration.
+  struct Complete {
+    SearchResult result;
+    Line line;
+    int depth = 0;
+    RootTurn from = RootTurn::None;
+  };
+  std::optional<Complete> last;
   SearchOutcome out;
+  SearchResult r;
   Line line;
-  out.result = node(root, depth, -kInfinity, kInfinity, 0, line);
+  Value lo = -kInfinity;
+  // The node limit reached, or the stop predicate true, before a later root search (an
+  // iteration or an aspiration re-search) refuses that root, as it refuses any node below it:
+  // the first root is always entered, and the search then ends with what it has.
+  const auto root_refused = [&]() {
+    if (counters_.nodes == 0 || !must_stop()) return false;
+    aborted_ = true;
+    ++counters_.nodes_refused;
+    line.clear();
+    r = SearchResult{};
+    return true;
+  };
+  int d = options_.deepen ? 1 : depth;
+  for (; d <= depth; ++d) {
+    if (root_refused()) break;
+    if (options_.deepen) ++counters_.iterations;
+    // The window (NA1): the whole line, or aspiration around the last complete value.
+    const bool aspire = options_.deepen && options_.aspiration_delta > 0 && d >= options_.aspiration_depth && last.has_value() &&
+                        !is_mate_score(last->result.value) && last->result.bound == Bound::Exact;
+    const std::int64_t centre = aspire ? last->result.value : 0;
+    std::int64_t below = options_.aspiration_delta;
+    std::int64_t above = options_.aspiration_delta;
+    int fails_low = 0;
+    int fails_high = 0;
+    lo = aspire ? window_edge(centre - below) : -kInfinity;
+    Value hi = aspire ? window_edge(centre + above) : kInfinity;
+    IterationReport it;
+    it.depth = d;
+    while (true) {
+      if (it.researches > 0 && root_refused()) break;
+      root_first_.reset();
+      root_witness_.reset();
+      root_hint_.reset();
+      r = node(root, d, lo, hi, 0, line);
+      if (aborted_) break;
+      if (r.value <= lo && lo > -kInfinity) {
+        // Failed low: widen the lower side.
+        ++counters_.aspiration_fail_lows;
+        ++it.researches;
+        below = std::min<std::int64_t>(below * 2, kInfinity);
+        lo = ++fails_low >= options_.aspiration_widenings ? -kInfinity : window_edge(centre - below);
+        continue;
+      }
+      if (r.value >= hi && hi < kInfinity) {
+        // Failed high: widen the upper side.
+        ++counters_.aspiration_fail_highs;
+        ++it.researches;
+        above = std::min<std::int64_t>(above * 2, kInfinity);
+        hi = ++fails_high >= options_.aspiration_widenings ? kInfinity : window_edge(centre + above);
+        continue;
+      }
+      break;
+    }
+    it.result = r;
+    it.nodes = counters_.nodes;
+    it.complete = !aborted_;
+    if (it.complete) it.line = line;
+    out.iterations.push_back(it);
+    if (seams_.on_iteration) seams_.on_iteration(it);
+    if (aborted_) break;
+    Complete c;
+    c.result = r;
+    c.line = line;
+    c.depth = d;
+    if (!line.empty()) c.from = (root_witness_ && *root_witness_ == line.front()) ? RootTurn::Witness : RootTurn::Best;
+    last = std::move(c);
+    root_record_.reset();
+    if (!line.empty()) root_record_ = line.front();
+    // Deepening ends at a proven win or loss, or at a root with no legal turn.
+    if (line.empty() || proves_win(r) || proves_loss(r)) break;
+  }
+
   out.stopped = aborted_;
-  if (!line.empty()) {
+  if (aborted_ && !line.empty() && root_best_ > lo) {
+    // Interrupted, its root holding a best above its alpha: that search's turn, line and result.
+    out.result = r;
     out.turn = line.front();
     out.turn_from = (root_witness_ && *root_witness_ == line.front()) ? RootTurn::Witness : RootTurn::Best;
-  } else if (root_witness_) {
-    out.turn = *root_witness_;
-    out.turn_from = RootTurn::Witness;
-  } else if (root_first_) {
-    out.turn = *root_first_;
-    out.turn_from = RootTurn::FirstPulled;
+    out.line = std::move(line);
+    out.depth = d;
+    out.interrupted = true;
+  } else if (last) {
+    out.result = last->result;
+    if (!last->line.empty()) out.turn = last->line.front();
+    out.turn_from = last->from;
+    out.line = std::move(last->line);
+    out.depth = last->depth;
+  } else {
+    // Nothing complete and nothing usable: the root's hint, else the first piece's fallbacks.
+    // out.depth stays 0: the result is no iteration's (fractal-searchcheck reads it so).
+    out.result = r;
+    if (root_hint_) {
+      out.turn = *root_hint_;
+      out.turn_from = RootTurn::Hint;
+    } else if (root_witness_) {
+      out.turn = *root_witness_;
+      out.turn_from = RootTurn::Witness;
+    } else if (root_first_) {
+      out.turn = *root_first_;
+      out.turn_from = RootTurn::FirstPulled;
+    }
   }
-  out.line = std::move(line);
   out.counters = counters_;
   out.estimates = estimates_;
   return out;
@@ -394,10 +655,13 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   rep.state = &s;
   rep.ply = ply;
   rep.depth = depth;
+  rep.claim_depth = depth;
   rep.alpha = alpha;
   rep.beta = beta;
   rep.best = -kInfinity;
+  rep.pv = beta - alpha > 1;
   const auto done = [&](const SearchResult& r) {
+    if (ply == 0) root_best_ = rep.best;
     if (seams_.on_node) {
       rep.result = r;
       seams_.on_node(rep);
@@ -405,8 +669,9 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     return r;
   };
 
-  // The node limit: no node below the root is entered once it is reached.
-  if (ply > 0 && options_.node_limit && counters_.nodes >= *options_.node_limit) {
+  // The node limit, then the stop predicate: no node below the root is entered once the limit
+  // is reached or the predicate says stop (header comment).
+  if (ply > 0 && must_stop()) {
     aborted_ = true;
     ++counters_.nodes_refused;
     rep.end = NodeEnd::Refused;
@@ -415,13 +680,52 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   }
   ++counters_.nodes;
 
-  // Depth 0: the static evaluation (quiescence comes later).
+  // Depth 0: the static evaluation (quiescence comes later); no probe, no store.
   if (depth == 0) {
     ++counters_.leaves;
     rep.end = NodeEnd::Leaf;
     const Value v = evaluate(s);
     rep.best = v;
     return done(SearchResult{v, Bound::Exact, true});
+  }
+
+  // ---- the probe (6.1 step 1; ruling 3) ---------------------------------------------------
+  std::optional<TableEntry> entry;
+  if (table_) {
+    ++counters_.table_probes;
+    entry = table_->probe(s.zobrist());
+  }
+  if (entry) {
+    ++counters_.table_hits;
+    rep.table_hit = true;
+    std::optional<Value> v;
+    if (entry->bound != Bound::None) {
+      v = value_from_table(entry->value, ply);
+      if (!v) ++counters_.table_mates_unusable;  // no bound; the hint is still used
+    }
+    if (v && ply > 0 && !rep.pv && entry->depth >= depth) {
+      Bound cut = Bound::None;
+      if (entry->bound == Bound::Exact) {
+        cut = Bound::Exact;
+      } else if (entry->bound == Bound::Lower && *v >= beta) {
+        cut = Bound::Lower;
+      } else if (entry->bound == Bound::Upper && *v <= alpha) {
+        cut = Bound::Upper;
+      }
+      if (cut != Bound::None) {
+        ++counters_.table_cuts;
+        // A verdict's entry (EXACT at kMaxPly, no turn) holds at every depth: not a deeper cut.
+        const bool verdict_entry = entry->depth == kMaxPly && entry->moves_held == 0;
+        if (entry->depth > depth && !verdict_entry) ++counters_.table_cuts_deeper;
+        rep.table_cut = true;
+        rep.entry_depth = entry->depth;
+        rep.claim_depth = entry->depth;
+        rep.end = NodeEnd::TableCut;
+        rep.best = *v;
+        return done(SearchResult{*v, cut, entry->proven});
+      }
+    }
+    rep.entry_depth = entry->depth;
   }
 
   const bool limited = options_.candidate_limit && ply > 0;
@@ -454,8 +758,68 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     return best >= beta;
   };
 
+  // ---- the hint (6.1 step 5; 5.3's first row) ----------------------------------------------
+  std::vector<PackedMove> band;
+  std::optional<GameState> hint_child;
+  Turn hint_turn;
+  if (ply == 0 && root_record_) {
+    // The driver's own record: the best turn of the last complete iteration.
+    if (options_.hint_replay) {
+      GameState child = s;
+      if (replay(s, *root_record_, child)) {
+        hint_turn = *root_record_;
+        hint_child = std::move(child);
+      } else {
+        ++counters_.hints_failed;
+        rep.hint = HintUse::Failed;
+        band = packed_band(*root_record_);
+      }
+    } else {
+      rep.hint = HintUse::Band;
+      band = packed_band(*root_record_);
+    }
+  } else if (entry && entry->moves_held > 0) {
+    const std::span<const PackedMove> held = entry->turn();
+    if (options_.hint_replay && entry->whole) {
+      GameState child = s;
+      if (replay_packed(s, held, hint_turn, child)) {
+        hint_child = std::move(child);
+      } else {
+        ++counters_.hints_failed;
+        rep.hint = HintUse::Failed;
+        band.assign(held.begin(), held.end());
+      }
+    } else {
+      rep.hint = HintUse::Band;
+      band.assign(held.begin(), held.end());
+    }
+  }
+  bool hint_matched = false;
+  if (hint_child) {
+    ++counters_.hints_replayed;
+    rep.hint = HintUse::Replayed;
+    rep.hint_moves = hint_turn;
+    rep.hint_child_key = hint_child->zobrist();
+    // At the root a legal turn in hand: the fallback, recorded before its search (5.4, NT5).
+    if (ply == 0) root_hint_ = hint_turn;
+    if (limited && !candidate_turn(s, hint_turn)) {
+      ++counters_.hints_outside_candidates;
+      rep.hint_outside_candidates = true;
+    }
+    // The node's first turn: the full window.
+    Line child_line;
+    const SearchResult r = node(*hint_child, depth - 1, -beta, -alpha, ply + 1, child_line);
+    if (aborted_) {
+      skipped = true;
+      end = NodeEnd::Aborted;
+    } else if (take(r, hint_turn, child_line)) {
+      end = NodeEnd::HintCut;
+      ++counters_.hint_cuts;
+    }
+  }
+
   // ---- the generator, under the budget rule (5.4) -------------------------------------
-  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below);
+  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band);
   std::unique_ptr<t5d::TurnGenerator> gen;
   std::uint64_t id = 0;
   const auto failed = [&]() {
@@ -465,12 +829,15 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     if (seams_.on_generator) seams_.on_generator(GeneratorPoint::Threw, id, s);
   };
   t5d::SearchBudget gen_budget;
-  if (!scorer.fits()) {
+  if (end == NodeEnd::Aborted || end == NodeEnd::HintCut) {
+    // No generator: the hint decided the node, or the node limit stopped it.
+  } else if (!scorer.fits()) {
     ++counters_.layouts_unfit;
     end = NodeEnd::Unfit;
   } else {
     gen_budget = budget(saturating_add(options_.generator_nodes, t5d::count_moves(s, scratch_)), options_.generator_stored);
     id = ++generators_;
+    if (!band.empty()) ++counters_.hint_band_nodes;
     try {
       if (seams_.on_generator) {
         const SeamScorer seam(scorer, seams_, id, s);
@@ -527,6 +894,13 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     ++yielded;
     ++counters_.turns_pulled;
     if (ply == 0 && !root_first_) root_first_ = t->moves;
+    // The replayed hint's own copy: the same key and the same position, passed over before
+    // any candidate test; it is not a skip.
+    if (hint_child && !hint_matched && t->result.zobrist() == rep.hint_child_key && t5d::same_position(t->result, *hint_child)) {
+      hint_matched = true;
+      ++counters_.hints_matched;
+      continue;
+    }
     if (limited) {
       const std::optional<std::int64_t> sum = exact_integer(t->score);
       if (!sum) throw std::logic_error("search: a turn's score is not an exact integer");
@@ -545,12 +919,33 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
         widened = true;
       }
     }
+    // The windows (6.1 step 7): PVS. The first turn searched gets (-beta, -a); every later
+    // one the null window, searched again with (-beta, -a) when it lands strictly inside.
+    const Value a = std::max(alpha, best);
+    const bool null_window = options_.pvs && searched > 0 && beta - a > 1;
     Line child_line;
-    const SearchResult r = node(t->result, depth - 1, -beta, -std::max(alpha, best), ply + 1, child_line);
+    SearchResult r = node(t->result, depth - 1, null_window ? -a - 1 : -beta, -a, ply + 1, child_line);
     if (aborted_) {  // the child was cut short: its result is not used
       skipped = true;
       end = NodeEnd::Aborted;
       break;
+    }
+    if (null_window && -r.value > a && -r.value < beta) {
+      ++rep.researched;
+      ++counters_.pvs_researches;
+      Line again;
+      const SearchResult second = node(t->result, depth - 1, -beta, -a, ply + 1, again);
+      if (aborted_) {
+        // The second search cut short: the first result, a lower bound on the turn, is taken,
+        // and the node, cut short, returns at most a lower bound.
+        (void)take(r, t->moves, child_line);
+        rep.research_cut = true;
+        skipped = true;
+        end = NodeEnd::Aborted;
+        break;
+      }
+      r = second;
+      child_line = std::move(again);
     }
     if (take(r, t->moves, child_line)) {
       end = NodeEnd::Cutoff;
@@ -575,6 +970,10 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   if (widened) ++counters_.widenings;
   rep.widened = widened;
   rep.yielded = yielded;
+  // A turn was searched (the hint) and the pulling ended early with legal turns maybe left.
+  if (searched > 0 && (end == NodeEnd::Stopped || end == NodeEnd::Failed || end == NodeEnd::Unfit)) skipped = true;
+  // The exhausted generator must have yielded the replayed hint's copy exactly once.
+  if (hint_child && end == NodeEnd::Exhausted && !hint_matched) ++counters_.hints_unmatched;
 
   // ---- no turn searched -----------------------------------------------------------------
   if (searched == 0 && !aborted_) {
@@ -586,11 +985,15 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       if (seams_.in_check(s)) {
         ++counters_.mates;
         rep.best = mated_at(ply);
-        return done(SearchResult{mated_at(ply), Bound::Exact, true});
+        const SearchResult r{mated_at(ply), Bound::Exact, true};
+        store(s, ply, kMaxPly, r, nullptr, rep);
+        return done(r);
       }
       ++counters_.stalemates;
       rep.best = 0;
-      return done(SearchResult{0, Bound::Exact, true});
+      const SearchResult r{0, Bound::Exact, true};
+      store(s, ply, kMaxPly, r, nullptr, rep);
+      return done(r);
     }
     // Stopped, failed or unfit with no turn: the depth-first detector, under its budget.
     rep.detector = true;
@@ -620,11 +1023,15 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       if (checked) {
         ++counters_.mates;
         rep.best = mated_at(ply);
-        return done(SearchResult{mated_at(ply), Bound::Exact, true});
+        const SearchResult r{mated_at(ply), Bound::Exact, true};
+        store(s, ply, kMaxPly, r, nullptr, rep);
+        return done(r);
       }
       ++counters_.stalemates;
       rep.best = 0;
-      return done(SearchResult{0, Bound::Exact, true});
+      const SearchResult r{0, Bound::Exact, true};
+      store(s, ply, kMaxPly, r, nullptr, rep);
+      return done(r);
     }
     skipped = true;  // at most one turn is searched here
     if (mr.verdict == t5d::Outcome::Ongoing) {
@@ -641,14 +1048,17 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       }
     }
     if (searched == 0 && !aborted_) {
-      // The detector stopped too (or its witness failed): the static evaluation, unproven.
+      // The detector stopped too (or its witness failed): the static evaluation, unproven,
+      // stored with the proven bit clear and never as a mate (6.3).
       ++counters_.unproven_evaluations;
       rep.unproven_evaluation = true;
       rep.end = end;
       rep.skipped = true;
       const Value v = evaluate(s);
       rep.best = v;
-      return done(SearchResult{v, Bound::None, false});
+      const SearchResult r{v, Bound::None, false};
+      store(s, ply, depth, r, nullptr, rep);
+      return done(r);
     }
   }
   rep.end = end;
@@ -660,7 +1070,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   rep.skipped = skipped;
   if (searched == 0) {
     // Cut short before any turn was searched to the end: nothing is known. The root takes
-    // its static evaluation for a value (its turn is the first one pulled).
+    // its static evaluation for a value (its turn is the first one pulled, or its hint).
     rep.end = NodeEnd::Aborted;
     return done(SearchResult{ply == 0 ? evaluate(s) : 0, Bound::None, false});
   }
@@ -691,7 +1101,10 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     value = value > 0 ? kScoreClamp : -kScoreClamp;
     bound = Bound::None;
   }
-  return done(SearchResult{value, bound, proven});
+  const SearchResult result{value, bound, proven};
+  // The store (6.1 step 10): never from a node the node limit cut short.
+  if (!aborted_) store(s, ply, depth, result, line.empty() ? nullptr : &line.front(), rep);
+  return done(result);
 }
 
 }  // namespace fractal
