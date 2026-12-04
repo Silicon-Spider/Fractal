@@ -16,6 +16,7 @@
 #   fractal-net      writes the bootstrap and test nets to net files, and inspects a net file
 #   fractal-evalcost what an evaluation costs by bucket, and the attack channel's share (NM6)
 #   fractal-searchcheck the search held to the rules engine on every t0database turn start
+#   fractal-notation every t0database game written as 5DUCI's position and read back
 #
 # Configure into build/engine: the harness runs ./build/engine/t5d-gate.
 #   cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -253,6 +254,8 @@ target_compile_definitions(t5d-tests PRIVATE
 #              (include/fractal/tt.hpp); check_search_calls.py holds it to the same calls.
 #              The search's driver (the probe and store, the hint, PVS, iterative
 #              deepening, aspiration) is in search.cpp
+#   notation   the text of 5DUCI (spec 11): moves, turns, lines and `position`, read and
+#              written (include/fractal/notation.hpp)
 #
 # Each SIMD path is a file of its own, and only that file is compiled with its instruction
 # set: kernels_avx2.cpp with -mavx2, kernels_avx512.cpp with -mavx512f -mavx512bw. Those
@@ -283,6 +286,7 @@ add_library(fractal_core STATIC
   ${FRACTAL_KERNEL_SOURCES}
   src/net.cpp
   src/net_file.cpp
+  src/notation.cpp
   src/relations.cpp
   src/search.cpp
   src/tt.cpp)
@@ -306,7 +310,9 @@ endif()
 # reference minimax, positions and node checks in tests/search_reference.hpp for the search's
 # later suites. test_tt holds the transposition table and the packed sub-move (spec 6, NA2).
 # test_search_driver holds the driver - the table in the search, the hint, PVS, iterative
-# deepening and aspiration (spec 6, 6.1; NA1, NA2) - to the same reference, NM15 again. A second runner, so the copied suite stays exactly
+# deepening and aspiration (spec 6, 6.1; NA1, NA2) - to the same reference, NM15 again.
+# test_notation holds the text of 5DUCI to the moves and states of the rules engine (spec 11).
+# A second runner, so the copied suite stays exactly
 # the copied suite. test_net_file replaces the program's global operator new and delete with
 # malloc and free, to watch allocations (its header comment).
 #
@@ -324,6 +330,7 @@ add_executable(fractal-tests
   tests/test_kernels.cpp
   tests/test_legality.cpp
   tests/test_net_file.cpp
+  tests/test_notation.cpp
   tests/test_pool.cpp
   tests/test_relations.cpp
   tests/test_search_base.cpp
@@ -377,6 +384,10 @@ target_compile_definitions(fractal-evalcost PRIVATE
 add_executable(fractal-searchcheck tools/bench/fractal_searchcheck.cpp)
 target_link_libraries(fractal-searchcheck PRIVATE fractal_core t5d_core)
 
+# Spec 11 (NE1): every t0database game written as 5DUCI's `position` and read back.
+add_executable(fractal-notation tools/bench/fractal_notation.cpp)
+target_link_libraries(fractal-notation PRIVATE fractal_core t5d_core)
+
 # ---- MinGW: no dependence on the toolchain's runtime DLLs ---------------------------
 #
 # With MSYS2's MinGW-w64 g++, libstdc++, libgcc and winpthreads are DLLs of the
@@ -384,7 +395,7 @@ target_link_libraries(fractal-searchcheck PRIVATE fractal_core t5d_core)
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck)
+  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
