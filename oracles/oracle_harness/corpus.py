@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/corpus.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: ftxi's online games fed with their Variant header written as Board (Fractal G1a corpus rulings); the check asks git once a source, not once a record; see PROVENANCE.md
 """The pinned game-record corpus.
 
 Third-party records are never copied into this repository. The manifest names
@@ -23,6 +23,11 @@ text; one with a move the specification cannot express is given to no source.
 The manifest pins what the sources read as it pins the stored bytes: such a
 record's entry says `converted`, the SHA-256 of the converted text (or
 "unsupported"), and feed() refuses to hand over anything else.
+
+And one more, Fractal's (G1a rulings of 28 and 29 November 2026): a record of
+ftxi's online collection names its variant in ftxi's Variant header, and is fed
+with that header written as the notation's Board header (variant_header.py),
+pinned in `converted` the same way.
 """
 
 from __future__ import annotations
@@ -31,7 +36,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import export_form, gitutil, paths
+from . import export_form, gitutil, paths, variant_header
 from .headers import board_header, declared_board, has_fen_boards
 from .lockfile import Lock
 from .util import Finding, HarnessError, load_toml, sha256_bytes
@@ -74,20 +79,25 @@ class Record:
     # Only for a record in the official client's export form (CONVERTED_SOURCE's):
     # the SHA-256 of the 5dpgn text every source reads instead (export_form.py),
     # or UNSUPPORTED where a move of it has no form in the notation specification.
+    # And for one of ftxi's online games with a Variant header: the SHA-256 of the
+    # text with that header written as Board (variant_header.py).
     converted: str = ""
 
     @property
     def fed_sha256(self) -> str:
         """The SHA-256 of what the sources' answers about this record are about.
 
-        The stored record's, except for a record read as converted from the
-        export form: then the converted text's, which is what every source read.
+        The stored record's, except for a record read other than as stored -
+        converted from the export form, or one of ftxi's online games with its
+        Variant header written as Board: then the text every source read.
         """
         return self.converted if self.converted not in ("", UNSUPPORTED) else self.sha256
 
     @property
     def reading(self) -> str:
         """How the sources read this record, where it is not as stored: for reports and DISAGREEMENTS.md."""
+        if self.converted and variant_header.applies(self.source, self.path):
+            return "read with its Variant header written as the notation's Board header"
         if self.converted == UNSUPPORTED:
             return ("in the official client's export form, with a move the notation specification cannot express: "
                     f"given to no source (every source: unsupported, {EXPORT_FORM})")
@@ -166,8 +176,22 @@ class Feed:
     unsupported: str = ""  # why no source is given the record; empty when every source is
 
 
-def _conversion(record: Record, fed: bytes) -> tuple[export_form.Conversion | None, str]:
-    """(the conversion of a record of CONVERTED_SOURCE's, or None; what its manifest entry's `converted` must say)."""
+@dataclass(frozen=True)
+class _Rewritten:
+    """One of ftxi's online games with its Variant header written as Board (variant_header.py)."""
+
+    text: bytes
+
+
+def _conversion(record: Record, fed: bytes) -> tuple[export_form.Conversion | _Rewritten | None, str]:
+    """(the conversion of a record, or None; what its manifest entry's `converted` must say).
+
+    A record of CONVERTED_SOURCE's in the export form is converted (export_form.py); one of
+    ftxi's online games with a Variant header has it rewritten as Board (variant_header.py).
+    """
+    if variant_header.applies(record.source, record.path):
+        text = variant_header.convert(fed)
+        return (None, "") if text is None else (_Rewritten(text), sha256_bytes(text))
     if record.source != CONVERTED_SOURCE:
         return None, ""
     conversion = export_form.convert(fed)
@@ -179,15 +203,17 @@ def _conversion(record: Record, fed: bytes) -> tuple[export_form.Conversion | No
 def feed(record: Record, lock: Lock) -> Feed:
     """The record as it is fed to every source: stored bytes with CRLF folded to LF - and,
     for a record of CONVERTED_SOURCE's in the official client's export form, converted
-    to the notation specification's 5dpgn (export_form.py, CHECKPOINT 3).
+    to the notation specification's 5dpgn (export_form.py, CHECKPOINT 3); for one of
+    ftxi's online games, with its one Variant header written as Board (variant_header.py,
+    Fractal's G1a corpus rulings).
 
     Some records are stored with CRLF line endings. Folding them keeps the input
     identical across platforms (a C++ oracle on Windows folds CRLF itself when it
     reads stdin in text mode; on Linux it would not).
 
-    What the sources read is pinned like the stored bytes: a converted text, or a
-    refusal, that is not what the manifest's `converted` says stops the run here
-    (verify names the value).
+    What the sources read is pinned like the stored bytes: a converted or rewritten
+    text, or a refusal, that is not what the manifest's `converted` says stops the run
+    here (verify names the value).
     """
     data = _stored_bytes(record, lock)
     if sha256_bytes(data) != record.sha256:
@@ -195,9 +221,13 @@ def feed(record: Record, lock: Lock) -> Feed:
     fed = data.replace(b"\r\n", b"\n")
     conversion, pinned = _conversion(record, fed)
     if pinned != record.converted:
+        how = ("writing its Variant header as Board" if variant_header.applies(record.source, record.path)
+               else "converting it from the export form")
         raise HarnessError(
-            f"corpus record {record.id}: the manifest says converted = {record.converted!r}, and converting it from "
-            f"the export form gives {pinned!r} (run: python {paths.HARNESS_REL}/harness.py verify)")
+            f"corpus record {record.id}: the manifest says converted = {record.converted!r}, and {how} "
+            f"gives {pinned!r} (run: python {paths.HARNESS_REL}/harness.py verify)")
+    if isinstance(conversion, _Rewritten):
+        return Feed(data=conversion.text)
     if conversion is None or not conversion.export_form:
         return Feed(data=fed)
     if conversion.refused:
@@ -213,10 +243,83 @@ def read(record: Record, lock: Lock) -> bytes:
     return given.data
 
 
+class _Pinned:
+    """What one pinned source holds at its locked commit, asked of git once for a whole check and
+    not once a record (Fractal: with 768 records the check launched git some 3,000 times, 40 s of
+    every `verify` and of every gate run). It answers as gitutil's own calls answer, one by one:
+    whether the source is checked out, whether it has the commit, the object at a path, a blob's
+    bytes. It lives for one check: nothing is remembered from one check to the next.
+    """
+
+    def __init__(self, pin) -> None:
+        self.pin = pin
+        self._is_checkout: bool | None = None
+        self._has_commit: bool | None = None
+        self._tree: dict[str, str] | None = None
+        self._asked: dict[str, str | None] = {}
+        self._blobs: dict[str, bytes] = {}
+
+    @property
+    def is_checkout(self) -> bool:
+        if self._is_checkout is None:
+            self._is_checkout = gitutil.is_checkout(self.pin.checkout)
+        return self._is_checkout
+
+    @property
+    def readable(self) -> bool:
+        """Checked out, at a commit it holds."""
+        if not self.is_checkout:
+            return False
+        if self._has_commit is None:
+            self._has_commit = gitutil.has_commit(self.pin.checkout, self.pin.commit)
+        return self._has_commit
+
+    def blob_id(self, path: str) -> str | None:
+        """The object at ``path`` in the locked commit, or None: gitutil.blob_id's answer."""
+        if self.readable:
+            if self._tree is None:
+                self._tree = {entry: oid for _, oid, entry in gitutil.list_tree(self.pin.checkout, self.pin.commit)}
+            if path in self._tree:
+                return self._tree[path]
+        # A path the listing lacks - no such file, a directory - and a source that is not readable
+        # are asked of git itself, as each always was.
+        if path not in self._asked:
+            self._asked[path] = gitutil.blob_id(self.pin.checkout, self.pin.commit, path)
+        return self._asked[path]
+
+    def load(self, blobs: list[str]) -> None:
+        """Read these blobs in one run of git, for blob() to hand out."""
+        self._blobs.update(gitutil.read_blobs(self.pin.checkout, [blob for blob in blobs if blob not in self._blobs]))
+
+    def blob(self, blob: str) -> bytes:
+        """The blob's bytes: gitutil.read_blob's answer, and its error for what is no blob."""
+        if blob not in self._blobs:
+            self._blobs[blob] = gitutil.read_blob(self.pin.checkout, blob)
+        return self._blobs[blob]
+
+
 def verify(records: list[Record], lock: Lock) -> list[Finding]:
     findings: list[Finding] = []
     seen_ids: set[str] = set()
     seen_hashes: dict[str, str] = {}
+    sources: dict[str, _Pinned] = {}
+
+    def source_of(name: str) -> _Pinned:
+        if name not in sources:
+            sources[name] = _Pinned(lock.pin(name))
+        return sources[name]
+
+    # The bytes of every record whose blob is where the manifest says it is, read in one run of
+    # git a source; the checks below then ask for them one by one, as before.
+    wanted: dict[str, list[str]] = {}
+    for record in records:
+        if record.source != LOCAL and record.source in lock.pins:
+            source = source_of(record.source)
+            if source.readable and source.blob_id(record.path) == record.blob:
+                wanted.setdefault(record.source, []).append(record.blob)
+    for name, blobs in wanted.items():
+        source_of(name).load(blobs)
+
     for record in records:
         tag = f"corpus record {record.id}"
         if not _ID.match(record.id):
@@ -240,10 +343,11 @@ def verify(records: list[Record], lock: Lock) -> list[Finding]:
                 findings.append(Finding("record-source", f"{tag}: source '{record.source}' is not pinned in the lock file"))
                 continue
             pin = lock.pin(record.source)
-            if not gitutil.is_checkout(pin.checkout) or not gitutil.has_commit(pin.checkout, pin.commit):
+            source = source_of(record.source)
+            if not source.readable:
                 findings.append(Finding("record-unreadable", f"{tag}: source '{pin.id}' is not checked out at its locked commit"))
                 continue
-            actual = gitutil.blob_id(pin.checkout, pin.commit, record.path)
+            actual = source.blob_id(record.path)
             if actual is None:
                 findings.append(Finding("record-missing", f"{tag}: {record.path} does not exist at {pin.id}@{pin.commit[:12]}"))
                 continue
@@ -251,14 +355,13 @@ def verify(records: list[Record], lock: Lock) -> list[Finding]:
                 findings.append(Finding(
                     "record-blob", f"{tag}: {pin.id}:{record.path} is blob {actual[:12]}, manifest pins {record.blob[:12]}"))
                 continue
-            data = gitutil.read_blob(pin.checkout, record.blob)
+            data = source.blob(record.blob)
             for other in record.also_at:
                 other_pin, _, other_path = other.partition(":")
                 if other_pin not in lock.pins:
                     findings.append(Finding("record-also-at", f"{tag}: also_at '{other}' names an unpinned source"))
                     continue
-                target = lock.pin(other_pin)
-                if gitutil.blob_id(target.checkout, target.commit, other_path) != record.blob:
+                if source_of(other_pin).blob_id(other_path) != record.blob:
                     findings.append(Finding("record-also-at", f"{tag}: also_at '{other}' is not the same blob"))
 
         if sha256_bytes(data) != record.sha256:
@@ -284,7 +387,12 @@ def verify(records: list[Record], lock: Lock) -> list[Finding]:
                 f"manifest says fen = {str(record.fen).lower()}"))
         conversion, pinned = _conversion(record, fed)
         if record.converted != pinned:
-            if conversion is None:
+            if variant_header.applies(record.source, record.path):
+                why = ("one of ftxi's online games, fed with its Variant header written as Board: "
+                       f'converted = "{pinned}"' if pinned else
+                       "one of ftxi's online games with no single Variant header to rewrite, or a Board header: "
+                       "drop converted")
+            elif conversion is None:
                 why = f"only {CONVERTED_SOURCE}'s records are converted from the export form: drop converted"
             elif not pinned:
                 why = "the record is not in the official client's export form: drop converted"
@@ -316,6 +424,7 @@ def verify_local(records: list[Record]) -> list[Finding]:
 
 def verify_excluded(excluded: list[Excluded], lock: Lock) -> list[Finding]:
     findings = []
+    sources: dict[str, _Pinned] = {}
     for entry in excluded:
         tag = f"corpus exclusion {entry.source}:{entry.path}"
         if not entry.reason.strip():
@@ -323,8 +432,10 @@ def verify_excluded(excluded: list[Excluded], lock: Lock) -> list[Finding]:
         if entry.source not in lock.pins:
             findings.append(Finding("excluded-source", f"{tag}: source is not pinned in the lock file"))
             continue
-        pin = lock.pin(entry.source)
-        if gitutil.is_checkout(pin.checkout) and gitutil.blob_id(pin.checkout, pin.commit, entry.path) is None:
+        if entry.source not in sources:
+            sources[entry.source] = _Pinned(lock.pin(entry.source))
+        source = sources[entry.source]
+        if source.is_checkout and source.blob_id(entry.path) is None:
             findings.append(Finding("excluded-missing", f"{tag}: no such file at the pinned commit - drop the exclusion"))
     return findings
 
@@ -364,6 +475,10 @@ def describe_candidate(pin_id: str, path: str, blob: str, lock: Lock) -> dict:
         conversion = export_form.convert(fed)
         if conversion.export_form:
             stub["converted"] = UNSUPPORTED if conversion.refused else sha256_bytes(conversion.text)
+    if variant_header.applies(pin_id, path):
+        rewritten = variant_header.convert(fed)
+        if rewritten is not None:
+            stub["converted"] = sha256_bytes(rewritten)
     return stub
 
 

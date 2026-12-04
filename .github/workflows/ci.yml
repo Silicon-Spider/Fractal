@@ -66,6 +66,8 @@ jobs:
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+      - name: t0database's set-ups, held to the table recorded from the engine's replay
+        run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
       - name: Harness self-test
@@ -138,6 +140,8 @@ jobs:
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
+      - name: t0database's set-ups, held to the table recorded from the engine's replay
+        run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: Near-mate bench smoke test
         run: build/engine/fractal-bench --quick --sections mate --no-pin
       - name: Harness self-test
@@ -155,6 +159,40 @@ jobs:
           grep -q ': 0 declined$' gate.txt
       - name: The build wrote nothing under the harness
         run: test -z "$(git status --porcelain -- oracles/)"
+
+  copy-check:
+    # Fractal's own copy check (spec 3.5; NR8, NF12): this repository against the engines whose
+    # code must never be in it, each at a pinned commit, and against the parts of Temporal-5D
+    # that were not copied. The sources are fetched into a cache outside the checkout, which
+    # only the tool reads. The oracle harness's side is the gate job's, below.
+    name: copy check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The copy check's own tests
+        run: python -m unittest discover -s tools/tests
+      - name: Restore the pinned sources
+        id: sources
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/copy-check
+          key: copy-check-${{ hashFiles('tools/copy_check.toml') }}
+      - name: This repository against the engines it must hold no code of
+        env:
+          FRACTAL_COPY_CHECK_CACHE: ${{ runner.temp }}/copy-check
+        run: python tools/copy_check.py
+      - name: Save the pinned sources
+        if: steps.sources.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/copy-check
+          key: ${{ steps.sources.outputs.cache-primary-key }}
 
   gate:
     # The gate's commit tier (spec 3.5; NR6, NM1): every static check, then the engine

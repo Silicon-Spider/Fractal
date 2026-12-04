@@ -2,7 +2,7 @@
 #   source: oracles/known-divergences.toml
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  changed: ftxi's entries at the pin bump to v0.5.2 (Fractal G1a ruling 2); see PROVENANCE.md
+#   state:  changed: ftxi's entries at the pin bump to v0.5.2 (Fractal G1a ruling 2); KD-0051 withdrawn and KD-0173 added (Fractal G1a corpus rulings); see PROVENANCE.md
 # Known divergences: places where an oracle is wrong and the engine is right.
 #
 # When the engine and an oracle disagree, the rulebook decides. If the engine is
@@ -114,6 +114,24 @@
 # KD-0171 and KD-0172 are new at that pin: v0.5.2 reads Standard - Half Reflected,
 # which v0.4.10 did not, and sets it up with White's king and queen exchanged
 # where the game exchanges Black's.
+#
+# 2026-12-02, in Fractal: KD-0051 was withdrawn (G1a corpus rulings of 29
+# November 2026, ruling 1; docs/gates/G1a-corpus-recorded.md). It recorded the
+# notation parser's refusal of cwmtt/100_timelines' first move, '(0T1)a2a3', a
+# pawn move written with its source square. Under that ruling the notation
+# driver reports a record unsupported from such a move, one of the two forms the
+# notation specification allows and the parser misreads, under the reason
+# pawn_source_square: once the notation source was recorded again, it gave no
+# answer at that action, and verify reported the entry (divergence-golden), as
+# an entry is about an answer the oracle gives. No answer of the engine's moved,
+# and ftxi, cwmtt and Chess in 5D still play the move, so an engine that came to
+# refuse it would still be found: no entry was removed to silence a telltale.
+# Its id is not reused.
+#
+# KD-0173 is new with those games: Chess in 5D calls the final position of
+# ftxi/126 (t0database game 70) checkmate, where the engine, ftxi, ftxi:naive,
+# cwmtt and cwmtt:naive count 164 legal actions - a third false checkmate
+# beside R7's two.
 #
 # [[divergence]]
 # id = "KD-0001"
@@ -269,21 +287,6 @@ added = "2026-10-02"
 notes = "Triage 2026-10-02, class (d): a jump written without the moving piece's square ('N>>d3'). The engine's reader requires it (engine README, 'Jumps')."
 
 [[divergence]]
-id = "KD-0051"
-oracle = "notation"
-pin = "99f6163a9c95a6a9740b20fb5f3c7f6503a166a0"
-record = "cwmtt/100_timelines"
-record_sha256 = "caee1585fdb2ff207c4fb592633d8f9e63b71402a346e087ebbd682b939714ec"
-kind = "legality"
-index = 1
-engine_value = "accepted"
-oracle_value = "rejected:no_matching_move"
-notation = "README of adri326/5dchess-notation (oracles/third_party/notation/README.md). 'Moves, Physical moves': 'Physical moves are written the same as traditional chess standard algebraic notation.'; 'Notes, Omission': 'As in SAN, parts of the source square's coordinates may be omitted.' - they may be omitted, so they may also be written in full; the specification's own game (Full examples, Shad vs PseudoAbstractMeta, turn 22) writes '(3T11)Qg7g6*!' with the full source square where SAN would write Q7g6 (two white queens, on g7 and g4, reach g6). '(0T1)a2a3' is a pawn move with its source square written in full and the pawn's letter left out, as SAN leaves it out."
-upstream = "unreported: the notation repository's parser does not read a pawn move with its source square in full; not yet drafted for upstream"
-added = "2026-10-02"
-notes = "Triage 2026-10-02, class (f): the notation parser (parse-only) cannot read '(0T1)a2a3'; the engine, ftxi, cwmtt and Chess in 5D all play it. The weakest citation of the file: SAN itself never writes a pawn's source square, and the specification never shows one outside its export proposal ('(0T1)d2(0T1)d4'); it rests on 'Omission' and the specification's own Qg7g6."
-
-[[divergence]]
 id = "KD-0052"
 oracle = "ftxi"
 pin = "e6cf82403c3580ebad4b385f24d610a87438d322"
@@ -402,3 +405,18 @@ notation = "5DPGN specification (oracles/third_party/notation/README.md at the p
 upstream = "unreported: found on 2026-11-28 at the pin bump to v0.5.2. ftxi documents the board it sets up, so this is a question about the variant's set-up, citing the sources above, for the project owner to file (docs/gates/G1a-ftxi-pin.md)"
 added = "2026-11-28"
 notes = "Found 2026-11-28 at the pin bump (docs/gates/G1a-ftxi-pin.md), ftxi's exhaustive search (ftxi:naive; the same set-up). At v0.4.10 ftxi did not read this board (unsupported: setup, no positions). Verified with observe --source ftxi --record cwmtt/test1 and the driver's state event at position 0, which writes r*nbqk*bnr*/p*p*p*p*p*p*p*p*/8/8/8/8/P*P*P*P*P*P*P*P*/R*NBK*QBNR*. ftxi then stops at action 9, 5. (0T5)Qd1>>(0T3)f3~ (rejected: no_matching_move): White's queen moves from d1. The record's later moves take Black's king from d8 (action 16, (1T6)Kd8>(0T6)c8) and Black's queen from e8 (action 18, (0T7)Qe8>>(1T6)e7~). cwmtt, Chess in 5D and the notation parser hold the engine's boards and play all 20 actions. A parse divergence: nothing of ftxi's on this record is compared with the engine, as when ftxi read none of it."
+
+[[divergence]]
+id = "KD-0173"
+oracle = "chessin5d"
+pin = "ee403c80e8c132fc4d168f5b99ddd9b8fe5cc17b"
+record = "ftxi/126"
+record_sha256 = "7e163e24f462eb0d6b097a89f3ec0a53c3b8cda0a06f163a77e6956308427c21"
+kind = "terminal"
+index = 28
+engine_value = "none"
+oracle_value = "checkmate"
+rulebook = "docs/rules/README.md C5 (high): the game ends only when the player to move has no legal turn - 'a sequence of moves, over any combination of boards and including every time-travel move, that shifts the present to the opponent and leaves all the player's royal pieces safe'; here 164 legal actions exist (counted alike by ftxi, ftxi:naive, cwmtt and cwmtt:naive, at the same boards and pieces); the engine counts 164, so the position is not checkmate. White is in check, as the engine, ftxi and Chess in 5D agree."
+upstream = "unreported: a third false checkmate of 5d-chess-js beside the two of ruling R7; its own action enumerator stops at its heap limit at this position (observe --actions 28: limit mate_heap_mb), so whether it is the same mate-search defect is not confirmed; for the project owner to file with the other two (R7)"
+added = "2026-12-02"
+notes = "Found 2026-12-02 when t0database's games went into the corpus (docs/gates/G1a-corpus-recorded.md): ftxi/126 is t0database game 70, Standard - Turn Zero, and position 28 is its final position. The recorded golden files give in_check true (ftxi, ftxi:naive, Chess in 5D), 164 legal actions (ftxi, ftxi:naive, cwmtt, cwmtt:naive) and terminal none from all four, checkmate from Chess in 5D alone; the five sources hold the same boards and pieces there (placement hash c8c899a4258dd99d41f06a44cc4d7804). Verified with the engine's adapter (in check, 164 legal actions, terminal none) and a nightly gate run restricted to the record, whose one finding this is."

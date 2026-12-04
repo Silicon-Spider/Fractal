@@ -2,10 +2,12 @@
 //   source: engine/src/board.cpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  unchanged: below this header the file is byte for byte the source
+//   state:  changed: boards are made from the per-thread pools of t5d/pool.hpp (Fractal spec 3.3 item 1); see PROVENANCE.md
 // BoardBuilder: assembling boards, with the content hash kept incrementally.
 
 #include "t5d/board.hpp"
+
+#include "t5d/pool.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -70,7 +72,7 @@ void BoardBuilder::set_en_passant(int square) {
   if (square != kNoSquare) d_.content_hash ^= zobrist::en_passant_key(square);
 }
 
-BoardRef BoardBuilder::publish() const { return std::make_shared<const Board>(Board::Key{}, d_); }
+BoardRef BoardBuilder::publish() const { return detail::make_pooled<const Board>(Board::Key{}, d_); }
 
 std::uint64_t content_hash_from_scratch(const Board& board) noexcept {
   std::uint64_t hash = 0;

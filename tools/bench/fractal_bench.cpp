@@ -1,6 +1,9 @@
 // tools/bench/fractal_bench.cpp - fractal-bench: Fractal's Phase 0 baseline speeds
 // (docs/MEASUREMENTS.md), measured on the rules engine copied from Temporal-5D (spec
-// 3.1; namespace t5d). New code: no tool of Temporal-5D's is copied here. It reads
+// 3.1; namespace t5d). New code: no tool of Temporal-5D's is copied here, but two
+// pieces take the steps Temporal-5D's bench takes, because M9's definition is those
+// steps: class_seed and the stream's seeded shuffle (below). tools/copy_check.toml
+// waives them for that reason (docs/gates/G1a-copy-check.md). It reads
 // only the copied public headers (engine/include/t5d) and the copied synthetic
 // player (engine/tools/synthetic.hpp), and holds no rule of chess or of 5D movement
 // and no evaluation of any kind: every move, turn and verdict comes from the engine.
@@ -117,12 +120,12 @@ std::atomic<std::uint64_t> g_sink{0};
 
 // ---- small helpers ----------------------------------------------------------------------
 
-std::string trim(std::string s) {
-  const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
-  while (!s.empty() && space(s.back())) s.pop_back();
-  std::size_t i = 0;
-  while (i < s.size() && space(s[i])) ++i;
-  return s.substr(i);
+// The text without the white space at either end.
+std::string trim(const std::string& s) {
+  static constexpr char kWhite[] = " \t\n\r";
+  const std::size_t first = s.find_first_not_of(kWhite);
+  if (first == std::string::npos) return {};
+  return s.substr(first, s.find_last_not_of(kWhite) - first + 1);
 }
 
 std::string fixed_text(const char* fmt, double v) {
@@ -154,12 +157,15 @@ double median(std::vector<double> v) {
   return n % 2 == 1 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);
 }
 
-// The nearest-rank percentile (q in (0, 1]).
+// The nearest-rank percentile (q in (0, 1]): the smallest value with at least q of
+// the sample at or below it.
 double percentile(std::vector<double> v, double q) {
   if (v.empty()) return std::nan("");
-  std::sort(v.begin(), v.end());
-  const auto rank = static_cast<std::size_t>(std::ceil(q * static_cast<double>(v.size())));
-  return v[std::min(v.size(), std::max<std::size_t>(rank, 1)) - 1];
+  std::size_t rank = static_cast<std::size_t>(std::ceil(q * static_cast<double>(v.size())));
+  rank = std::clamp<std::size_t>(rank, 1, v.size());
+  const auto nth = v.begin() + static_cast<std::ptrdiff_t>(rank - 1);
+  std::nth_element(v.begin(), nth, v.end());
+  return *nth;
 }
 
 double min_of(const std::vector<double>& v) {

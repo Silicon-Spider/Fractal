@@ -563,3 +563,172 @@ Nanoseconds per position, median of five runs, with the lowest and highest run i
 - **At 50 boards and more the difference is within the spread:** under 1% at 50 to 99 boards and 1.6% at 100 to 199.
 - **Construction and the first turn are unchanged,** as they should be: 6d changes only what is recorded.
 - **The generator did the same work:** the same nodes and points judged in every run, and no successor failed the scan.
+
+## 8. The oracle harness's times after the corpus change (2026-12-02)
+
+The corpus change (`docs/gates/G1a-corpus-recorded.md`) took the oracle corpus from 41 records to 768. Its review predicted that `verify`, every gate run and the selftest would slow down, because the corpus check asks git four times about every pinned record. These are the times, so that the fix owed for it can be measured against them. No engine code changed.
+
+- **Machine:** the desktop of entry 1, quiet: no other project's job running, and each command run alone.
+- **Commit:** the commit that adds this entry; the one before it is `b923598`.
+- **Interpreter:** Python 3.12 (`py -3.12`).
+
+| Command | Before | After |
+| --- | ---: | ---: |
+| The corpus check alone (`corpus.verify`), on HEAD's manifest and on the new one, the same checkouts, two runs each | 2.0 s and 2.3 s, 158 git launches | 41.5 s and 42.1 s, 3,066 git launches |
+| `harness.py verify` | not timed | 54 s |
+| `harness.py gate --tier commit` | 33 s (entry 3) | 73 s |
+| `harness.py selftest` | 459 s, 687 tests (28 November) | 1,091 s, 697 tests |
+| of which `test_gate_live.py`, ten tests | not timed | 902 s |
+| `harness.py gate --tier nightly` | about 7 minutes (entry 3) | 1,659 s |
+
+- **The corpus check accounts for the growth of `verify` and of the commit tier:** about 40 s each. The commit tier runs it once in its static checks, as `verify` does, though it runs only the 41 commit records.
+- **`test_gate_live.py` runs the gate 14 times,** each with the corpus check, which is most of the selftest's growth.
+- **The nightly tier's growth is mostly real work:** every oracle search and the engine over 727 more games.
+- **The fix is owed as the next change:** ask git once per pin whether its checkout is at the locked commit, and take each record's blob from one listing of the pinned tree.
+
+## 9. Positions that copy without the heap: item 1 (2026-12-02)
+
+Item 1 of spec §3.3 as ruled on 29 November 2026, in three steps (`docs/gates/G1a-item-1.md`). Heap allocations and bytes are the program's own count and do not depend on the machine.
+
+- **Machine:** the desktop of entry 1, quiet: no other job running, and the counter read 6.6% busy just before the timed runs and 6.6% just after. One thread, pinned, priority above normal.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commits:** *before* is `1d35471`, whose engine is entry 6's step 2. *Step 1* is `e4da92f`, *step 2* `e28c1dd`, *step 3* `84eadb7`.
+- **Commands:**
+
+  ```
+  fractal-legality --records build/t0db --ceilings --passes 1 --no-pin --json FILE
+  fractal-legality --records build/t0db --verify                 (and with --turns 12)
+  fractal-legality --records build/t0db --pool-bytes --no-pin
+  fractal-legality --records build/t0db --passes 9 --json FILE    (each binary five times, in the order before, step 1, step 2, step 3)
+  fractal-bench --sections mate
+  ```
+
+### Allocations
+
+| Heap allocations per position | Before | Step 1 | Step 2 | Step 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Under 50 boards: build | 3.15 | 2.16 | 2.16 | 2.15 |
+| Under 50 boards: first | 22.11 | 18.52 | 14.36 | 14.16 |
+| Under 50 boards: K turns | 87.88 | 68.30 | 41.59 | 40.82 |
+| Under 50 boards: each further turn | 9.9 | 7.5 | 4.1 | 4.0 |
+| 50-99 boards: build | 3.61 | 2.77 | 2.77 | 2.61 |
+| 50-99 boards: K turns | 150.01 | 133.13 | 93.14 | 86.71 |
+| 100-199 boards: build | 4.93 | 4.57 | 4.57 | 3.93 |
+| 100-199 boards: K turns | 256.16 | 248.76 | 185.88 | 164.79 |
+
+- **Item 1's target is met:** the eight-turn node under 50 boards is at 40.82, against 51 (spec §3.3 item 6), and the estimate's 41 to 42 (`docs/gates/G1a-item-1-estimate.md`). At 50 to 99 boards it is at 86.71, against the estimate's 86.7.
+- **Step 1, the table inline,** takes 19.6 allocations from the node under 50 boards: a copy of a position of four timelines or fewer no longer allocates its table. Construction loses one (3.15 to 2.16).
+- **Step 2, the pools,** takes 26.7 more: the successors' boards and timelines, and the chunk lists, come from blocks the thread freed before. A thread's first positions pay the old figure; the tool makes many generators in a row on one thread, as the engine's search will.
+- **Step 3, the table from the pools,** takes 0.8 more under 50 boards, where few positions pass four timelines, and 6.4 at 50 to 99 boards and 21.1 at 100 to 199, where many do.
+- **The counts are the side branch's to the last digit** (68.30, 41.59, 40.82): folding the review's fixes into the steps moved none of them. With nine passes, as in the timed runs, the pools are warmer and step 2 reads 41.57 and step 3 40.80; each binary read the same counts in all five runs.
+
+### Times
+
+Nanoseconds per position, median of five runs, with the lowest and highest run in brackets:
+
+| | Before | Step 1 | Step 2 | Step 3 |
+| --- | ---: | ---: | ---: | ---: |
+| Under 50 boards: build | 4,228 (4,222-4,263) | 4,122 (4,103-4,134) | 4,123 (4,116-4,158) | 4,093 (3,924-4,106) |
+| Under 50 boards: first | 8,659 (8,656-8,742) | 8,542 (8,496-8,578) | 8,447 (8,373-8,502) | 8,418 (8,281-8,624) |
+| Under 50 boards: K turns | 23,016 (22,972-23,050) | 22,606 (22,563-22,720) | 22,167 (21,977-22,279) | 21,959 (21,733-22,038) |
+| 50-99 boards: build | 7,073 (6,966-7,211) | 7,013 (6,830-7,301) | 7,160 (6,853-7,299) | 7,118 (6,760-7,421) |
+| 50-99 boards: K turns | 60,932 (60,361-61,103) | 60,324 (59,992-61,071) | 59,598 (59,354-59,942) | 59,356 (58,863-59,669) |
+| 100-199 boards: build | 11,304 (11,081-11,472) | 11,051 (11,010-11,135) | 11,096 (10,960-11,199) | 11,015 (10,933-11,121) |
+| 100-199 boards: K turns | 113,832 (112,323-115,662) | 114,064 (112,710-114,881) | 112,056 (110,580-112,512) | 111,439 (109,691-111,807) |
+
+- **Under 50 boards the eight-turn node is 4.6% faster after the three steps:** 23,016 to 21,959 ns. Steps 1 and 2 each take about 2%, and every run of each is faster than every run of the binary before it. Step 3 takes 0.9%, inside the spread of step 2's runs.
+- **At 50 to 99 boards the node is 2.6% faster** (60,932 to 59,356 ns), by 1.0%, 1.2% and 0.4% at the three steps. **At 100 to 199 boards it reads 2.1% faster** (113,832 to 111,439), but the runs of so few positions (189) spread by up to 3%, so that is not settled.
+- **Construction is 2.5% faster under 50 boards after step 1** (4,228 to 4,122 ns), with one allocation fewer, and unchanged after it. At 50 boards and more it is within the spread.
+- **The gain is at the low end of G0's estimate,** which put item 1 at 10% to 40% of node time on Windows before item 6 and 2% to 15% after it (`docs/gates/G0.md`).
+- **The generator did the same work:** the same nodes and points judged in every run of every binary, and no successor failed the scan.
+
+### What the pools keep
+
+`fractal-legality --pool-bytes --no-pin`, as entry 7 measured the turn generator's pool. From step 2 the tool also reports the handle pools of the measured thread: free blocks kept once its generators are gone, the blocks its thread took from the heap, the blocks reused, and the blocks sent back to the heap over the bound.
+
+| Case | Turn generator's pool | Handle pools, step 2: bytes (blocks) | Handle pools, step 3: bytes (blocks) | Sent back over the bound |
+| --- | ---: | ---: | ---: | ---: |
+| In turn, under 50 boards | 136,740 | 100,016 (399) | 116,128 (509) | 0 |
+| In turn, through 50-99 boards | 206,557 | 101,504 (417) | 122,144 (548) | 0 |
+| In turn, all buckets | 228,577 | 115,328 (465) | 152,064 (661) | 0 |
+| Nested, the 64 largest turn starts | 2,890,374 | 945,952 (3,349) | 1,037,840 (3,954) | 0 |
+
+- **The turn generator's pool keeps what entry 7 recorded, to the byte,** after every step. Before the review's fix to the tool, its first row read 136,732, 8 bytes under entry 7's: the first measured thread paid for the list of spare pools, which is kept for good. A discarded thread pays for it first now.
+- **The handle pools keep 116 to 152 KB at steady state,** about a seventh of their bound of 1 MiB (1,048,576 bytes). At step 3, 533,332 blocks were reused under 50 boards against 509 taken from the heap.
+- **With 64 searches nested they keep 1,037,840 bytes, 99% of the bound.** Nothing went back over it in any case. At step 2 it was 945,952, 90%; the table's blocks are the difference.
+- **Nothing waits in these figures:** each case runs on one thread. What waits from other threads has a bound of its own, as large again (`t5d/pool.hpp`).
+
+### Checks
+
+- **`fractal-legality --verify`,** after each step, with the default eight turns: 22,761 positions; 435,884 comparisons of the set scan with the line scan, 3,195 of them with a capture; 3,184 positions in check; 172,420 generated turns replayed through the state machine; 597 positions with no turn, 596 checkmate and 1 stalemate; no difference. With twelve turns: 604,020 comparisons, 256,488 turns replayed, no difference.
+- **The ceilings,** lowered at each step from 5 and 92: build 4, and the eight-turn node 72, 46 and 45.
+- **Both pins of `tests/test_legality.cpp` hold.** The copied tests pass (366, 3 skipped), and Fractal's own (33 at step 1, 50 at step 2, 54 at step 3).
+- **The copied memory estimate:** `sizeof(GameState)` is 64 bytes larger, 192 to 256, and the searches' estimate of a held position with it. The naive detector on fractal-bench's n = 3 near-mate case stops at its memory ceiling after 997,118 nodes from step 1 on, where the before binary stopped after 1,007,435, as in entry 1: 1.0% fewer. Its verdict, unknown, is the same, and no pin depends on it.
+
+## 10. The records relabelled: which positions later entries measure (2026-12-03)
+
+`data/t0database/to_5dpgn.py` now labels 18 games by the set-up they replay under (`docs/gates/G1a-t0database-labels.md`), so the records it writes by default are not the ones entries 1 to 9 were taken on. This entry puts the two sets side by side at one engine, so that a later figure can be held against an earlier one. Nothing is timed here: the counts are the program's own and do not depend on the machine.
+
+- **The two sets.** `to_5dpgn.py OUT --as-source` writes every game as the source's server labels it, Standard - Turn Zero: the records of entries 1 to 9, byte for byte. `to_5dpgn.py OUT` writes the relabelled records: 15 games as Standard - Defended Pawn, 2 as Standard - Two Timelines and 1 as Standard.
+- **From this entry on, every entry names its records.** A figure compared with entries 1 to 9, or with a baseline they give, is taken on the `--as-source` records, or beside its baseline on the same records.
+- **Engine:** `86d1fd6`'s, item 1 done. The last row of the second table is the engine before item 1 (`1d35471`'s).
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Commands:**
+
+  ```
+  python -I data/t0database/to_5dpgn.py build/t0db                          (relabelled)
+  python -I data/t0database/to_5dpgn.py build/t0db-as-source --as-source    (as entries 1 to 9)
+  fractal-legality --records DIR --passes 1 --no-pin
+  fractal-legality --records DIR --verify --no-pin
+  ```
+
+### The positions
+
+| | As the source labels the games | Relabelled |
+| --- | ---: | ---: |
+| Records that replay to the end in parse mode | 716 | 733 |
+| Turn starts under 50 boards | 19,410 | 19,927 |
+| Turn starts at 50-99 boards | 3,162 | 3,192 |
+| Turn starts at 100-199 boards | 189 | 189 |
+| All distinct turn starts | 22,761 | 23,308 |
+| Of them with no legal turn (checkmate, stalemate) | 597 (596, 1) | 612 (611, 1) |
+
+- **The 17 more records** are the Defended Pawn and Two Timelines games, which stop within their first actions under the Turn Zero label. Game 115 replays to the end in parse mode under either label; relabelled as Standard its positions have no turn-zero board.
+- **`--verify` finds 0 differences on both sets:** 435,884 scans compared on the first and 446,424 on the second.
+
+### Allocations
+
+| Heap allocations per position | As the source labels the games | Relabelled |
+| --- | ---: | ---: |
+| Under 50 boards: build | 2.15 | 2.15 |
+| Under 50 boards: K turns | 40.82 | 40.81 |
+| 50-99 boards: build | 2.61 | 2.61 |
+| 50-99 boards: K turns | 86.71 | 86.53 |
+| 100-199 boards: build | 3.93 | 3.93 |
+| 100-199 boards: K turns | 164.79 | 164.79 |
+| Before item 1, under 50 boards: build, K turns | 3.15, 87.88 | 3.15, 87.90 |
+
+- **The two sets differ by at most 0.2 of an allocation in any band.** The first column is entry 9's step 3, to the last digit.
+- **CI's ceilings** (build 4, the eight-turn node 45) are held on the relabelled records from this change on: 2.15 and 40.81.
+
+## 11. The oracle harness's times with the corpus check batched (2026-12-03)
+
+Entry 8 left a fix owed: the corpus check asked git four questions about every pinned record, each a process of its own. It now asks once a pinned source (`docs/gates/G1a-corpus-check-time.md`). These are the same commands again.
+
+- **Machine:** the desktop of entry 1, quiet: no other project's job running, and each command run alone.
+- **Commit:** the commit that adds this entry; the one before it is `9986f46`.
+- **Interpreter:** Python 3.12 (`py -3.12`).
+
+| Command | Entry 8, before the corpus grew | Entry 8, after it | Now |
+| --- | ---: | ---: | ---: |
+| The corpus check alone (`corpus.verify`), 768 records | 2.0 s and 2.3 s, 158 git launches | 41.5 s and 42.1 s, 3,066 git launches | 0.2 s, 12 git launches |
+| The exclusions' check alone (`corpus.verify_excluded`), 69 entries | | | 0.04 s, 3 git launches |
+| `harness.py verify` | not timed | 54 s | 11 s |
+| `harness.py gate --tier commit` | 33 s (entry 3) | 73 s | 30 s |
+| `harness.py selftest` | 459 s, 687 tests | 1,091 s, 697 tests (1,470 s in item 1's run) | 449 s, 705 tests |
+| `harness.py gate --tier nightly` | about 7 minutes (entry 3) | 1,659 s (1,640 s on 3 December) | 1,605 s |
+
+- **`verify` and the commit tier are back under their times before the corpus grew,** with 727 more records checked.
+- **The selftest is back where it was,** with 18 more tests than on 28 November: `test_gate_live.py` runs the gate 14 times, and each run made the corpus check.
+- **The nightly tier's time is the oracles' and the engine's work** over 768 records; the corpus check was 40 seconds of it.
+- **Still one run of git a record:** reading the records a gate run or a recording feeds (`corpus.feed`). At entry 8's 13.5 ms a launch that is about 10 seconds for each reading of all 768 records. It was not timed apart from the tier, and it is left as it is.
