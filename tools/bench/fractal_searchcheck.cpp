@@ -1,6 +1,6 @@
-// tools/bench/fractal_searchcheck.cpp - fractal-searchcheck: the base of the search held to the
-// rules engine on every turn start of real games (docs/SPEC.md 5.4, 6.3; NA6, NA9; NM16's
-// "no illegal turn"). New code, written for Fractal. It runs Fractal's own search
+// tools/bench/fractal_searchcheck.cpp - fractal-searchcheck: the search held to the rules engine
+// on every turn start of real games (docs/SPEC.md 5.4, 6, 6.3; NA1, NA2, NA6, NA9; NM16's "no
+// illegal turn"). New code, written for Fractal. It runs Fractal's own search
 // (include/fractal/search.hpp) and asks the copied engine's public headers - the depth-first
 // detector under a large budget, movegen's pseudo-legality test, the state machine's submission
 // test - whether what the search returned is so. It holds no rule of its own and calls neither
@@ -8,6 +8,14 @@
 //
 //   fractal-searchcheck --records DIR [--depth D] [--nodes N] [--stride S] [--net NAME]
 //                       [--limit on|off] [--path NAME] [--repeat K] [--json FILE]
+//                       [--driver full|plain] [--table ENTRIES] [--fresh on|off]
+//
+// --driver full (the default) is the search with its table, hint, PVS and deepening to --depth;
+// --driver plain is SearchOptions::plain(), the first piece's search node for node, whose
+// checksums are the ones recorded before the driver existed. --table sets the table's entries
+// (default the search's own). --fresh on (the default) clears the table before each position, so
+// that every position's search is independent of the others and the checksum can be compared;
+// off, the table persists from position to position, and check 5 is not made.
 //
 // POSITIONS: the *.5dpgn records of DIR in file-name order, each replayed in parse mode (the
 // check ruling off, as fractal-evalcost and fractal-legality read them) to its end, and every
@@ -18,6 +26,8 @@
 // FOR EACH POSITION: one Search::run to --depth turns under a node limit of --nodes (never the
 // wall clock), one search object carried through them all (its evaluator's cache warm), and
 // then, as findings:
+//  0. The packing is injective on the position's moves: no two of the moves the move generator
+//     produces at the turn start share a packed word (include/fractal/tt.hpp).
 //  1. A turn returned exactly when a legal turn exists: the detector, under 10,000,000 nodes,
 //     says Ongoing, Checkmate or Stalemate (Unknown: the position is not decided, and counted).
 //     A turn returned where it proves none; none returned where it finds one; a game that went
@@ -28,10 +38,13 @@
 //  3. No proven mate is false, as far as one replay shows: a proven loss at distance 0 is a
 //     checkmate by the detector; a proven win or loss at distance d > 0 has a line of d turns
 //     that replays whole, turn by turn, to a position the detector calls checkmate.
-//  4. No result carries a mate score unproven; a search the node limit stopped has no upper or
-//     exact bound at the root.
+//  4. No result carries a mate score unproven; an outcome taken from a search the node limit
+//     cut short (an interrupted iteration, or the fallback) has no upper or exact bound. The
+//     outcome's depth and interrupted flag agree with whether the node limit stopped it, and a
+//     replayed hint was always met again among its generator's turns (hints_unmatched 0).
 //  5. Every --repeat K-th position is searched again by a new search object: the same result,
-//     turn, line and every counter. (The generators' bytes by their own estimate are not a
+//     turn, line, depth, interrupted flag, source of the turn, iteration reports (their lines
+//     included) and every counter. (The generators' bytes by their own estimate are not a
 //     counter: they count tables the engine lends from earlier searches on the thread, so they
 //     are printed, never compared - SearchEstimates in include/fractal/search.hpp.)
 // It exits 1 on any finding (each printed, the first 30 in full), 2 on an error, 0 otherwise.
@@ -42,7 +55,8 @@
 // witnesses, unproven evaluations, candidate stops and widenings; per generator, the nodes it
 // spent, the most positions it held and its bytes by its own estimate, as percentiles and the
 // most (what spec 5.4's budgets are to be sized from), and the same of the detector's run of
-// check 1 on every position; the root turns by where they came from;
+// check 1 on every position; the root turns by where they came from; the table's deeper cuts
+// (with --fresh on, expected to be 0: the first position where one occurred is printed);
 // the proven mates by kind; and one checksum, FNV-1a over each position's value, bound, proven
 // bit and node count in order, to compare two targets by.
 
@@ -67,6 +81,7 @@
 #include "fractal/kernels.hpp"
 #include "fractal/net.hpp"
 #include "fractal/search.hpp"
+#include "fractal/tt.hpp"
 #include "t5d/movegen.hpp"
 #include "t5d/pgn.hpp"
 #include "t5d/search.hpp"
@@ -96,6 +111,9 @@ struct Settings {
   bool limit = true;
   std::optional<fractal::Path> path;
   std::size_t repeat = 10;
+  bool plain = false;
+  std::optional<std::size_t> table;
+  bool fresh = true;
 };
 
 const char* const kUsage =
@@ -108,7 +126,10 @@ const char* const kUsage =
     "  --limit on|off  the candidate limit (default on)\n"
     "  --path NAME     the evaluator's kernel path (default: the widest this machine runs)\n"
     "  --repeat K      search every K-th position twice and compare (default 10)\n"
-    "  --json FILE     write the figures as JSON\n";
+    "  --json FILE     write the figures as JSON\n"
+    "  --driver full|plain  the full driver, or SearchOptions::plain() (default full)\n"
+    "  --table ENTRIES the table's entries (default the search's; 0: none)\n"
+    "  --fresh on|off  clear the table before each position (default on)\n";
 
 template <class T>
 T whole_number(std::string_view flag, std::string_view text, T least, T most) {
@@ -146,6 +167,14 @@ Settings read_settings(int argc, char** argv) {
     } else if (flag == "--limit") {
       if (value != "on" && value != "off") throw std::invalid_argument("--limit: on or off");
       st.limit = value == "on";
+    } else if (flag == "--driver") {
+      if (value != "full" && value != "plain") throw std::invalid_argument("--driver: full or plain");
+      st.plain = value == "plain";
+    } else if (flag == "--table") {
+      st.table = whole_number<std::size_t>(flag, value, 0, std::size_t{1} << 32);
+    } else if (flag == "--fresh") {
+      if (value != "on" && value != "off") throw std::invalid_argument("--fresh: on or off");
+      st.fresh = value == "on";
     } else if (flag == "--net") {
       if (value == "bootstrap") {
         st.bootstrap = true;
@@ -261,6 +290,9 @@ struct Tally {
   std::map<std::string, std::size_t> counts;  // everything else counted, by name
   std::vector<std::string> findings;
   std::uint64_t checksum = 0xCBF29CE484222325ull;
+  std::optional<std::size_t> first_deeper;  // the first position with a deeper table cut
+  std::uint64_t moves_packed = 0;            // moves of the turn starts packed (check 0)
+  std::uint64_t moves_unpacked = 0;          // moves that did not fit the word
 };
 
 void mix_in(std::uint64_t& h, std::uint64_t v) {
@@ -326,6 +358,10 @@ std::string outcome_difference(const SearchOutcome& a, const SearchOutcome& b) {
   if (a.turn != b.turn) return "the turn";
   if (a.line != b.line) return "the line";
   if (a.stopped != b.stopped) return "whether the node limit stopped it";
+  if (a.depth != b.depth) return "the depth";
+  if (a.interrupted != b.interrupted) return "whether it is an interrupted iteration's";
+  if (a.turn_from != b.turn_from) return "where the turn came from";
+  if (a.iterations != b.iterations) return "the iteration reports";
   const auto x = fractal::named_counters(a.counters);
   const auto y = fractal::named_counters(b.counters);
   for (std::size_t i = 0; i < x.size(); ++i) {
@@ -348,6 +384,28 @@ struct Checker {
 
   void check(std::size_t index, const Start& start, fractal::Search& search) {
     const GameState& s = start.state;
+    // 0. The packing is injective on the turn start's moves.
+    {
+      t5d::MoveList moves;
+      t5d::generate_moves(s, moves);
+      std::vector<std::pair<std::uint64_t, std::size_t>> words;
+      for (std::size_t k = 0; k < moves.size(); ++k) {
+        if (const std::optional<fractal::PackedMove> p = fractal::pack(moves[k])) {
+          words.emplace_back(p->word, k);
+          ++tally.moves_packed;
+        } else {
+          ++tally.moves_unpacked;
+        }
+      }
+      std::sort(words.begin(), words.end());
+      for (std::size_t k = 1; k < words.size(); ++k) {
+        if (words[k].first == words[k - 1].first && !(moves[words[k].second] == moves[words[k - 1].second])) {
+          finding(index, "two moves of the turn start pack to one word");
+          break;
+        }
+      }
+    }
+    if (settings.fresh) search.clear();
     const int b = bucket_of(s.multiverse().board_count());
     const SteadyClock::time_point t0 = SteadyClock::now();
     const SearchOutcome out = search.run(s, settings.depth);
@@ -364,7 +422,10 @@ struct Checker {
                  (out.turn_from == fractal::RootTurn::Best          ? "the best searched"
                   : out.turn_from == fractal::RootTurn::FirstPulled ? "the first pulled (node limit)"
                   : out.turn_from == fractal::RootTurn::Witness     ? "the detector's witness"
+                  : out.turn_from == fractal::RootTurn::Hint        ? "the replayed hint (node limit)"
                                                                     : "none")] += 1;
+    if (out.interrupted) tally.counts["outcomes from an interrupted iteration"] += 1;
+    if (out.counters.table_cuts_deeper > 0 && !tally.first_deeper) tally.first_deeper = index;
     if (out.stopped) tally.counts["searches the node limit stopped"] += 1;
     if (start.went_on) tally.counts["positions the game went on from"] += 1;
 
@@ -423,11 +484,21 @@ struct Checker {
     }
     // 4. The result's own rules.
     if (fractal::is_mate_score(out.result.value) && !out.result.proven) finding(index, "a mate score not proven");
-    if (out.stopped && (out.result.bound == Bound::Upper || out.result.bound == Bound::Exact)) {
-      finding(index, "a search the node limit stopped gives an upper or exact bound at the root");
+    const bool cut_short = out.stopped && (out.interrupted || out.depth == 0);
+    if (cut_short && (out.result.bound == Bound::Upper || out.result.bound == Bound::Exact)) {
+      finding(index, "an outcome from a search the node limit cut short gives an upper or exact bound");
     }
+    if (out.interrupted && !out.stopped) finding(index, "an interrupted outcome from a search the node limit did not stop");
+    if (!out.stopped && (out.depth < 1 || out.iterations.empty() || out.iterations.back().depth != out.depth)) {
+      finding(index, "a search the node limit did not stop whose outcome is not its last iteration's");
+    }
+    if (out.depth > settings.depth) finding(index, "an outcome deeper than asked");
+    if (!out.stopped && out.turn && !fractal::proves_win(out.result) && !fractal::proves_loss(out.result) && out.depth != settings.depth) {
+      finding(index, "a search that ended early without a proof");
+    }
+    if (out.counters.hints_unmatched != 0) finding(index, "a replayed hint not met again among its generator's turns");
     // 5. The same again, by a new search object.
-    if (index % settings.repeat == 0) {
+    if (settings.fresh && index % settings.repeat == 0) {
       tally.counts["searched twice"] += 1;
       fractal::Search again(net, options);
       const std::string differs = outcome_difference(out, again.run(s, settings.depth));
@@ -438,11 +509,13 @@ struct Checker {
 
 // ---- printing -----------------------------------------------------------------------------------
 
-void print(const Settings& st, const Corpus& c, const Tally& t, double total_seconds, fractal::Path path) {
+void print(const Settings& st, const Corpus& c, const Tally& t, double total_seconds, fractal::Path path, std::size_t table_entries) {
   const std::string net = st.bootstrap ? std::string("bootstrap") : "test:" + std::to_string(st.seed);
   std::printf("fractal-searchcheck: %s, depth %d, node limit %llu, candidate limit %s, net %s, path %s, stride %zu, searched twice every %zu\n",
               st.records.c_str(), st.depth, static_cast<unsigned long long>(st.nodes), st.limit ? "on" : "off", net.c_str(),
               fractal::path_name(path), st.stride, st.repeat);
+  std::printf("driver %s, table %zu entries, fresh %s%s\n", st.plain ? "plain" : "full", table_entries, st.fresh ? "on" : "off",
+              st.fresh ? "" : " (the table persists from position to position; nothing is searched twice)");
   std::printf("records: %zu files, %zu replay to the end in parse mode, %zu distinct turn starts, %zu taken\n", c.files, c.replayed, c.distinct,
               c.starts.size());
   std::printf("timing (not a check): positions, nodes, search seconds, nodes a second, by boards on the position\n");
@@ -475,6 +548,13 @@ void print(const Settings& st, const Corpus& c, const Tally& t, double total_sec
   // facts of check 1 (a terminated run there; the search asks it under its own budget).
   std::printf("the detector on every position (this tool's own run), nodes spent: %s\n", spread(t.facts_nodes).c_str());
   std::printf("the detector on every position (this tool's own run), most positions held: %s\n", spread(t.facts_stored).c_str());
+  std::printf("moves of the turn starts packed: %llu; too wide to pack: %llu\n", static_cast<unsigned long long>(t.moves_packed),
+              static_cast<unsigned long long>(t.moves_unpacked));
+  if (t.first_deeper) {
+    std::printf("deeper table cuts: the first at position %zu%s\n", *t.first_deeper, st.fresh ? " (with --fresh on none was expected)" : "");
+  } else {
+    std::printf("deeper table cuts: none\n");
+  }
   std::printf("counted:\n");
   for (const auto& [name, n] : t.counts) std::printf("  %-48s %zu\n", name.c_str(), n);
   std::printf("checksum over (value, bound, proven, nodes) of every position in order: %llu\n", static_cast<unsigned long long>(t.checksum));
@@ -496,7 +576,8 @@ void write_json(const std::string& file, const Settings& st, const Corpus& c, co
   if (!f) throw std::runtime_error("cannot write " + file);
   f << "{\n  \"tool\": \"fractal-searchcheck\",\n  \"depth\": " << st.depth << ",\n  \"node_limit\": " << st.nodes << ",\n  \"candidate_limit\": "
     << (st.limit ? "true" : "false") << ",\n  \"net\": " << quoted(st.bootstrap ? "bootstrap" : "test:" + std::to_string(st.seed)) << ",\n  \"stride\": "
-    << st.stride << ",\n  \"distinct_turn_starts\": " << c.distinct << ",\n  \"positions\": " << c.starts.size() << ",\n  \"seconds\": " << total_seconds
+    << st.stride << ",\n  \"driver\": " << quoted(st.plain ? "plain" : "full") << ",\n  \"fresh\": " << (st.fresh ? "true" : "false")
+    << ",\n  \"distinct_turn_starts\": " << c.distinct << ",\n  \"positions\": " << c.starts.size() << ",\n  \"seconds\": " << total_seconds
     << ",\n  \"checksum\": " << t.checksum << ",\n  \"counters\": {";
   for (std::size_t i = 0; i < t.counters.size(); ++i) f << (i ? ", " : "") << quoted(t.counters[i].first) << ": " << t.counters[i].second;
   f << "},\n  \"counted\": {";
@@ -518,7 +599,8 @@ int run(int argc, char** argv) {
   const Corpus corpus = read_corpus(st.records, st.stride);
   std::fprintf(stderr, "fractal-searchcheck: %zu positions taken of %zu distinct turn starts\n", corpus.starts.size(), corpus.distinct);
 
-  Checker checker{st, net, {}, {}};
+  Checker checker{st, net, st.plain ? fractal::SearchOptions::plain() : fractal::SearchOptions{}, {}};
+  if (st.table) checker.options.table_entries = *st.table;
   checker.options.candidate_limit = st.limit;
   checker.options.node_limit = st.nodes;
   checker.options.eval_cache = 16384;
@@ -538,7 +620,7 @@ int run(int argc, char** argv) {
     if ((i + 1) % 1000 == 0) std::fprintf(stderr, "fractal-searchcheck: %zu positions\n", i + 1);
   }
   const double total = std::chrono::duration<double>(SteadyClock::now() - t0).count();
-  print(st, corpus, checker.tally, total, search.evaluator().path());
+  print(st, corpus, checker.tally, total, search.evaluator().path(), checker.options.table_entries);
   if (!st.json.empty()) write_json(st.json, st, corpus, checker.tally, total);
   return checker.tally.findings.empty() ? 0 : 1;
 }

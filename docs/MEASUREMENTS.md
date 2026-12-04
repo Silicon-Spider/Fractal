@@ -1077,3 +1077,77 @@ The detector on each of the 23,308 positions, with 10,000,000 nodes allowed: 40 
 - **With the bootstrap net the search cuts off twice as often** as with random weights (1,023,973 cut-offs against 511,719) and so enters fewer nodes on the same positions.
 - **3,704 of 23,308 depth-2 searches did not finish one root turn in 1,000 nodes.** The base search has no table, no hint and no pruning. This is the figure the later pieces move.
 - **Sizing is owed** before G1c closes, from deeper trees with the whole search.
+
+## 20. The search's driver on every t0database turn start (2026-12-05)
+
+G1c's second piece (`docs/gates/G1c-driver.md`) adds the transposition table, the hint, PVS, iterative deepening and aspiration to the base search of entry 19. `fractal-searchcheck` runs it on every distinct t0database turn start and holds each search to the rules engine, as in entry 19; `--driver plain` runs the base search, node for node, and `--driver full` the driver. The counts are the content of this entry: a node-limited single-thread search gives the same counts on every target. The times were taken on a machine that is not the project's desktop and are for scale only.
+
+- **Machine:** MacBook Air, Apple M4, 16 GB, fanless, macOS, Apple clang 15.0.0, the NEON path. Other agents' builds and test runs shared the machine throughout. The seven long runs below ran at once, each on one thread.
+- **Build:** Apple clang 15.0.0 (clang-1500.1.0.2.5) with libc++, Release, warnings as errors, `build/engine`.
+- **Engine:** the driver's working tree on `phase-1c-search`, on top of `0a420dc`; no copied file differs from `0a420dc`'s.
+- **Records:** the relabelled ones (entry 10): 733 records, 23,308 distinct turn starts, in record order. No position has 200 boards or more.
+- **Search:** as in entry 19, but the evaluator's cache holds 16,384 entries, and the full driver has a table of 262,144 entries, cleared before each position (`--fresh on`), and deepens to the depth asked; aspiration starts at depth 4.
+- **Commands:**
+
+  ```
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net bootstrap --limit on --driver plain
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net test:1 --limit on --driver plain
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net test:1 --limit off --stride 4 --driver plain
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net bootstrap --limit on
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net test:1 --limit on
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --net test:1 --limit off --stride 4
+  fractal-searchcheck --records build/t0db --depth 4 --nodes 5000 --net bootstrap --limit on
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain    (CI's line, three times)
+  fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1                   (CI's line, three times)
+  ```
+
+- **Every run found nothing:** each root turn replays as a legal turn, a turn is returned exactly where the detector finds one, each proven mate is a checkmate by the detector at the end of its line, and every tenth position searched twice by a new search gave the same outcome, iteration reports and counters.
+- **Plain is entry 19's search.** Its three runs print entry 19's three checksums and every counter of its table, on another target and compiler.
+
+### The driver at depth 2
+
+| | Bootstrap net, limit on | Test net 1, limit on | Test net 1, limit off, every fourth |
+| --- | ---: | ---: | ---: |
+| Positions | 23,308 | 23,308 | 5,827 |
+| Search nodes (plain) | 13,055,284 (11,800,086) | 20,239,741 (19,122,678) | 5,391,928 (5,346,917) |
+| Leaves | 12,251,922 | 19,789,880 | 5,339,171 |
+| Generators built (plain) | 802,129 (1,108,603) | 448,237 (630,100) | 51,232 (65,768) |
+| Generators stopped | 0 | 0 | 0 |
+| Detector calls | 0 | 0 | 0 |
+| Cut-offs | 715,103 | 317,195 | 28,664 |
+| Iterations | 42,118 | 42,112 | 10,508 |
+| Table probes, hits | 803,362, 30,763 | 449,861, 49,797 | 52,757, 7,553 |
+| Table cuts, deeper cuts | 0, 0 | 0, 0 | 0, 0 |
+| Table stores | 791,151 | 419,120 | 43,382 |
+| Hints replayed, matched again, outside the candidate set | 30,533, 28,834, 39 | 49,600, 37,647, 63 | 7,526, 3,776, 0 |
+| PVS re-searches | 32,761 | 205,327 | 48,469 |
+| Aspiration fail lows, highs | 0, 0 | 0, 0 | 0, 0 |
+| Proven losses at distance 0, wins at distance 1 (plain) | 611, 276 (611, 434) | 611, 218 (611, 388) | 154, 34 (154, 61) |
+| Root turn: best searched, none | 22,696, 612 | 22,696, 612 | 5,673, 154 |
+| Searches the node limit stopped (plain) | 8,156 (6,952) | 17,471 (15,671) | 5,196 (5,145) |
+| Outcomes from an interrupted iteration | 6,926 | 15,863 | 3,672 |
+| Checksum | 8550297471691864673 | 14382558094335282988 | 4146965724207511817 |
+
+- **No table cut at depth 2:** iteration 1 stores only the root, and iteration 2's nodes one turn down find no entry of depth 1 or more. The table serves the hint.
+- **The root's turn is never the first one pulled:** iteration 1's turn is always in hand, where plain took the first turn pulled in 3,704, 3,450 and 2,369 searches.
+- **Fewer mates at distance 1 under the same node limit** than plain's: iteration 1 spends nodes first, so the limit more often stops iteration 2 before the mating turn is searched.
+- **Every move of every turn start packed** into a table word: 1,879,263 of them, none too wide.
+
+### The driver at depth 4, 5,000 nodes, bootstrap net, limit on
+
+| Positions | Search nodes | Generators built, stopped | Detector calls | Table hits, cuts, deeper cuts | Hints replayed, hint cuts | Re-searches | Iterations | Fail lows, highs | Proven mates | Checksum |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 23,308 | 111,142,206 | 7,630,908, 272 | 1 | 1,331,264, 781,585, 0 | 544,951, 239,551 | 88,291 | 65,155 | 2,682, 38 | 611 + 394 + 89 | 7831904659110873203 |
+
+- **No deeper cut in 781,585 table cuts.** Every claim of every node was of the depth asked.
+- **Proven mates:** 611 losses at distance 0, 394 wins at distance 1, and 89 further off (87 losses, 2 wins), each line replayed to a checkmate.
+- **The 272 generator stops were all by nodes;** the one detector call gave a witness that was searched; 22,052 searches the node limit stopped and 14,216 outcomes from an interrupted iteration.
+
+### Times, for scale
+
+Not comparable with entries 1 to 19: another machine and compiler, and the machine was shared. No time here carries a target or a verdict, and none is set beside a desktop figure. The long runs above ran seven at once on a loaded machine, each once, so no time of theirs is given. CI's two lines (467 positions, every 50th), each run three times, the whole run's wall time as the tool prints it:
+
+- **`--driver plain`:** 13.9 s, 30.1 s and 49.2 s.
+- **The full driver:** 35.8 s, 49.7 s and 11.8 s.
+
+The spread, from 11.8 s to 49.7 s for the same work, is the load of the shared machine, not the search: every one of the six runs printed the same counters and checksum (10077710911993804378 and 1885327506247645378). The earlier runs of the driver's report, about 16 s each, fall inside it.

@@ -1,11 +1,13 @@
 // Fractal - include/fractal/search.hpp
 //
-// The base of the search (docs/SPEC.md 5.3, 5.4, 5.5, 6.1 steps 3, 7 and 9, 6.3; NT3-NT6,
-// NA6, NA9; step 8 of spec 14.2, its first piece): the values a search returns, the option
-// scores the turn generator orders turns by, the candidate set, the budget rule, and plain
-// alpha-beta over whole turns to a fixed depth with the proof rules. Later pieces add the
-// transposition table and its hint, iterative deepening, quiescence, pruning, the null move,
-// time and threads to these files; none of them is here.
+// The search (docs/SPEC.md 5.3, 5.4, 5.5, 6, 6.1 steps 1, 3, 5, 7, 9 and 10, 6.3; NT3-NT6,
+// NA1, NA2, NA6, NA9; step 8 of spec 14.2, its first two pieces): the values a search returns,
+// the option scores the turn generator orders turns by, the candidate set, the budget rule,
+// alpha-beta over whole turns with the proof rules, the transposition table's probe and store
+// (include/fractal/tt.hpp holds the table), the hint, PVS, and the driver: iterative deepening
+// with aspiration windows. Later pieces add quiescence, pruning, the null move, killers and
+// history, time and threads to these files; none of them is here. SearchOptions::plain() is
+// the first piece's search, node for node, kept as the tests' reference.
 //
 // New code written for Fractal, from the spec's text. It reads the rules engine copied from
 // Temporal-5D only through its public headers and implements no rule: which turns are legal
@@ -33,10 +35,14 @@
 // RESULTS (6.3). A search result is a value, a BOUND and a PROVEN bit. The bound is what the
 // value says of the node within the window it was searched with, alpha-beta's usual reading
 // with the honest-bounds rule applied: EXACT, LOWER (the node is worth at least the value),
-// UPPER (at most), or NONE (nothing). PROVEN means the claim holds of the node's FULL-WIDTH
-// VALUE - the value plain minimax gives over every legal turn the generator yields, to the
-// same depth, with the same verdicts and the same evaluation at depth 0 - and not merely of
-// the turns this search looked at. A result with bound NONE is never proven.
+// UPPER (at most), or NONE (nothing). PROVEN means the claim holds of a FULL-WIDTH VALUE of the
+// node to at least its depth: the minimax value of a tree that takes every legal turn at every
+// node, takes its verdicts from the rules engine, and evaluates no line sooner than `depth`
+// turns below the node - and not merely of the turns this search looked at. Without the table
+// (or where no entry deeper than asked was used) that is the value plain minimax gives over
+// every legal turn the generator yields to the same depth, with the same evaluation at depth 0;
+// a hit from a deeper entry makes it the value of a deeper tree (THE TABLE, below). A mate
+// claim holds of the game at any depth. A result with bound NONE is never proven.
 //  - A child's result (v, bound, proven), seen from its parent, is a move worth -v: an exact
 //    child gives the move's worth both ways; a child's UPPER bound is a LOWER bound on the
 //    move, and a child's LOWER bound an UPPER bound on it. Only a proven child gives either.
@@ -47,7 +53,8 @@
 //  - A node SKIPPED A TURN when it stopped pulling turns while legal turns may have been left
 //    unsearched, for any reason: the candidate set, a stopped or failed generator, the
 //    detector's single witness, the node limit. An alpha-beta cut-off is not a skip; it
-//    returns a lower bound as alpha-beta does. A node that skipped a turn never returns an
+//    returns a lower bound as alpha-beta does. Neither is a cut-off by the hint, nor a cut by
+//    the table (THE TABLE). A node that skipped a turn never returns an
 //    EXACT or an UPPER bound: exact becomes LOWER and upper becomes NONE. So it can prove a
 //    win for its mover and never a loss.
 //  - The bound follows the node's OWN skips; the proven bit follows everything below it. A
@@ -88,7 +95,7 @@
 //    (0) scores above every quiet move on it.
 //  - A sub-move of the hint (6.1: the transposition table's turn, when it could not be
 //    replayed whole), on the board it leaves: H plus the score above. Up to kMaxHintMoves
-//    moves; nothing sets a hint in this piece, but the band exists and is tested.
+//    packed sub-moves (tt.hpp); an option move is hinted when it matches one.
 // The constants are set PER POSITION from n and the number of quiet levels L:
 //    C = n x L + 1,   O = n x (C + kMaxCaptureKey) + 1,   H = (n + 1) x O,
 // and a layout is used only while (min(n, kMaxHintMoves) + 1) x H <= 2^53, so that every sum
@@ -161,7 +168,8 @@
 // whole turns, to a fixed depth in turns, on one thread. At depth 0, the static evaluation
 // through the one Evaluator the search owns. Above it, in order: the scorer, the generator,
 // turns pulled best first within the candidate set, each child searched with the window
-// (-beta, -max(alpha, best)); a cut-off when a value reaches beta. VERDICTS from the rules
+// (-beta, -max(alpha, best)) - or, with PVS, a null window first (THE WINDOWS, below); a
+// cut-off when a value reaches beta. VERDICTS from the rules
 // engine alone: a generator EXHAUSTED having yielded no turn, then t5d::in_check - mated, or
 // stalemate; or, where the generator yielded no turn and stopped, threw or was not built, the
 // detector's terminated proof that there is none, then t5d::in_check likewise. in_check is
@@ -169,6 +177,92 @@
 // stops the search deterministically: a node (other than the root) is not entered once the
 // count of nodes entered has reached it; every node then unwinding has skipped a turn, and
 // the result of a child cut short is never used.
+//
+// THE STOP PREDICATE (SearchSeams::should_stop) is the time piece's and the protocol's way to
+// stop a search. It is polled exactly where the node limit is tested, after it and only when
+// the limit has not stopped the search: at the entry of every node below the root, before the
+// node is counted, and before each later root search (a new iteration or an aspiration
+// re-search); the first root is always entered. Polled false, the node is entered and counted;
+// so, with no node limit, the calls that returned false are the nodes entered less one (the
+// first root, never polled). Polled true, the search stops exactly as the node limit stops it,
+// by the same code: the node is refused, every node unwinding has skipped a turn, and
+// SearchOutcome::stopped is set. A search the predicate stopped is as honest as one the node
+// limit stopped: every rule of this comment about the node limit holds of it. The predicate
+// is called on the search's thread, often (once a node), so it must be cheap; it takes no
+// argument. A search it stopped is reproduced, counter for counter, only by a predicate that
+// answers the same at the same calls: one that reads a clock is not deterministic.
+//
+// THE NODE (6.1), at depth 1 or more, in order: the probe, the hint, the generator, the store.
+// A node is a PV NODE when its window is wider than one (beta - alpha > 1).
+//
+// THE TABLE (6, NA2; 6.1 steps 1 and 10; ruling 3). Every node of depth >= 1 probes, the root
+// included; depth 0 neither probes nor stores. Mate scores are stored relative to the node and
+// re-based by ply at a probe (tt.hpp); an entry whose mate, re-based, would lie past kMaxPly
+// gives no bound, and its hint is still used. At a node that is neither a PV node nor the
+// root, an entry at least as deep as the node whose value is usable CUTS: EXACT gives (v,
+// EXACT); LOWER with v >= beta gives (v, LOWER); UPPER with v <= alpha gives (v, UPPER); each
+// with the stored proven bit, unchanged. A TABLE CUT IS NOT A SKIP: the node searched no turn
+// itself, and its claim is the one the storing node established; an UPPER or EXACT entry came
+// from a node that skipped nothing. "No mate is reported unless every legal turn was searched"
+// reads, with a table: searched by this node, or by the node whose entry it used. A DEEPER CUT
+// is a table cut from an entry deeper than the node (a verdict's entry, stored at kMaxPly
+// because a verdict holds at every depth, is not one); the claim is then of the entry's depth,
+// and the search counts them. It is not shown that a position cannot be met at two plies of
+// one search (a turn may play several boards, and a branch or a reactivation moves the present
+// back), so a deeper cut can occur within one run; where none occurred, every claim is of
+// exactly the depth asked. Every node of depth >= 1 that was not cut short by the node limit
+// STORES, except one the table cut: its result as the proof rules left it, re-based, with its
+// depth; a verdict as EXACT and proven at depth kMaxPly with no turn; the unproven evaluation
+// (the detector stopped too) with bound NONE, proven clear, no turn; a result with bound NONE
+// for its hint alone. With the result goes the best turn, in an order it can be played: all of
+// its sub-moves, marked WHOLE, when it has at most three and each packs; else the first three
+// that pack, not whole. The table trusts the 64-bit key for a cut; where exactness is free (the
+// hint), the key is not trusted alone.
+//
+// THE HINT (6.1 step 5; 5.3's first row). At the root, the driver's record of the best turn of
+// the last complete iteration, else the table's; below it, the table's. A hint that is WHOLE
+// is REPLAYED: each packed sub-move unpacked against the state as it stands after the ones
+// before it, applied, then the turn submitted under the engine's check ruling (the submission
+// test). A replayed hint is the node's first turn, searched with the full window whether or not
+// it is a candidate (one that is not is counted on its own); if it cuts off, no generator is
+// built (a HINT CUT, LOWER, not a skip). At the root it is recorded as the fallback turn before
+// its child is searched. Each turn the generator then yields is first compared with the hint's
+// child - the same key AND the same position (t5d::same_position) - and the one that matches is
+// passed over, before any candidate test, and never sets a skip; at a node whose generator ends
+// exhausted it must have been met exactly once. One exception, on the safe side: at a
+// candidate-limited node the stop on the generator's bound (THE CANDIDATE SET) is tested
+// before each pull, so when every turn left is no candidate the node stops before the
+// generator's copy of a replayed hint that is no candidate is pulled, and counts a skip,
+// though it searched every distinct successor. Its result is then weaker than it might be
+// (LOWER or NONE where EXACT or UPPER held), never false. A hint that could not be replayed whole (not
+// whole, or the replay failed) goes to the scorer's band instead. SearchOptions::hint_replay
+// off sends every hint to the band (NT3's switch).
+//
+// THE WINDOWS (6.1 step 7): PVS. The first turn searched at a node (the replayed hint, else the
+// first turn pulled, else the witness) gets (-beta, -a), a = max(alpha, best); every later turn
+// the null window (-a - 1, -a), searched again at once with (-beta, -a) when its worth w has
+// a < w < beta, the second result taken. If the node limit cuts the second search short, the
+// first result is taken: a lower bound on the turn, and the node, cut short, returns at most
+// LOWER. SearchOptions::pvs off: every turn gets (-beta, -a), as the first piece searched.
+//
+// THE DRIVER (NA1). run() deepens, iteration d = 1 .. depth, on one table that persists across
+// runs of one Search (clear() empties it; run() only advances its generation). Iteration d's
+// root window is the whole line when d < aspiration_depth, when aspiration is off, or when the
+// last complete iteration's value is a mate score or not EXACT; else (v - delta, v + delta). A
+// root at or below its alpha FAILS LOW, at or above its beta FAILS HIGH: the failed side is
+// widened (its delta doubled, around v; after aspiration_widenings failures of a side, that side
+// is open) and the iteration searched again. Each side is clamped to +-kInfinity, where it is
+// open. An iteration is COMPLETE when its root returned strictly inside its window, not cut
+// short. THE OUTCOME is the last complete iteration's - unless the node limit stopped the
+// search inside an iteration whose root had searched a turn to the end and held a best above
+// that search's alpha: then that interrupted search's turn, line and result (LOWER or NONE by
+// the proof rules), with its depth and a flag. A root that failed low never gives the outcome
+// its turn. With neither, the root's replayed hint, else the first piece's fallbacks (the
+// witness; the first turn pulled, with the static evaluation unproven), with depth 0: the
+// result is no iteration's. Deepening ends after a complete iteration that proves a win or a
+// loss, or that found no legal turn. Each iteration's report carries its principal variation
+// when it is complete (the protocol's `info` lines read it), and none when it was cut short.
+// Everything said here of the node limit holds of the stop predicate too.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
@@ -186,6 +280,7 @@
 
 #include "fractal/evaluator.hpp"
 #include "fractal/net.hpp"
+#include "fractal/tt.hpp"
 #include "t5d/check.hpp"
 #include "t5d/move.hpp"
 #include "t5d/search.hpp"
@@ -303,9 +398,10 @@ enum class ScoreRole : std::uint8_t { Root = 0, Below };
 /// reference to the state and to the ordering values, which must outlive it.
 class OptionScorer final : public t5d::TurnScorer {
  public:
-  /// Throws std::invalid_argument for a hint of more than kMaxHintMoves moves.
+  /// `hint`: the packed sub-moves of the band (header comment), at most kMaxHintMoves; an
+  /// option move is hinted when it matches one. Throws std::invalid_argument for more.
   OptionScorer(const t5d::GameState& turn_start, const OrderingValues& ordering, ScoreRole role,
-               std::span<const t5d::Move> hint = {});
+               std::span<const PackedMove> hint = {});
 
   /// Whether the position's sums fit (BandLayout::make); a scorer that does not fit scores
   /// nothing, and its score functions throw std::logic_error.
@@ -335,7 +431,7 @@ class OptionScorer final : public t5d::TurnScorer {
   const t5d::GameState& state_;
   const OrderingValues& ordering_;
   ScoreRole role_;
-  std::vector<t5d::Move> hint_;
+  std::vector<PackedMove> hint_;
   std::optional<BandLayout> layout_;
 };
 
@@ -359,6 +455,31 @@ struct SearchOptions {
   /// The evaluator's content cache, in entries, and its options (path, scope, counting).
   std::size_t eval_cache = 4096;
   EvaluatorOptions evaluator;
+  /// The transposition table's entries (6, NA2), when the search makes its own; 0: no table,
+  /// no probe and no store (the root's own hint is still replayed).
+  std::size_t table_entries = std::size_t{1} << 18;
+  /// A whole hint is replayed and searched first (6.1 step 5); off, every hint goes to the
+  /// scorer's band. NT3's switch.
+  bool hint_replay = true;
+  /// Aspiration (NA1): the window's half-width around the last iteration's value (0: off),
+  /// the first iteration that uses it, and how many times a side is widened before it opens.
+  Value aspiration_delta = 50;
+  int aspiration_depth = 4;
+  int aspiration_widenings = 4;
+  /// Test seams, not switches of play. `deepen` off: one search at the depth asked, the whole
+  /// line for a window. `pvs` off: every turn searched with (-beta, -max(alpha, best)).
+  bool deepen = true;
+  bool pvs = true;
+
+  /// The first piece's search, node for node: no table, no deepening, no aspiration, no PVS.
+  static SearchOptions plain() {
+    SearchOptions o;
+    o.table_entries = 0;
+    o.aspiration_delta = 0;
+    o.deepen = false;
+    o.pvs = false;
+    return o;
+  }
 };
 
 /// What a search did, from its start.
@@ -398,7 +519,27 @@ struct SearchCounters {
   std::uint64_t witnesses_searched = 0;
   std::uint64_t witnesses_rejected = 0;   // failed the replay
   std::uint64_t unproven_evaluations = 0; // the detector stopped too
-  std::uint64_t nodes_refused = 0;        // not entered: the node limit
+  std::uint64_t nodes_refused = 0;        // not entered: the node limit or the stop predicate
+  // The table (6, NA2).
+  std::uint64_t table_probes = 0;
+  std::uint64_t table_hits = 0;
+  std::uint64_t table_cuts = 0;
+  std::uint64_t table_cuts_deeper = 0;    // from an entry deeper than the node (a verdict's apart)
+  std::uint64_t table_stores = 0;
+  std::uint64_t table_mates_unusable = 0; // a mate that, re-based, would lie past kMaxPly
+  // The hint (6.1 step 5).
+  std::uint64_t hints_replayed = 0;
+  std::uint64_t hints_failed = 0;         // a whole hint whose replay failed
+  std::uint64_t hint_cuts = 0;
+  std::uint64_t hints_matched = 0;        // the generator's copy of a replayed hint, passed over
+  std::uint64_t hints_unmatched = 0;      // a replayed hint the exhausted generator never yielded
+  std::uint64_t hints_outside_candidates = 0;
+  std::uint64_t hint_band_nodes = 0;      // nodes whose scorer was given a hint band
+  // PVS and the driver (NA1).
+  std::uint64_t pvs_researches = 0;       // turns searched again after a null window
+  std::uint64_t iterations = 0;           // root searches of the deepening, re-searches apart
+  std::uint64_t aspiration_fail_lows = 0;
+  std::uint64_t aspiration_fail_highs = 0;
 
   friend bool operator==(const SearchCounters&, const SearchCounters&) noexcept = default;
 };
@@ -427,8 +568,10 @@ enum class NodeEnd : std::uint8_t {
   Stopped,         // the generator's budget
   Failed,          // the generator (or its scorer) threw
   Unfit,           // no generator: the layout does not fit
-  Refused,         // the node limit: not entered
-  Aborted,         // the node limit: cut short inside
+  Refused,         // the node limit or the stop predicate: not entered
+  Aborted,         // the node limit or the stop predicate: cut short inside
+  TableCut,        // the table's entry decided the node: no turn searched
+  HintCut,         // the replayed hint reached beta: no generator built
 };
 
 const char* node_end_name(NodeEnd e) noexcept;
@@ -446,6 +589,16 @@ const char* budget_stop_name(BudgetStop s) noexcept;
 /// The stop a search's statistics show under the budget it was given: the memory flag, else
 /// more positions held than max_stored, else the node budget (no time limit is assumed).
 BudgetStop budget_stop(const t5d::SearchStats& stats, const t5d::SearchBudget& budget) noexcept;
+
+/// What became of a node's hint.
+enum class HintUse : std::uint8_t {
+  None = 0,  // no hint
+  Replayed,  // replayed whole and searched first
+  Band,      // given to the scorer's band
+  Failed,    // a whole hint whose replay failed; given to the band
+};
+
+const char* hint_use_name(HintUse h) noexcept;
 
 /// One node, as the search leaves it (for the tests' hook).
 struct NodeReport {
@@ -479,6 +632,27 @@ struct NodeReport {
   BudgetStop detector_stop = BudgetStop::None;
   std::uint64_t detector_nodes = 0;
   std::uint64_t detector_stored = 0;
+  /// The window was wider than one (beta - alpha > 1).
+  bool pv = false;
+  /// The table: a probe found the key; the entry cut the node; the depth of the entry used
+  /// (-1: none).
+  bool table_hit = false;
+  bool table_cut = false;
+  int entry_depth = -1;
+  /// The depth the node's claim is of: its own, or at a table cut the entry's (kMaxPly for a
+  /// verdict's entry, which holds at every depth).
+  int claim_depth = 0;
+  /// The hint: what became of it; a replayed hint's moves and its child's key.
+  HintUse hint = HintUse::None;
+  std::vector<t5d::Move> hint_moves;
+  std::uint64_t hint_child_key = 0;
+  bool hint_outside_candidates = false;
+  /// Turns searched again after a null window (PVS); whether the node limit cut one short.
+  std::uint64_t researched = 0;
+  bool research_cut = false;
+  /// What the node gave the table, and what the table did with it (none: no store).
+  std::optional<TableEntry> stored;
+  StoreResult store_result = StoreResult::Written;
 };
 
 /// The points at which a test may make a generator fail (SearchSeams::on_generator).
@@ -487,6 +661,8 @@ enum class GeneratorPoint : std::uint8_t {
   Next,         // just before next() is called
   Threw,        // the generator (or the scorer) threw; it is destroyed next
 };
+
+struct IterationReport;
 
 /// Test seams. The defaults are the engine's own functions and no hook.
 struct SearchSeams {
@@ -504,6 +680,12 @@ struct SearchSeams {
   /// max_bytes): 0, the engine's own (t5d::kDefaultSearchBytes). Only a test sets it, to make
   /// the ceiling bind.
   std::size_t memory_ceiling = 0;
+  /// Called with each iteration's report as the iteration ends (the protocol's `info` lines).
+  std::function<void(const IterationReport&)> on_iteration;
+  /// The stop predicate (header comment): the time piece's and the protocol's way to stop a
+  /// search. Polled where the node limit is tested; true stops the search as the node limit
+  /// does. It must be cheap. Empty: never polled.
+  std::function<bool()> should_stop;
 };
 
 /// Where the root's turn came from.
@@ -512,6 +694,24 @@ enum class RootTurn : std::uint8_t {
   Best,         // the best of the turns searched
   FirstPulled,  // no turn was searched to the end (the node limit): the generator's first
   Witness,      // the detector's witness, searched
+  Hint,         // the root's replayed hint, its search cut short (the node limit)
+};
+
+/// One iteration of the driver, as it ended.
+struct IterationReport {
+  int depth = 0;
+  SearchResult result;
+  /// The counter `nodes` at its end.
+  std::uint64_t nodes = 0;
+  /// Times it was searched again for aspiration.
+  int researches = 0;
+  /// Its root returned inside its window, not cut short.
+  bool complete = false;
+  /// Its principal variation when complete: each turn's moves, the root's first (empty when
+  /// the root has no legal turn). Empty for an iteration cut short.
+  std::vector<std::vector<t5d::Move>> line;
+
+  friend bool operator==(const IterationReport&, const IterationReport&) noexcept = default;
 };
 
 /// A search's answer.
@@ -522,8 +722,13 @@ struct SearchOutcome {
   RootTurn turn_from = RootTurn::None;
   /// The principal variation: each turn's moves, the root's first.
   std::vector<std::vector<t5d::Move>> line;
-  /// The node limit stopped the search.
+  /// The node limit or the stop predicate stopped the search (one flag: the two stop alike).
   bool stopped = false;
+  /// The depth the result is from (0: none, the fallback), and whether it is an interrupted
+  /// iteration's (header comment, "The driver").
+  int depth = 0;
+  bool interrupted = false;
+  std::vector<IterationReport> iterations;
   SearchCounters counters;
   /// Not deterministic (SearchEstimates): never compared, only reported.
   SearchEstimates estimates;
@@ -533,16 +738,36 @@ struct SearchOutcome {
 
 class Search {
  public:
-  /// A search with `net`, which must outlive it and stay validated. Throws std::logic_error
-  /// for a net not validated, std::invalid_argument for an evaluator option refused.
+  /// A search with `net`, which must outlive it and stay validated, and a table of its own of
+  /// options.table_entries (none for 0). Throws std::logic_error for a net not validated,
+  /// std::invalid_argument for an option refused.
   explicit Search(const Net& net, SearchOptions options = {}, SearchSeams seams = {});
+  /// The same over a table it shares (the threads piece), bound to this search's net and
+  /// value-shaping options (tt.hpp, "Who may share a table"); options.table_entries is not
+  /// read. Throws std::invalid_argument for a null table or one bound to another.
+  Search(const Net& net, SearchOptions options, SearchSeams seams, std::shared_ptr<TranspositionTable> table);
   ~Search();
   Search(const Search&) = delete;
   Search& operator=(const Search&) = delete;
 
-  /// Searches the turn start `root` to `depth` turns (1 .. kMaxPly). Throws
-  /// std::invalid_argument for a depth out of range or a state that is not a turn start.
+  /// Searches the turn start `root` to `depth` turns (1 .. kMaxPly), deepening (header
+  /// comment, "The driver"). Throws std::invalid_argument for a depth out of range or a state
+  /// that is not a turn start.
   SearchOutcome run(const t5d::GameState& root, int depth);
+
+  /// Empties the table (the heuristics piece will add its tables). A shared table is bound
+  /// again to this search: it is emptied for every search that shares it.
+  void clear();
+
+  /// Replaces the node limit for later runs (the engine sets it for each `go`); none, no
+  /// limit. A Search is used by one thread: this is never called while run() is running. The
+  /// node limit shapes no value, so the table's tag does not change.
+  void set_node_limit(std::optional<std::uint64_t> limit) noexcept { options_.node_limit = limit; }
+
+  /// The table, or null when the search has none.
+  const TranspositionTable* table() const noexcept { return table_.get(); }
+  /// The tag a table shared with this search is bound to.
+  TableTag tag() const;
 
   const SearchOptions& options() const noexcept { return options_; }
   const OrderingValues& ordering() const noexcept { return ordering_; }
@@ -555,8 +780,13 @@ class Search {
   SearchResult node(const t5d::GameState& s, int depth, Value alpha, Value beta, int ply, Line& line);
   Value evaluate(const t5d::GameState& s);
   t5d::SearchBudget budget(std::uint64_t nodes, std::size_t stored) const noexcept;
+  // The node limit reached, else the stop predicate polled (header comment).
+  bool must_stop() const;
   t5d::MateResult ask_detector(const t5d::GameState& s, const t5d::SearchBudget& b, NodeReport& rep);
   bool replay(const t5d::GameState& s, const std::vector<t5d::Move>& moves, t5d::GameState& out);
+  bool replay_packed(const t5d::GameState& s, std::span<const PackedMove> moves, Turn& turn, t5d::GameState& out);
+  void store(const t5d::GameState& s, int ply, int depth, const SearchResult& r, const Turn* best, NodeReport& rep);
+  void check_options() const;
 
   const Net& net_;
   SearchOptions options_;
@@ -570,6 +800,12 @@ class Search {
   bool aborted_ = false;
   std::optional<Turn> root_first_;
   std::optional<Turn> root_witness_;
+  std::optional<Turn> root_hint_;     // the root's replayed hint, recorded before its search
+  std::optional<Turn> root_record_;   // the best turn of the last complete iteration
+  Value root_best_ = 0;               // the root's best, as its node ended
+  std::shared_ptr<TranspositionTable> table_;
+  bool shared_ = false;
+  std::uint64_t net_identity_ = 0;    // computed for a shared table only
 };
 
 }  // namespace fractal

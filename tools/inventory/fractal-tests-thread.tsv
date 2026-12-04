@@ -1,0 +1,16 @@
+test_capi_game.cpp	11	0
+test_eval.cpp	24	0
+test_evaluator.cpp	26	0
+test_features.cpp	21	0
+test_inline_vector.cpp	12	0
+test_kernels.cpp	13	0
+test_legality.cpp	11	0
+test_net_file.cpp	41	0
+test_pool.cpp	17	0
+test_relations.cpp	18	0
+test_search_base.cpp	24	0
+test_search_driver.cpp	0	30
+test_small_words.cpp	1	0
+test_symmetry.cpp	14	0
+test_tt.cpp	0	15
+test_turn_state.cpp	2	0

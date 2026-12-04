@@ -248,6 +248,11 @@ target_compile_definitions(t5d-tests PRIVATE
 #              set, the budget rule, alpha-beta over whole turns with the proof rules
 #              (include/fractal/search.hpp); tools/check_search_calls.py holds its sources to
 #              the calls the search may not make
+#   tt         the transposition table (spec 6, NA2): the packed sub-move, the entries and
+#              their check word, replacement, and mate scores re-based by ply
+#              (include/fractal/tt.hpp); check_search_calls.py holds it to the same calls.
+#              The search's driver (the probe and store, the hint, PVS, iterative
+#              deepening, aspiration) is in search.cpp
 #
 # Each SIMD path is a file of its own, and only that file is compiled with its instruction
 # set: kernels_avx2.cpp with -mavx2, kernels_avx512.cpp with -mavx512f -mavx512bw. Those
@@ -279,7 +284,8 @@ add_library(fractal_core STATIC
   src/net.cpp
   src/net_file.cpp
   src/relations.cpp
-  src/search.cpp)
+  src/search.cpp
+  src/tt.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(fractal_core PUBLIC t5d_core)
 if(FRACTAL_KERNEL_DEFINE)
@@ -296,7 +302,11 @@ endif()
 # tests/eval_positions.hpp). test_symmetry holds the copied rules engine to the colour swap
 # and the file mirror (spec 12.1, NM18). test_search_base holds the base of the search to plain
 # minimax on tiny multiverses (NM15) and to the proof rules (spec 5.3-5.5, 6.3); it shares the
-# hand-built checkmate and stalemate of tests/mate_positions.hpp with test_symmetry. A second runner, so the copied suite stays exactly
+# hand-built checkmate and stalemate of tests/mate_positions.hpp with test_symmetry, and keeps its
+# reference minimax, positions and node checks in tests/search_reference.hpp for the search's
+# later suites. test_tt holds the transposition table and the packed sub-move (spec 6, NA2).
+# test_search_driver holds the driver - the table in the search, the hint, PVS, iterative
+# deepening and aspiration (spec 6, 6.1; NA1, NA2) - to the same reference, NM15 again. A second runner, so the copied suite stays exactly
 # the copied suite. test_net_file replaces the program's global operator new and delete with
 # malloc and free, to watch allocations (its header comment).
 #
@@ -317,8 +327,10 @@ add_executable(fractal-tests
   tests/test_pool.cpp
   tests/test_relations.cpp
   tests/test_search_base.cpp
+  tests/test_search_driver.cpp
   tests/test_small_words.cpp
   tests/test_symmetry.cpp
+  tests/test_tt.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)

@@ -34,11 +34,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The search's sources. Later pieces (the transposition table, quiescence, pruning, time,
-# threads) add theirs here.
+# The search's sources. Later pieces (quiescence, pruning, time, threads) add theirs here. The
+# transposition table's are among them: unpack generates moves for the hint the search replays.
 SOURCES = [
     "include/fractal/search.hpp",
     "src/search.cpp",
+    "include/fractal/tt.hpp",
+    "src/tt.cpp",
 ]
 
 FORBIDDEN_NAMES = [

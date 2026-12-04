@@ -86,6 +86,19 @@ class CheckSearchCalls(unittest.TestCase):
                 self.assertTrue((root / f).is_file(), f"{f} is missing")
                 self.assertEqual(check_search_calls.check_text((root / f).read_text(encoding="utf-8"), f), [])
 
+    def test_the_list_names_every_library_source_of_the_search(self):
+        # Every library file that holds the search or its table (the driver's probe and store,
+        # the hint's unpacking) is on the hand-kept list, so none escapes the check.
+        root = TOOL.parent.parent
+        holders = set()
+        for d in ("src", "include/fractal"):
+            for f in sorted((root / d).iterdir()):
+                if f.suffix in (".cpp", ".hpp") and any(
+                        w in f.read_text(encoding="utf-8") for w in ("TranspositionTable", "Search::", "class Search ")):
+                    holders.add(f.relative_to(root).as_posix())
+        self.assertTrue({"src/search.cpp", "src/tt.cpp", "include/fractal/search.hpp", "include/fractal/tt.hpp"} <= holders, holders)
+        self.assertEqual(holders - set(check_search_calls.SOURCES), set())
+
     def test_the_command_fails_on_an_offender_and_on_a_missing_source(self):
         with tempfile.TemporaryDirectory() as d:
             good = Path(d) / "good.cpp"
