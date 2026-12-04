@@ -2,7 +2,7 @@
 #   source: oracles/tests/test_export_form.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: the identity test holds the Board header rewrite of ftxi's online games exactly, with its own assertions that the header was rewritten (Fractal G1a corpus rulings); readable() asks each source once; see PROVENANCE.md
 """cwmtt's records in the official client's export form, converted to 5dpgn (export_form.py; CHECKPOINT 3).
 
 The expectations are written by hand from the pinned notation specification
@@ -15,7 +15,7 @@ import dataclasses
 import unittest
 from unittest import mock
 
-from oracle_harness import corpus, export_form, gitutil, golden, lockfile, runner
+from oracle_harness import corpus, export_form, gitutil, golden, lockfile, runner, variant_header
 from oracle_harness.adapters import ORACLE_SOURCES, RunOptions, make_source
 from oracle_harness.adapters.engine import EngineSource
 from oracle_harness.corpus import Record
@@ -184,8 +184,10 @@ class CorpusTests(unittest.TestCase):
         return corpus._stored_bytes(record, self.lock).replace(b"\r\n", b"\n")
 
     def readable(self) -> list[Record]:
-        found = [record for record in self.records.values()
-                 if record.source == corpus.LOCAL or checked_out(self.lock, record.source)]
+        # Each source is asked once, not once a record (Fractal: the corpus holds hundreds of records of one source).
+        out = {source: checked_out(self.lock, source)
+               for source in {record.source for record in self.records.values()} - {corpus.LOCAL}}
+        found = [record for record in self.records.values() if record.source == corpus.LOCAL or out[record.source]]
         if len(found) != len(self.records):
             self.skipTest("not every pinned source is checked out (run: python oracles/harness.py sync)")
         return found
@@ -224,12 +226,24 @@ class CorpusTests(unittest.TestCase):
 
     def test_every_other_record_is_fed_exactly_as_before(self):
         # The identity, on every record of the corpus but one, whatever its source.
+        # Fractal (G1a corpus rulings): ftxi's online games are an exception too, each
+        # fed with its Variant header written as Board and every other byte as stored.
         for record in self.readable():
             stored = self.stored(record)
             given = corpus.feed(record, self.lock)
             if record.id == MANY2:
                 self.assertNotEqual(given.data, stored)
                 self.assertEqual((given.converted, given.unsupported), (153, ""))
+                continue
+            if variant_header.applies(record.source, record.path):
+                self.assertEqual(export_form.convert(stored), export_form.Conversion(text=stored), record.id)
+                self.assertEqual(stored.count(b'[Variant "'), 1, record.id)
+                self.assertNotIn(b'[Board "', stored, record.id)
+                self.assertEqual(given.data, stored.replace(b'[Variant "', b'[Board "'), record.id)
+                self.assertEqual(given.data.replace(b'[Board "', b'[Variant "'), stored, record.id)
+                self.assertEqual(given, corpus.Feed(data=given.data), record.id)
+                self.assertEqual(corpus.read(record, self.lock), given.data, record.id)
+                self.assertEqual((record.converted, record.fed_sha256), (sha256_bytes(given.data),) * 2, record.id)
                 continue
             self.assertEqual(export_form.convert(stored), export_form.Conversion(text=stored), record.id)
             self.assertEqual(given, corpus.Feed(data=stored), record.id)

@@ -15,6 +15,11 @@ Most of it is carried over from Temporal-5D's rules for its oracle harness, whic
 - **A subagent sent to read another engine reports in prose,** with file and line references and no code. Say so in its brief, and don't paste what it returns into the tree.
 - Rules logic is written from `docs/rules/README.md`. The notation reader is written from the notation specification's text. Test positions are written from the rulebook, never taken from another implementation's tests.
 - The moment you most want to reuse an oracle is when you're stuck on a subtle rules bug, which is when the oracle is most needed as an independent check. If you're stuck, say so.
+- **`python tools/copy_check.py` holds the tree to this** for the engines the harness doesn't pin [NR8]: Stockfish, YaneuraOu, Lc0, KataGo, dlshogi, every project a reading pass has opened, and the parts of Temporal-5D that weren't copied. It finds six consecutive lines of logic, one long line, or sixty tokens in a row with the names ignored.
+  - Its sources sit at pinned commits in a cache outside the repository. Only the tool reads that cache: never open it.
+  - A match is settled by writing the code again from the idea. A waiver in `tools/copy_check.toml` is for text that is not a copy (a coincidence, or a standard every implementation holds, such as a published table), or for a definition of Temporal-5D's that a measurement must reproduce to measure the same thing. It gives its reason and goes in the gate report.
+  - When a reading pass opens a commit of another engine, add that commit to `tools/copy_check.toml`. That file may not name an engine the harness pins: list such a commit in the gate report instead.
+  - It can't find an idea retyped in other words, so you are still the check on that.
 
 ## The boundary
 
@@ -75,6 +80,7 @@ python tools/run_tests.py --exe build/engine/t5d-tests --inventory tools/invento
 python tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
 python tools/check_provenance.py
 python tools/check_docs.py
+python tools/copy_check.py
 python oracles/harness.py verify
 python oracles/harness.py gate --tier commit
 ```

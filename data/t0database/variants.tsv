@@ -1,0 +1,23 @@
+# t0database games that were not played on Standard - Turn Zero, and the set-up each replays to the end under
+# (spec 13.4; G1a ruling 3 of 29 November 2026). Data.csv has no variant column: these are found by the
+# engine's own replay of every game, never written by hand.
+# Recorded by: python tools/t0db_labels.py --exe build/engine/t5d-gate --write
+# GameNum<TAB>Board
+57	Standard - Defended Pawn
+115	Standard
+124	Standard - Defended Pawn
+125	Standard - Defended Pawn
+126	Standard - Defended Pawn
+127	Standard - Defended Pawn
+128	Standard - Defended Pawn
+129	Standard - Defended Pawn
+295	Standard - Defended Pawn
+296	Standard - Defended Pawn
+297	Standard - Defended Pawn
+313	Standard - Defended Pawn
+323	Standard - Defended Pawn
+324	Standard - Defended Pawn
+344	Standard - Two Timelines
+346	Standard - Two Timelines
+368	Standard - Defended Pawn
+380	Standard - Defended Pawn

@@ -1,8 +1,9 @@
 // tools/bench/fractal_legality.cpp - fractal-legality: where the time of legality goes
 // (docs/MEASUREMENTS.md; spec 3.3 items 6 and 7, 3.6). New code: nothing of
-// Temporal-5D's tools is copied here. It reads only the copied public headers
-// (engine/include/t5d) and holds no rule of chess or of 5D movement and no evaluation
-// of any kind: every move, turn and verdict comes from the engine.
+// Temporal-5D's tools is copied here. It reads only the engine's public headers
+// (engine/include/t5d: the copied ones and, for --pool-bytes, Fractal's own
+// t5d/pool.hpp) and holds no rule of chess or of 5D movement and no evaluation of
+// any kind: every move, turn and verdict comes from the engine.
 //
 //   fractal-legality --records DIR [--passes P] [--stride N] [--scorer bands|hash]
 //                    [--turns K] [--json FILE] [--no-pin] [--pool] [--verify]
@@ -72,6 +73,7 @@
 #include "t5d/movegen.hpp"
 #include "t5d/multiverse.hpp"
 #include "t5d/pgn.hpp"
+#include "t5d/pool.hpp"
 #include "t5d/rules.hpp"
 #include "t5d/search.hpp"
 #include "t5d/state.hpp"
@@ -105,9 +107,11 @@
 // Every operator new of the program is counted (one thread measures; the counter is
 // atomic only so that a stray thread cannot corrupt it).
 //
-// --pool is an experiment, not the engine's allocator: it measures what recycling
+// --pool is an experiment, not the engine's allocator: it measured what recycling
 // small blocks would save (spec 3.3 item 1, "allocation moves to per-thread pools")
-// without changing a line of the engine. With it, a freed block of up to 512 bytes
+// before the engine had pools of its own (t5d/pool.hpp, which now recycle the
+// blocks behind its handles whether or not --pool is given), and still measures what
+// recycling every other small block would add. With it, a freed block of up to 512 bytes
 // goes onto a per-thread free list of its size class (16 bytes apart) and the next
 // request of that class takes it back; without it every request goes to malloc. Every
 // block carries a 16-byte header saying which, so the two can be mixed.
@@ -236,10 +240,16 @@ struct Options {
 //     tables per thread
 //   G1a, item 6d,      3.15  99.42   (entry 6)
 //     state moved into the record
-//   G1a, item 6d,      3.15  87.88   (entry 6): the ceilings below, with room for a
-//     record's tables reserved       standard library that grows a vector otherwise
-constexpr double kBuildCeiling = 5.0;
-constexpr double kTurnsCeiling = 92.0;
+//   G1a, item 6d,      3.15  87.88   (entry 6)
+//     record's tables reserved
+//   G1a, item 1,       2.16  68.30   (entry 9)
+//     timeline table inline
+//   G1a, item 1,       2.16  41.59   (entry 9)
+//     per-thread pools
+//   G1a, item 1,       2.15  40.82   (entry 9): the ceilings below, with room for a
+//     table from the pools           standard library that grows a vector otherwise
+constexpr double kBuildCeiling = 4.0;
+constexpr double kTurnsCeiling = 45.0;
 
 void usage(std::FILE* f) {
   std::fputs(
@@ -251,10 +261,12 @@ void usage(std::FILE* f) {
       "  --scorer NAME     bands (default) or hash (fractal-bench's)\n"
       "  --json FILE       write every figure as JSON\n"
       "  --no-pin          do not pin the thread to a logical processor\n"
-      "  --pool            experiment: recycle freed blocks of up to 512 bytes (spec 3.3 item 1)\n"
+      "  --pool            experiment: recycle every freed block of up to 512 bytes, beyond the\n"
+      "                    engine's own pools (spec 3.3 item 1)\n"
       "  --verify          time nothing: hold the engine's answers equal by second routes\n"
       "  --pool-bytes      time nothing: report the bytes the turn generator's per-thread pool\n"
-      "                    keeps (spec 3.3 item 6), after the turn starts and with 64 searches nested\n"
+      "                    keeps (spec 3.3 item 6), after the turn starts and with 64 searches nested,\n"
+      "                    and what the handle pools keep (item 1)\n"
       "  --ceilings        fail if the generator allocates more than its ceilings on turn\n"
       "                    starts under 50 boards (needs the default --turns, --scorer and --stride)\n",
       f);
@@ -269,29 +281,41 @@ int positive_int(std::string_view name, const char* text) {
   return static_cast<int>(v);
 }
 
+// The command line, read from left to right: each option, and the word after it where
+// the option takes a value.
+struct CommandLine {
+  int count;
+  char** words;
+  int at = 0;
+
+  bool more() const { return at + 1 < count; }
+  std::string_view option() { return words[++at]; }
+  const char* value_of(std::string_view name) {
+    if (!more()) throw std::invalid_argument(std::string(name) + ": missing value");
+    return words[++at];
+  }
+};
+
 Options parse_options(int argc, char** argv) {
   Options o;
-  for (int i = 1; i < argc; ++i) {
-    const std::string_view a = argv[i];
-    const auto value = [&]() -> const char* {
-      if (i + 1 >= argc) throw std::invalid_argument(std::string(a) + ": missing value");
-      return argv[++i];
-    };
+  CommandLine line{argc, argv};
+  while (line.more()) {
+    const std::string_view a = line.option();
     if (a == "--help" || a == "-h") {
       usage(stdout);
       std::exit(0);
     } else if (a == "--records") {
-      o.records = value();
+      o.records = line.value_of(a);
     } else if (a == "--json") {
-      o.json = value();
+      o.json = line.value_of(a);
     } else if (a == "--passes") {
-      o.passes = positive_int(a, value());
+      o.passes = positive_int(a, line.value_of(a));
     } else if (a == "--stride") {
-      o.stride = positive_int(a, value());
+      o.stride = positive_int(a, line.value_of(a));
     } else if (a == "--turns") {
-      o.turns = positive_int(a, value());
+      o.turns = positive_int(a, line.value_of(a));
     } else if (a == "--scorer") {
-      const std::string_view s = value();
+      const std::string_view s = line.value_of(a);
       if (s != "bands" && s != "hash") throw std::invalid_argument("--scorer: bands or hash");
       o.bands = s == "bands";
     } else if (a == "--no-pin") {
@@ -812,19 +836,37 @@ int measure_pool_bytes(const std::vector<Bucket>& buckets, const Options& opt) {
     for (int k = 0; k < opt.turns && gen.next(); ++k) {
     }
   };
+  // The handle pools' own count of what they keep (spec 3.3 item 1), read just before
+  // the thread ends: they free it then too, so it is taken off the generator's figure.
+  t5d::detail::pool::Stats handles{};
   const auto ended_thread_frees = [&](auto&& body) {
     std::int64_t before_end = 0;
     std::thread worker([&] {
       body();
+      handles = t5d::detail::pool::stats();
       before_end = g_live_bytes.load();
     });
     worker.join();
     return before_end - g_live_bytes.load();
   };
+  // The first thread to take a handle pool makes it, and the list it goes on when the
+  // thread ends: memory kept for good, which no later thread makes again. One thread
+  // does that here and is discarded, so that no measured thread's figure holds it.
+  (void)ended_thread_frees([] { (void)t5d::detail::PoolAllocator<int>(); });
   // What a thread that runs no search frees when it ends (its own bookkeeping): taken
   // off every figure, so that each is the pool's alone.
   const std::int64_t bare = ended_thread_frees([] {});
-  const auto kept_by = [&](auto&& body) { return ended_thread_frees(body) - bare; };
+  const auto kept_by = [&](auto&& body) {
+    const std::int64_t freed = ended_thread_frees(body);  // first: it sets `handles`
+    return freed - bare - static_cast<std::int64_t>(handles.kept_bytes);
+  };
+  const auto handle_line = [&] {
+    std::printf("    the handle pools: %zu bytes in %zu blocks kept (bound %zu); %llu blocks its thread took "
+                "from the heap, %llu reused, %llu sent back over the bound\n",
+                handles.kept_bytes, handles.kept_blocks, t5d::detail::pool::bound(),
+                static_cast<unsigned long long>(handles.fresh), static_cast<unsigned long long>(handles.reused),
+                static_cast<unsigned long long>(handles.returned));
+  };
   const HashScorer hash;
   const auto one_by_one = [&](std::size_t last_bucket) {
     return kept_by([&] {
@@ -839,8 +881,8 @@ int measure_pool_bytes(const std::vector<Bucket>& buckets, const Options& opt) {
       }
     });
   };
-  std::printf("fractal-legality --pool-bytes: what the turn generator's pool keeps a thread; K = %d turns "
-              "(a bare thread's %lld bytes taken off)\n",
+  std::printf("fractal-legality --pool-bytes: what the turn generator's pool keeps a thread, and the handle "
+              "pools; K = %d turns (a bare thread's %lld bytes taken off)\n",
               opt.turns, static_cast<long long>(bare));
   std::size_t positions = 0;
   for (std::size_t b = 0; b < buckets.size(); ++b) {
@@ -848,6 +890,7 @@ int measure_pool_bytes(const std::vector<Bucket>& buckets, const Options& opt) {
     const std::int64_t kept = one_by_one(b);
     std::printf("  in turn, through %-8s %6zu turn starts: one set, %10lld bytes\n", buckets[b].name, positions,
                 static_cast<long long>(kept));
+    handle_line();
   }
   // The 64 turn starts with the most boards, largest first.
   std::vector<const t5d::GameState*> all;
@@ -876,6 +919,7 @@ int measure_pool_bytes(const std::vector<Bucket>& buckets, const Options& opt) {
               all.size(), all.empty() ? std::size_t{0} : all.back()->multiverse().board_count(),
               all.empty() ? std::size_t{0} : all.front()->multiverse().board_count(), all.size(),
               static_cast<long long>(nested));
+  handle_line();
   return 0;
 }
 

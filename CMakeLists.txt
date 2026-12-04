@@ -89,6 +89,7 @@ add_library(t5d_core STATIC
   engine/src/movegen.cpp
   engine/src/multiverse.cpp
   engine/src/pgn.cpp
+  engine/src/pool.cpp
   engine/src/rules.cpp
   engine/src/search.cpp
   engine/src/state.cpp
@@ -201,7 +202,9 @@ target_compile_definitions(t5d-tests PRIVATE
 add_executable(fractal-tests
   engine/tests/test_main.cpp
   tests/test_capi_game.cpp
+  tests/test_inline_vector.cpp
   tests/test_legality.cpp
+  tests/test_pool.cpp
   tests/test_small_words.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)

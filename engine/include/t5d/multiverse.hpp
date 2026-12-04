@@ -2,15 +2,18 @@
 //   source: engine/include/t5d/multiverse.hpp
 //   commit: c8a9c490bfde650466609531f8083d69513c6036
 //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-//   state:  unchanged: below this header the file is byte for byte the source
+//   state:  changed: the timeline table holds up to four timelines inside the multiverse and draws on the per-thread pools beyond, as chunk lists do (Fractal spec 3.3 item 1); see PROVENANCE.md
 // t5d/multiverse.hpp - a game state's boards: every timeline, every board.
 //
 // A Multiverse is a value that is cheap to copy and to branch, for search:
 //
 //  * Boards are immutable and shared (t5d/board.hpp, A4).
 //  * Each timeline is an immutable Timeline object behind a shared pointer.
-//    Copying a Multiverse copies only the vector of timeline pointers, so the
-//    copy shares every timeline with the original. An edit (a new timeline, a
+//    Copying a Multiverse copies only the table of timeline pointers, so the
+//    copy shares every timeline with the original. (Fractal, spec 3.3 item 1:
+//    the table holds up to four pointers inside the Multiverse, and beyond that
+//    takes a block from the per-thread pools, or from the heap past the pools'
+//    largest block, 64 pointers; t5d/inline_vector.hpp, t5d/pool.hpp.) An edit (a new timeline, a
 //    board appended, a head replaced) builds a new Timeline object for the one
 //    timeline it touches and repoints that slot; every other copy keeps the
 //    old object. That is copy-on-write per timeline.
@@ -52,6 +55,8 @@
 #include <vector>
 
 #include "t5d/board.hpp"
+#include "t5d/inline_vector.hpp"
+#include "t5d/pool.hpp"
 #include "t5d/types.hpp"
 #include "t5d/zobrist.hpp"
 
@@ -160,7 +165,8 @@ class BoardSequence {
   struct Chunk {
     std::array<BoardRef, kChunkSize> boards;
   };
-  using ChunkList = std::vector<std::shared_ptr<const Chunk>>;
+  using ChunkList = std::vector<std::shared_ptr<const Chunk>,
+                                detail::PoolAllocator<std::shared_ptr<const Chunk>>>;
 
   std::shared_ptr<const ChunkList> chunks_;  // the full chunks; null while there are none
   std::array<BoardRef, kChunkSize> tail_{};  // the newest tail_size_ boards
@@ -216,6 +222,10 @@ class Timeline {
 };
 
 using TimelineRef = std::shared_ptr<const Timeline>;
+/// A multiverse's timelines, in ascending position: up to four held inside the
+/// multiverse, more in a block from the per-thread pools, and past 64 (the pools'
+/// largest block) in one from the heap (Fractal, spec 3.3 item 1).
+using TimelineTable = detail::InlineVector<TimelineRef, 4, detail::PoolAllocator<TimelineRef>>;
 
 /// A timeline to add to a Multiverse.
 struct NewTimeline {
@@ -238,9 +248,10 @@ class Multiverse {
   /// ruleset `ruleset`. Throws std::invalid_argument for an invalid size.
   Multiverse(BoardSize size, bool even, std::uint32_t ruleset = 0);
 
-  /// Copies share every timeline (O(timelines) pointer copies). A copy keeps
-  /// room for one more timeline, so that a branch made on it (what a search
-  /// does with a copy) does not reallocate the vector it has just copied.
+  /// Copies share every timeline (O(timelines) pointer copies). A copy whose
+  /// table is on the heap keeps room for one more timeline, so that a branch
+  /// made on it (what a search does with a copy) does not reallocate the table
+  /// it has just copied; one held inside allocates nothing until it outgrows it.
   Multiverse(const Multiverse& other);
   Multiverse& operator=(const Multiverse&) = default;
   /// A move leaves the source a valid, EMPTY multiverse of the same game (size,
@@ -281,7 +292,7 @@ class Multiverse {
                            : nullptr;
   }
   /// Every timeline, in ascending position.
-  const std::vector<TimelineRef>& timelines() const noexcept { return timelines_; }
+  const TimelineTable& timelines() const noexcept { return timelines_; }
   /// How many timelines a colour has created (initial timelines count for neither).
   int created_by(Colour c) const noexcept {
     return created_[static_cast<std::size_t>(index_of(c))];
@@ -366,7 +377,7 @@ class Multiverse {
   std::uint32_t ruleset_ = 0;
   Colour to_move_ = Colour::White;
   int min_position_ = 0;
-  std::vector<TimelineRef> timelines_;  // index: p - min_position_
+  TimelineTable timelines_;  // index: p - min_position_
   std::array<int, 2> created_{};
   std::size_t board_count_ = 0;
   std::size_t piece_count_ = 0;

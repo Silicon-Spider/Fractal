@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/gitutil.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: read_blobs reads many blobs in one run of git (Fractal G1a, the corpus check's time); see PROVENANCE.md
 """Thin wrappers over the git CLI.
 
 Pinned content is always read from the object store at the locked commit, never
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from .util import HarnessError
@@ -73,6 +73,35 @@ def blob_id(repo: Path, commit: str, path: str) -> str | None:
 
 def read_blob(repo: Path, blob: str) -> bytes:
     return git_bytes(repo, ["cat-file", "blob", blob])
+
+
+def read_blobs(repo: Path, blobs: Iterable[str]) -> dict[str, bytes]:
+    """The bytes of each blob named, read in one run of git (Fractal: a corpus of hundreds of
+    records is not read one process a record). A name the repository does not hold as a blob -
+    missing, or another kind of object - is left out, for the caller to ask about by itself.
+    """
+    wanted = list(dict.fromkeys(blobs))
+    if not wanted:
+        return {}
+    command = ["git", "-C", os.fspath(repo), *_PLAIN_PATHS, "cat-file", "--batch"]
+    done = subprocess.run(command, input="".join(f"{name}\n" for name in wanted).encode(), capture_output=True, check=False)
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip()
+        raise HarnessError(f"git cat-file --batch failed in {repo}: {detail}")
+    # One answer a name, in order: "<id> <kind> <size>\n<bytes>\n", or "<name> missing\n".
+    out = done.stdout
+    found: dict[str, bytes] = {}
+    at = 0
+    for name in wanted:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        at = end + 1
+        if len(header) == 3 and header[2].isdigit():
+            size = int(header[2])
+            if header[1] == b"blob":
+                found[name] = out[at:at + size]
+            at += size + 1
+    return found
 
 
 def read_path(repo: Path, commit: str, path: str) -> bytes:

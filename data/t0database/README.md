@@ -3,7 +3,7 @@ Fractal provenance: copied from Temporal-5D (https://github.com/Silicon-Spider/t
   source: data/t0database/README.md
   commit: c8a9c490bfde650466609531f8083d69513c6036
   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-  state:  unchanged: below this header the file is byte for byte the source
+  state:  changed: how the converter labels a game's set-up, and variants.tsv (Fractal G1a ruling 3 of 29 November 2026); see PROVENANCE.md
 -->
 # t0database - real games, for measurement
 
@@ -31,10 +31,27 @@ boards.
 
 **Reading it:** `py data/t0database/to_5dpgn.py OUT_DIR` writes each game as a
 5dpgn record of its own (`t0db-NNNN.5dpgn`, by the row's `GameNum`), refusing a
-`Data.csv` that is not the pinned file. The conversion is the source's own and
-nothing more: a game written without headers - all 761 are - gets the two
+`Data.csv` that is not the pinned file. The conversion is the source's own, but
+for one thing: a game written without headers - all 761 are - gets the two
 headers the source's own server puts in front of such a game before reading it,
 `[Board "Standard - Turn Zero"]` and `[Mode "5D"]`; the move text is not touched.
 A game that does not replay is refused by whatever reads it, never edited.
+
+**The one thing: the set-up.** `Data.csv` has no variant column, and 18 of its
+games were not played on Standard - Turn Zero. `variants.tsv`, beside the data,
+lists them with the board each was played on - 15 Standard - Defended Pawn, 2
+Standard - Two Timelines, 1 Standard - and the converter gives those games that
+`Board` in place of the server's (Fractal, G1a ruling 3 of 29 November 2026;
+`docs/gates/G1a-t0database-labels.md`). The table is Fractal's own and is never
+written by hand: `python tools/t0db_labels.py --exe build/engine/t5d-gate --write`
+records it from the engine's own replay of every game - a game that does not
+replay to the end as the server labels it is replayed under every other set-up
+the engine has on 8x8 boards, and labelled by the one it replays to the end
+under - and the same command without `--write` holds the table to that, in CI.
+28 more games replay to the end under no set-up (a transcription fault, an
+unfinished last action, or one of the two games on a custom set-up the engine
+does not have) and keep the server's label. `to_5dpgn.py OUT_DIR --as-source`
+writes every game as the server labels it: the records the measurements of
+`docs/MEASUREMENTS.md` entries 1 to 9 were taken on.
 Columns: `GameNum`, `WhitePlayer`, `BlackPlayer`, `Game` (the move text), `White`
 and `Black` (the score), `Date`, `Event`, `Link`.
