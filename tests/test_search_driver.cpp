@@ -325,9 +325,9 @@ void check_counts_and_lines(const DriverRun& run, const std::string& where, Tall
     const NodeReport& r = run.nodes[i].rep;
     if (r.end == NodeEnd::Refused) continue;
     ++entered;
-    probes += r.depth >= 1 ? 1 : 0;
-    hits += r.table_hit ? 1 : 0;
-    stores += r.stored ? 1 : 0;
+    if (r.depth >= 1) ++probes;
+    if (r.table_hit) ++hits;
+    if (r.stored) ++stores;
     if (r.ply == 0) roots.push_back(i);
   }
   const auto expect = [&](std::uint64_t got, std::uint64_t want, const char* what) {
@@ -358,7 +358,7 @@ void check_counts_and_lines(const DriverRun& run, const std::string& where, Tall
       fail(where + ": fewer root reports than a complete iteration's searches");
     } else {
       std::uint64_t upto = 0;
-      for (std::size_t i = 0; i <= roots[root_searches - 1]; ++i) upto += run.nodes[i].rep.end == NodeEnd::Refused ? 0 : 1;
+      for (std::size_t i = 0; i <= roots[root_searches - 1]; ++i) if (run.nodes[i].rep.end != NodeEnd::Refused) ++upto;
       if (it.nodes != upto) fail(where + ": a complete iteration's nodes are not the nodes entered by its end");
     }
     if (it.line.empty()) {
@@ -692,7 +692,7 @@ TEST(driver_hint_a_turn_of_more_than_three_sub_moves_goes_to_the_band_and_its_tu
     REQUIRE(first.has_value());
     std::size_t hinted = 0;
     for (const Move& m : first->moves) {
-      hinted += std::any_of(e->turn().begin(), e->turn().end(), [&](const PackedMove& p) { return fractal::matches(p, m); }) ? 1 : 0;
+      if (std::any_of(e->turn().begin(), e->turn().end(), [&](const PackedMove& p) { return fractal::matches(p, m); })) ++hinted;
     }
     CHECK_EQ(hinted, std::size_t{3});
     const std::vector<std::size_t> kids = children_of(run.nodes, run.nodes.size() - 1);
@@ -767,7 +767,7 @@ TEST(driver_hint_with_the_replay_off_no_hint_is_replayed) {
     CHECK_EQ(run.out.counters.hints_replayed, std::uint64_t{0});
     for (const NodeLog& n : run.nodes) {
       CHECK(n.rep.hint != HintUse::Replayed && n.rep.hint != HintUse::Failed);
-      band += n.rep.hint == HintUse::Band ? 1 : 0;
+      if (n.rep.hint == HintUse::Band) ++band;
     }
   }
   std::printf("  hint replay off: %zu searches, %zu nodes given a band, none replayed\n", tally.runs, band);
@@ -1125,9 +1125,9 @@ void sweep_driver(std::size_t runs_each, bool both_nets) {
             hint = hint || (x.rep.hint == HintUse::Replayed && x.rep.end == NodeEnd::Aborted && x.rep.searched == 0);
             research = research || x.rep.research_cut;
           }
-          in_hint += hint ? 1 : 0;
-          in_research += research ? 1 : 0;
-          in_aspiration += (!out.iterations.empty() && !out.iterations.back().complete && out.iterations.back().researches > 0) ? 1 : 0;
+          if (hint) ++in_hint;
+          if (research) ++in_research;
+          if (!out.iterations.empty() && !out.iterations.back().complete && out.iterations.back().researches > 0) ++in_aspiration;
           // Determinism (9.13): two new searches, and one search cleared between its runs.
           const DriverRun again = run_driver(net_of(net), k.state, k.depth, o);
           std::vector<NodeLog> log;
@@ -1864,8 +1864,8 @@ TEST(driver_a_stop_predicate_stops_the_search_exactly_where_the_node_limit_does)
         check_run(by_predicate, net, where, tally);
         if (by_predicate.out.stopped) {
           ++stopped;
-          interrupted += by_predicate.out.interrupted ? 1 : 0;
-          fallbacks += by_predicate.out.depth == 0 ? 1 : 0;
+          if (by_predicate.out.interrupted) ++interrupted;
+          if (by_predicate.out.depth == 0) ++fallbacks;
           check_stopped_outcome(by_predicate, k.state, where);
         }
       }
