@@ -55,6 +55,20 @@
 // 19. NoTurn: with the search-options seam giving the generator and the detector one node each,
 //     a go stopped before its search ends NoTurn with the reason, at one node; the next go,
 //     not stopped, finds its turn from the detector's witness.
+// 20. The root's detector retries (Engine::set_root_detector_retries): refused out of range and
+//     while a search runs (that search, stopped where thread timing chooses, is followed by a
+//     new game, so that it leaves nothing in the table), reached by no name of set_option's;
+//     with the same seam, the root answers at its c-th call by default; with c - 2 retries a go
+//     nobody stops (a depth, a node limit) ends NoTurn, unproven and not stopped, its root having
+//     asked c - 1 times; with c - 1 a legal turn at call c; the end record's root-detector record
+//     and counters agree.
+// 21. The root-detector record over gos with more than one root search, through the same seam:
+//     a root that asks once (none asked again); depth 2, whose second root search replays the
+//     witness and asks nothing while the nodes below it ask on their own states (the record
+//     counts the root's state only, and the last root search is the one that did not ask); with
+//     no hint and no table, two root searches that each ask c times (the count starts again at
+//     each); note_root_search's arithmetic (two calls are asking again, one is not); the setter
+//     refused from a sink.
 //
 // Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
 
@@ -65,6 +79,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -82,6 +98,7 @@
 #include "fractal/search.hpp"
 #include "fractal/timeman.hpp"
 #include "fractal/tt.hpp"
+#include "own_dir.hpp"
 #include "t5d/movegen.hpp"
 #include "t5d/state.hpp"
 #include "t5d/types.hpp"
@@ -639,12 +656,20 @@ TEST(engine_new_game_is_a_fresh_engine) {
   REQUIRE_EQ(run_go(used, kept, nodes_limit(300)), std::size_t{1});
   CHECK(transcript(kept) != transcript(clean));
   // Every thread's evaluator cache is emptied too (two threads: each searched, each filled).
+  // Whether the helper searched is thread timing's choice: one that starts after the main thread
+  // has reached the node limit does not search (engine.cpp, Engine::helper), and its cache stays
+  // empty. So the go is repeated, at most 20 times, until the helper's cache holds entries.
   Engine two;
   small(two);
   REQUIRE(!two.set_option("Threads", "2"));
   REQUIRE(!two.set_position(p));
   Collector both;
-  REQUIRE_EQ(run_go(two, both, nodes_limit(600)), std::size_t{1});
+  int tries = 0;
+  for (; tries < 20; ++tries) {
+    REQUIRE_EQ(run_go(two, both, nodes_limit(600)), std::size_t{1});
+    if (two.eval_cache_occupied(1) > 0) break;
+  }
+  REQUIRE(tries < 20);
   const std::size_t filled0 = two.eval_cache_occupied(0);
   const std::size_t filled1 = two.eval_cache_occupied(1);
   CHECK(filled0 > 0);
@@ -761,7 +786,10 @@ TEST(engine_memory_division) {
 
 TEST(engine_eval_file) {
   const Watchdog dog("engine_eval_file");
-  const std::filesystem::path dir = std::filesystem::temp_directory_path();
+  // Its files in a directory of its own (tests/own_dir.hpp): no other test program running at the
+  // same time writes or removes them.
+  const fractal_test::OwnDir own("fractal-test-engine-eval-file");
+  const std::filesystem::path dir = own.path();
   const std::filesystem::path file = dir / "fractal-test-engine-net-1.fnet";
   fractal::save_net_file(file, fractal::test_net(1), fractal::kAllKindsMask, fractal::test_net_provenance(1));
   Engine e;
@@ -790,8 +818,6 @@ TEST(engine_eval_file) {
   CHECK_EQ(fractal::net_identity(e.net()), boot);
   REQUIRE_EQ(run_go(e, c, depth_limit(2)), std::size_t{1});
   CHECK_EQ(c.ends.back().kind, EndKind::Turn);
-  std::filesystem::remove(file);
-  std::filesystem::remove(junk);
   std::printf("  test net 1 read from a file and searched with; a file that is no net refused; the empty value brings back the bootstrap net\n");
 }
 
@@ -1191,4 +1217,263 @@ TEST(engine_no_turn_when_stopped_in_the_roots_retries) {
   std::printf("  generator and detector at 1 node, stopped before the search: `%s` (%llu node); not stopped: a turn from the "
               "detector's witness, legal\n",
               fractal::end_kind_name(r.kind), static_cast<unsigned long long>(r.nodes));
+}
+
+TEST(engine_root_detector_retries) {
+  const Watchdog dog("engine_root_detector_retries");
+  // The setting (engine.hpp, "How many retries"): its range, its refusals, and that set_option
+  // knows no such name. Then, with the search-options seam giving the generator and the detector
+  // one node each on Very Small, so that the root's generator yields no turn and its detector
+  // needs several doublings: with the default the root answers at its c-th call; with r = c - 2
+  // retries a go that nobody stops ends NoTurn, unproven and not marked stopped, the detector asked
+  // r + 1 times; with r = c - 1 a legal turn, asked c times; the engine goes on either way.
+  // A clock that never moves, so that no wall clock reaches a comparison (the records' time and
+  // nps are compared below as text).
+  fractal::EngineSeams s;
+  s.clock_us = []() -> std::int64_t { return 0; };
+  s.search_options = [](fractal::SearchOptions& o) {
+    o.generator_nodes = 1;
+    o.detector_nodes = 1;
+  };
+  Engine e(s);
+  small(e);
+  CHECK_EQ(e.root_detector_retries(), fractal::kMaxRootDetectorRetries);
+  CHECK_EQ(e.search_options().root_detector_retries, fractal::kMaxRootDetectorRetries);
+  int refused = 0;
+  for (const int bad : {-1, fractal::kMaxRootDetectorRetries + 1, -1000, 1000}) {
+    const auto err = e.set_root_detector_retries(bad);
+    if (err && err->find("out of range 0 .. 40") != std::string::npos) ++refused;
+    CHECK_EQ(e.root_detector_retries(), fractal::kMaxRootDetectorRetries);
+  }
+  CHECK_EQ(refused, 4);
+  CHECK(!e.set_root_detector_retries(0));
+  CHECK_EQ(e.search_options().root_detector_retries, 0);
+  CHECK(!e.set_root_detector_retries(fractal::kMaxRootDetectorRetries));
+  // No option of set_option's reaches it, under any spelling.
+  int unknown = 0;
+  for (const char* name : {"RootDetectorRetries", "root_detector_retries", "Root Detector Retries", "Retries"}) {
+    const auto err = e.set_option(name, "4");
+    if (err && err->find("no option named") != std::string::npos) ++unknown;
+  }
+  CHECK_EQ(unknown, 4);
+  CHECK_EQ(e.root_detector_retries(), fractal::kMaxRootDetectorRetries);
+  // Refused while a search runs.
+  REQUIRE(!e.set_position(position_of("Very Small")));
+  {
+    Collector busy;
+    REQUIRE(!e.go(infinite(), busy.sink()));
+    const auto err = e.set_root_detector_retries(3);
+    CHECK(err.has_value() && err->find("refused while a search runs") != std::string::npos);
+    e.stop();
+    CHECK(!e.wait());
+    CHECK_EQ(e.root_detector_retries(), fractal::kMaxRootDetectorRetries);
+  }
+  // How far that search got before the stop is thread timing's choice: had it finished a root
+  // iteration, the table would hold a whole root turn, and the next go would replay it as its
+  // hint without asking its detector. A new game empties the table (and every evaluator's cache),
+  // so that what follows starts from the same state however the stop fell.
+  REQUIRE(!e.new_game());
+
+  // The default: the root answers at its c-th call.
+  Collector first;
+  REQUIRE_EQ(run_go(e, first, depth_limit(1)), std::size_t{1});
+  const EndRecord& d = first.ends.back();
+  REQUIRE_EQ(d.kind, EndKind::Turn);
+  CHECK(d.turn_from == fractal::RootTurn::Witness);
+  CHECK(d.root_detector.last_asked);
+  CHECK(d.root_detector.last_stop == fractal::BudgetStop::None);
+  CHECK_EQ(d.root_detector.roots, std::uint64_t{1});
+  CHECK_EQ(d.counters.nodes, d.nodes);
+  const std::uint64_t c = d.root_detector.last_calls;
+  REQUIRE(c >= 3);
+  CHECK_EQ(d.root_detector.roots_again, std::uint64_t{1});
+  CHECK_EQ(d.root_detector.calls_most, c);
+  // The counters sum every node's calls: the root's are among them.
+  CHECK(d.counters.detector_calls >= c);
+
+  const auto retries = static_cast<int>(c);
+  // r = c - 2: the retries run out. Under a depth and under a node limit, nobody stopping.
+  REQUIRE(!e.set_root_detector_retries(retries - 2));
+  int no_turn = 0;
+  for (const GoLimits& limits : {depth_limit(1), nodes_limit(300)}) {
+    Collector out;
+    REQUIRE_EQ(run_go(e, out, limits), std::size_t{1});
+    const EndRecord& r = out.ends.back();
+    CHECK_EQ(r.kind, EndKind::NoTurn);
+    CHECK(!r.stopped);
+    CHECK(!r.turn.has_value());
+    CHECK(!r.result.proven);
+    CHECK_EQ(r.reason, std::string("no legal turn was found, and none was proven absent: the turn generator and the detector stopped"));
+    CHECK(r.root_detector.last_asked);
+    CHECK_EQ(r.root_detector.last_calls, c - 1);
+    CHECK_EQ(r.root_detector.calls_most, c - 1);
+    CHECK(r.root_detector.last_stop == fractal::BudgetStop::Nodes || r.root_detector.last_stop == fractal::BudgetStop::Positions);
+    // Every root search of the go asked, r + 1 times each (one an iteration here).
+    CHECK_EQ(r.root_detector.roots, r.counters.iterations);
+    CHECK_EQ(r.root_detector.roots_again, r.root_detector.roots);
+    if (r.kind == EndKind::NoTurn && r.root_detector.last_calls == c - 1) ++no_turn;
+  }
+  CHECK_EQ(no_turn, 2);
+  // r = c - 1: the last call answers; the engine went on after the NoTurn.
+  REQUIRE(!e.set_root_detector_retries(retries - 1));
+  Collector enough;
+  REQUIRE_EQ(run_go(e, enough, depth_limit(1)), std::size_t{1});
+  const EndRecord& t = enough.ends.back();
+  REQUIRE_EQ(t.kind, EndKind::Turn);
+  CHECK(t.turn_from == fractal::RootTurn::Witness);
+  REQUIRE(t.turn.has_value());
+  CHECK(legal_turn(e.position().turn_start, *t.turn));
+  CHECK_EQ(t.root_detector.last_calls, c);
+  CHECK(t.root_detector.last_stop == fractal::BudgetStop::None);
+  // And back to too few: NoTurn again, then the default: the turn of the first go, exactly.
+  REQUIRE(!e.set_root_detector_retries(retries - 2));
+  Collector again;
+  REQUIRE_EQ(run_go(e, again, depth_limit(1)), std::size_t{1});
+  CHECK_EQ(again.ends.back().kind, EndKind::NoTurn);
+  REQUIRE(!e.set_root_detector_retries(fractal::kMaxRootDetectorRetries));
+  Collector back;
+  REQUIRE_EQ(run_go(e, back, depth_limit(1)), std::size_t{1});
+  CHECK_EQ(text_of(back.ends.back()), text_of(d));
+  CHECK_EQ(e.live_threads(), 0);
+  std::printf("  retries refused out of range (%d of 4) and while searching; set_option knows no such name (%d of 4); the "
+              "root answers at call %llu by default; with %d retries NoTurn unproven, unstopped, %llu calls (depth 1 and nodes "
+              "300); with %d a legal turn at call %llu\n",
+              refused, unknown, static_cast<unsigned long long>(c), retries - 2, static_cast<unsigned long long>(c - 1),
+              retries - 1, static_cast<unsigned long long>(t.root_detector.last_calls));
+}
+
+TEST(engine_root_detector_record) {
+  const Watchdog dog("engine_root_detector_record");
+  // The end record's root-detector record (engine.hpp, "The root's detector in the end record")
+  // over gos whose main thread has more than one root search. The search-options seam gives the
+  // generator one node on Very Small, so that every node's generator stops having yielded no turn
+  // and asks its detector; the clock never moves (no wall clock reaches a comparison).
+  const auto engine_with = [](const std::function<void(fractal::SearchOptions&)>& options) {
+    fractal::EngineSeams s;
+    s.clock_us = []() -> std::int64_t { return 0; };
+    s.search_options = options;
+    auto e = std::make_unique<Engine>(s);
+    small(*e);
+    if (auto err = e->set_position(position_of("Very Small"))) throw std::runtime_error(*err);
+    return e;
+  };
+  const auto go = [](Engine& e, const GoLimits& limits) {
+    Collector c;
+    if (run_go(e, c, limits) != 1) throw std::runtime_error("no end record");
+    return c.ends.back();
+  };
+  int held = 0;
+  std::uint64_t c = 0;
+  // (iii) One root search that asks exactly once: the detector's own budget answers at once.
+  {
+    auto e = engine_with([](fractal::SearchOptions& o) { o.generator_nodes = 1; });
+    const EndRecord r = go(*e, depth_limit(1));
+    CHECK_EQ(r.kind, EndKind::Turn);
+    CHECK_EQ(r.root_detector.roots, std::uint64_t{1});
+    CHECK_EQ(r.root_detector.roots_again, std::uint64_t{0});
+    CHECK_EQ(r.root_detector.calls_most, std::uint64_t{1});
+    CHECK_EQ(r.root_detector.last_calls, std::uint64_t{1});
+    CHECK(r.root_detector.last_asked);
+    if (r.root_detector.roots == 1 && r.root_detector.roots_again == 0) ++held;
+  }
+  // (i) and (iv) Depth 2 at budgets of one node: the first root search asks c times and searches
+  // the witness; the second replays it as its hint, so asks nothing, while the nodes below it ask
+  // their own detectors on their own states.
+  {
+    auto e = engine_with([](fractal::SearchOptions& o) {
+      o.generator_nodes = 1;
+      o.detector_nodes = 1;
+    });
+    const EndRecord one = go(*e, depth_limit(1));
+    c = one.root_detector.last_calls;
+    REQUIRE(c >= 3);
+    // A new game: the table holds nothing of the first go, so the root searches again.
+    REQUIRE(!e->new_game());
+    const EndRecord r = go(*e, depth_limit(2));
+    CHECK_EQ(r.kind, EndKind::Turn);
+    CHECK_EQ(r.depth, 2);
+    CHECK_EQ(r.root_detector.roots, std::uint64_t{1});
+    CHECK_EQ(r.root_detector.roots_again, std::uint64_t{1});
+    CHECK_EQ(r.root_detector.calls_most, c);
+    CHECK(!r.root_detector.last_asked);
+    CHECK_EQ(r.root_detector.last_calls, std::uint64_t{0});
+    CHECK(r.root_detector.last_stop == fractal::BudgetStop::None);
+    // Nodes below the root asked: the counters hold more calls than the root's c.
+    CHECK(r.counters.detector_calls > c);
+    std::printf("  depth 2: %llu root iterations, the root's calls %llu then 0, the go's detector calls %llu\n",
+                static_cast<unsigned long long>(r.counters.iterations), static_cast<unsigned long long>(c),
+                static_cast<unsigned long long>(r.counters.detector_calls));
+    if (!r.root_detector.last_asked && r.root_detector.calls_most == c && r.counters.detector_calls > c) ++held;
+  }
+  // (ii) Two root searches that each ask: no hint replayed and no table, so that the second root
+  // search finds no turn of its own either and asks its detector c times again.
+  {
+    auto e = engine_with([](fractal::SearchOptions& o) {
+      o.generator_nodes = 1;
+      o.detector_nodes = 1;
+      o.hint_replay = false;
+      o.table_entries = 0;
+    });
+    const EndRecord r = go(*e, depth_limit(2));
+    CHECK_EQ(r.kind, EndKind::Turn);
+    CHECK_EQ(r.root_detector.roots, std::uint64_t{2});
+    CHECK_EQ(r.root_detector.roots_again, std::uint64_t{2});
+    CHECK_EQ(r.root_detector.calls_most, c);
+    CHECK(r.root_detector.last_asked);
+    CHECK_EQ(r.root_detector.last_calls, c);
+    CHECK(r.root_detector.last_stop == fractal::BudgetStop::None);
+    CHECK(r.counters.detector_calls > 2 * c);
+    std::printf("  depth 2, no hint, no table: %llu root searches asked, %llu calls each at most, the last %llu\n",
+                static_cast<unsigned long long>(r.root_detector.roots), static_cast<unsigned long long>(r.root_detector.calls_most),
+                static_cast<unsigned long long>(r.root_detector.last_calls));
+    if (r.root_detector.roots == 2 && r.root_detector.last_calls == c) ++held;
+  }
+  // The record's arithmetic, root search by root search (note_root_search): a later root search
+  // with fewer calls leaves the most alone; one that does not ask is the last and counts nowhere.
+  {
+    fractal::RootDetectorRecord rec;
+    fractal::note_root_search(rec, true, 5, fractal::BudgetStop::None);
+    fractal::note_root_search(rec, true, 1, fractal::BudgetStop::Nodes);
+    CHECK_EQ(rec.roots, std::uint64_t{2});
+    CHECK_EQ(rec.roots_again, std::uint64_t{1});
+    CHECK_EQ(rec.calls_most, std::uint64_t{5});
+    CHECK(rec.last_asked);
+    CHECK_EQ(rec.last_calls, std::uint64_t{1});
+    CHECK(rec.last_stop == fractal::BudgetStop::Nodes);
+    fractal::note_root_search(rec, false, 0, fractal::BudgetStop::Positions);
+    CHECK_EQ(rec.roots, std::uint64_t{2});
+    CHECK(!rec.last_asked);
+    CHECK(rec.last_stop == fractal::BudgetStop::None);
+    CHECK_EQ(rec.calls_most, std::uint64_t{5});
+    // Two calls are asking again (more than one call), one call is not.
+    fractal::RootDetectorRecord two;
+    fractal::note_root_search(two, true, 2, fractal::BudgetStop::None);
+    fractal::note_root_search(two, true, 1, fractal::BudgetStop::None);
+    CHECK_EQ(two.roots, std::uint64_t{2});
+    CHECK_EQ(two.roots_again, std::uint64_t{1});
+    CHECK_EQ(two.calls_most, std::uint64_t{2});
+    if (rec.calls_most == 5 && rec.roots_again == 1 && !rec.last_asked && two.roots_again == 1) ++held;
+  }
+  // The setter refused from a sink: it would wait for the thread it runs on.
+  {
+    auto e = engine_with([](fractal::SearchOptions&) {});
+    std::optional<std::string> from_end;
+    Collector col;
+    EngineSink sink = col.sink();
+    auto end = sink.end;
+    sink.end = [&e, &from_end, end](const EndRecord& r) {
+      from_end = e->set_root_detector_retries(3);
+      end(r);
+    };
+    REQUIRE(!e->go(depth_limit(1), sink));
+    REQUIRE(col.wait_ends(1));
+    CHECK(!e->wait());
+    CHECK(from_end.has_value() && from_end->find("own search thread") != std::string::npos);
+    CHECK_EQ(e->root_detector_retries(), fractal::kMaxRootDetectorRetries);
+    if (from_end && from_end->find("own search thread") != std::string::npos) ++held;
+  }
+  CHECK_EQ(held, 5);
+  std::printf("  a root asking once (roots_again 0); depth 2 whose second root search asks nothing while nodes below ask; two "
+              "root searches asking %llu times each; the record's arithmetic; the setter refused from a sink: %d of 5\n",
+              static_cast<unsigned long long>(c), held);
 }

@@ -51,7 +51,6 @@
 #include <filesystem>
 #include <fstream>
 #include <new>
-#include <random>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -66,6 +65,7 @@
 #include "fractal/net.hpp"
 #include "fractal/net_file.hpp"
 #include "fractal/relations.hpp"
+#include "own_dir.hpp"
 #include "relation_games.hpp"
 #include "t5d/md5.hpp"
 #include "t5d/multiverse.hpp"
@@ -478,22 +478,6 @@ bool only_gen1_kinds(const GameState& s) {
   return true;
 }
 
-// A temporary directory, removed with everything in it at the end of the test.
-struct TempDir {
-  std::filesystem::path path;
-  TempDir() {
-    std::random_device rd;
-    path = std::filesystem::temp_directory_path() / ("fractal-net-file-test-" + std::to_string(rd()) + std::to_string(rd()));
-    std::filesystem::create_directories(path);
-  }
-  ~TempDir() {
-    std::error_code ec;
-    std::filesystem::remove_all(path, ec);
-  }
-  TempDir(const TempDir&) = delete;
-  TempDir& operator=(const TempDir&) = delete;
-};
-
 void write_file(const std::filesystem::path& p, const Bytes& b) {
   std::ofstream out(p, std::ios::binary | std::ios::trunc);
   out.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(b.size()));
@@ -552,14 +536,14 @@ TEST(net_file_round_trip_the_longest_provenance) {
 }
 
 TEST(net_file_round_trip_through_a_path) {
-  TempDir dir;
-  const std::filesystem::path p = dir.path / "net1.fnet";
+  const fractal_test::OwnDir dir("fractal-net-file-test");
+  const std::filesystem::path p = dir.path() / "net1.fnet";
   fractal::save_net_file(p, net1(), kAll, fractal::test_net_provenance(1));
   CHECK_EQ(std::filesystem::file_size(p), std::uintmax_t{fractal::write_net_file(net1(), kAll, fractal::test_net_provenance(1)).size()});
   const fractal::NetFile f = fractal::load_net_file(p);
   CHECK_EQ(first_difference(f.net.params(), net1().params()), std::string());
   CHECK(f.net.validated());
-  CHECK_THROWS_WITH(fractal::load_net_file(dir.path / "missing.fnet"), std::runtime_error, "cannot open");
+  CHECK_THROWS_WITH(fractal::load_net_file(dir.path() / "missing.fnet"), std::runtime_error, "cannot open");
 }
 
 // ==== 2. sizes ===================================================================================
@@ -970,15 +954,15 @@ TEST(net_file_refuses_huge_claims_without_allocating_for_them) {
              std::string(c.what) + ": under 1 MiB");
   }
   // Through a path: the tiny file claiming 4 GB, and a file longer than any net file.
-  TempDir dir;
+  const fractal_test::OwnDir dir("fractal-net-file-test");
   Bytes four = header;
   put_le(four, 77, 8, std::uint64_t{1} << 32);
-  write_file(dir.path / "tiny.fnet", four);
-  write_file(dir.path / "long.fnet", Bytes(static_cast<std::size_t>(fractal::kMaxNetFileBytes) + 1, std::uint8_t{0}));
+  write_file(dir.path() / "tiny.fnet", four);
+  write_file(dir.path() / "long.fnet", Bytes(static_cast<std::size_t>(fractal::kMaxNetFileBytes) + 1, std::uint8_t{0}));
   {
     AllocationWatch watch;
-    CHECK_THROWS_WITH(fractal::load_net_file(dir.path / "tiny.fnet"), NetFileRefused, "total length");
-    CHECK_THROWS_WITH(fractal::load_net_file(dir.path / "long.fnet"), NetFileRefused, "longer than any net file");
+    CHECK_THROWS_WITH(fractal::load_net_file(dir.path() / "tiny.fnet"), NetFileRefused, "total length");
+    CHECK_THROWS_WITH(fractal::load_net_file(dir.path() / "long.fnet"), NetFileRefused, "longer than any net file");
     CHECK(watch.stayed_small());
   }
 }

@@ -39,6 +39,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # The engine object's drive the search (the time manager, Lazy SMP, the memory setting); the
 # time manager's are pure arithmetic on the limits of a `go`, and are held here with them. 5DUCI's
 # command loop and the program `fractal` drive the engine object, so the search, through text.
+# NM16's self-play tool drives the engine object too, and checks the engine's turns and verdicts
+# through the rules engine (its library, tools/bench/selfplay.*, and its program).
 SOURCES = [
     "include/fractal/search.hpp",
     "src/search.cpp",
@@ -51,6 +53,10 @@ SOURCES = [
     "include/fractal/protocol.hpp",
     "src/protocol.cpp",
     "src/main.cpp",
+    "tools/bench/selfplay.hpp",
+    "tools/bench/selfplay.cpp",
+    "tools/bench/selfplay_run.cpp",
+    "tools/bench/fractal_selfplay.cpp",
 ]
 
 FORBIDDEN_NAMES = [

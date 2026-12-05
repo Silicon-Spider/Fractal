@@ -104,6 +104,10 @@ jobs:
           echo "exit status $status"
           test "$status" -ne 0
           grep -q '^bench expect 1 differs from the signature ' expect.txt
+      - name: NM16's self-play slice (every 25th game, 300 nodes a turn) held to its pin
+        # The 40 games with g mod 25 == 0 (the fifth delegate's condition 12): the same checksum on
+        # every job, or a game depends on the target. Exit 1 on an undecided end or a fault too.
+        run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
@@ -212,6 +216,10 @@ jobs:
           echo "exit status $status"
           test "$status" -ne 0
           grep -q '^bench expect 1 differs from the signature ' expect.txt
+      - name: NM16's self-play slice (every 25th game, 300 nodes a turn) held to its pin
+        # The 40 games with g mod 25 == 0 (the fifth delegate's condition 12): the same checksum on
+        # every job, or a game depends on the target. Exit 1 on an undecided end or a fault too.
+        run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
@@ -297,6 +305,10 @@ jobs:
           echo "exit status $status"
           test "$status" -ne 0
           grep -q '^bench expect 1 differs from the signature ' expect.txt
+      - name: NM16's self-play slice (every 25th game, 300 nodes a turn) held to its pin
+        # The 40 games with g mod 25 == 0 (the fifth delegate's condition 12): the same checksum on
+        # every job, or a game depends on the target. Exit 1 on an undecided end or a fault too.
+        run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db
 
   sanitise-address-undefined:
     # NM17 (spec 12.1) and spec 8.4 ("no signed overflow: CI builds the scalar path with the
