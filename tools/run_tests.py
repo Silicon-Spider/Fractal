@@ -26,6 +26,18 @@ that says so, recorded by --write-inventory with the same --skip-suite options: 
 that inventory, so that a suite added to the build and named in neither stops the run with a
 message, not with a job's timeout; a suite not named is never left out.
 
+The program's output as it arrives. Every line the program prints on its standard output
+while it runs tests is printed here as it arrives, under the prefix "| ", flushed line by
+line, in order, and batch after batch in a run of several batches, before the table. So a run
+stopped from outside (a job's time limit) shows the last case that finished, and what a case
+prints reaches the log. The prefix keeps those lines apart from this script's own: no
+line of the table, of the inventory check or of the summary below it begins with "| ", so a
+reader of the log that anchors a pattern at the start of a line (`^total +\\d+`) never
+matches a line the program printed. The names --list prints are not passed through. The
+results are still read from those lines, never from the program's exit status. Its standard
+error is read beside them, so that neither pipe can fill while the other is read, and is
+printed (its last 20,000 characters) only when a test failed, as before.
+
 Usage:
   python tools/run_tests.py --exe build/engine/t5d-tests [--long] [--json out.json]
                             [--tests-dir DIR] [--inventory FILE [--write-inventory]]
@@ -39,6 +51,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -72,7 +85,39 @@ def suites_by_name(tests_dir: Path) -> dict[str, str]:
 
 
 def run(exe: str, args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run([exe, *args], capture_output=True, text=True, errors="replace")
+    """Runs the program. A listing (--list) is captured; a run of tests is passed through."""
+    if "--list" in args:
+        return subprocess.run([exe, *args], capture_output=True, text=True, errors="replace")
+    return passed_through([exe, *args])
+
+
+ECHO = "| "  # the prefix of every line the program printed (the docstring)
+
+
+def echo(line: str) -> None:
+    """Prints one of the program's lines under the prefix, flushed, in a form the output can encode."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    text = (ECHO + line).encode(encoding, errors="replace").decode(encoding, errors="replace")
+    print(text, flush=True)
+
+
+def passed_through(command: list[str]) -> subprocess.CompletedProcess:
+    """Runs command; prints each line of its standard output as it arrives and keeps it all.
+
+    Standard error is read on a thread of its own, so that the program can't stop on a full
+    pipe while this reads the other. The result holds both, as subprocess.run's would."""
+    p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+    err: list[str] = []
+    reader = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
+    reader.start()
+    out: list[str] = []
+    for line in p.stdout:
+        out.append(line)
+        echo(line[:-1] if line.endswith("\n") else line)
+    p.stdout.close()
+    reader.join()
+    p.stderr.close()
+    return subprocess.CompletedProcess(command, p.wait(), "".join(out), "".join(err))
 
 
 def batches(names: list[str], every: list[str], limit: int = 28000) -> list[list[str]]:
