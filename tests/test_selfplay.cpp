@@ -2322,13 +2322,14 @@ TEST(selfplay_program_combine) {
         {"recheck", program({"--games", "38..38", "--nodes", "20"}).out},  // the recheck on: no --no-recheck
     };
     std::set<std::string> refused;
-    const auto refuses = [&refused, &file](const std::string& key, const std::string& a, const std::string& a_text,
+    const auto refuses = [&refused, &file](const std::string& key, const std::string& first, const std::string& a_text,
                                           const std::string& b_text) {
-      const std::string b = file("key-" + key + ".txt", b_text);
+      const std::string second = file("key-" + key + ".txt", b_text);
       const std::string va = line_of(a_text, "setting " + key + " ").substr(9 + key.size());
       const std::string vb = line_of(b_text, "setting " + key + " ").substr(9 + key.size());
-      const Ran r = program({"--combine", a, b});
-      const std::string why = "the runs' settings differ: " + key + " is '" + va + "' in " + a + " and '" + vb + "' in " + b;
+      const Ran r = program({"--combine", first, second});
+      const std::string why =
+          "the runs' settings differ: " + key + " is '" + va + "' in " + first + " and '" + vb + "' in " + second;
       CHECK_EQ(r.status, 2);
       CHECK(va != vb);
       CHECK(r.err.find(why) != std::string::npos);
