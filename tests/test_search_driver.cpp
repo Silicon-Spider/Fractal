@@ -59,6 +59,11 @@
 //     a search told not to (SearchOptions::new_generation off) starts no new generation of its
 //     table, and its owner does; the stop predicate is polled before each of the root's detector
 //     retries, and a search stopped there ends cut short with no turn.
+// 17. How often the root asks its detector again (SearchOptions::root_detector_retries; a
+//     delegate's decision of 5 December 2026 for self-play, docs/gates/G1c-driver.md): with r
+//     retries the root asks at most r + 1 times; where they run out it ends with no turn,
+//     nothing proven and not marked stopped; where they suffice, and at every root that asks
+//     nothing again, the search is the default's, counter for counter; the range; the tag.
 
 #include <algorithm>
 #include <cstddef>
@@ -2203,3 +2208,140 @@ TEST(driver_the_stop_predicate_bounds_the_roots_detector_retries) {
               static_cast<unsigned long long>(asked), stopped_runs, stopped_runs - 1);
   CHECK(stopped_runs >= 2);
 }
+
+// ==== 17. How often the root asks its detector again ================================================================
+
+TEST(driver_the_roots_retries_are_an_option_and_running_out_of_them_finds_no_turn) {
+  // The root of section 16's case: its generator stops having yielded nothing and its detector
+  // needs several doublings before a witness comes. With r retries the root asks at most r + 1
+  // times. Fewer than it takes: no turn, nothing proven, not marked stopped (no one stopped the
+  // search: its budgets ran out), one node. As many as it takes, or more: the default's search.
+  const GameState s = start_of("Very Small");
+  SearchOptions o = driver_options(true);
+  o.generator_nodes = 1;
+  o.detector_nodes = 1;
+  o.deepen = false;
+  std::vector<NodeLog> log;
+  Search usual(boot(), o, logging({}, &log));
+  const fractal::SearchOutcome full = usual.run(s, 2);
+  REQUIRE(full.turn.has_value());
+  CHECK(full.turn_from == fractal::RootTurn::Witness);
+  std::uint64_t below = 0;
+  for (const NodeLog& n : log) {
+    if (n.rep.ply > 0 && n.rep.detector) ++below;
+  }
+  REQUIRE(full.counters.detector_calls > below + 3);
+  const std::uint64_t asked = full.counters.detector_calls - below;  // the root's own calls
+  std::size_t ran_out = 0;
+  std::size_t sufficed = 0;
+  for (int r = 0; r <= fractal::kMaxRootDetectorRetries; ++r) {
+    SearchOptions with = o;
+    with.root_detector_retries = r;
+    Search search(boot(), with);
+    const fractal::SearchOutcome out = search.run(s, 2);
+    const std::string where = std::to_string(r) + " retries";
+    if (static_cast<std::uint64_t>(r) + 1 < asked) {
+      if (out.counters.detector_calls != static_cast<std::uint64_t>(r) + 1) {
+        fail(where + ": the detector was asked " + std::to_string(out.counters.detector_calls) + " times");
+      }
+      if (out.turn.has_value()) fail(where + ": a turn, though the detector never gave one");
+      if (out.turn_from != fractal::RootTurn::None) fail(where + ": a turn's source without a turn");
+      if (out.stopped) fail(where + ": marked stopped, though nothing stopped the search");
+      if (out.result.proven || out.result.bound != Bound::None) fail(where + ": a claim from a root that found nothing");
+      if (fractal::is_mate_score(out.result.value)) fail(where + ": a mate score");
+      if (out.counters.nodes != 1) fail(where + ": a node below a root that found no turn");
+      ++ran_out;
+    } else {
+      if (!(out.counters == full.counters)) fail(where + ": not the default's search, though the retries sufficed");
+      if (out.turn != full.turn) fail(where + ": another turn than the default's");
+      ++sufficed;
+    }
+  }
+  std::printf("  the root's retries: the default's root asked %llu times; with fewer retries %zu roots found no turn, with enough %zu equalled it\n",
+              static_cast<unsigned long long>(asked), ran_out, sufficed);
+  CHECK(ran_out >= 3);
+  CHECK(sufficed >= 3);
+}
+
+TEST(driver_the_roots_retries_change_nothing_where_no_root_asks_again_and_nothing_below_the_root) {
+  // Where no root's detector is stopped, the option is never read: the same counters, value and
+  // turn for 0, 4 and 40 retries. And below the root no node ever asks twice, whatever the option:
+  // with tiny budgets everywhere, every node below the root that asked its detector is followed
+  // by no second call (the calls are the root's own plus one a node below).
+  std::size_t searches = 0;
+  for (const char* v : {"Very Small", "Small"}) {
+    const GameState s = start_of(v);
+    for (int net = 0; net < 2; ++net) {
+      const std::string where = std::string(v) + ", " + net_name(net);
+      SearchOptions base = driver_options(true);
+      Search usual(net_of(net), base);
+      const fractal::SearchOutcome want = usual.run(s, 3);
+      CHECK_EQ(want.counters.detector_calls, std::uint64_t{0});  // or the case exercises nothing
+      for (const int r : {0, 4}) {
+        SearchOptions with = base;
+        with.root_detector_retries = r;
+        Search search(net_of(net), with);
+        const fractal::SearchOutcome out = search.run(s, 3);
+        if (!(out.counters == want.counters)) fail(where + ": " + std::to_string(r) + " retries changed the counters");
+        if (!(out.result == want.result) || out.turn != want.turn) fail(where + ": " + std::to_string(r) + " retries changed the outcome");
+        ++searches;
+      }
+    }
+  }
+  // Below the root: one call a node, for every value of the option.
+  const GameState s = start_of("Very Small");
+  for (const int r : {0, 1, 4, fractal::kMaxRootDetectorRetries}) {
+    SearchOptions o = driver_options(true);
+    o.generator_nodes = 1;
+    o.detector_nodes = 1;
+    o.deepen = false;
+    o.root_detector_retries = r;
+    std::vector<NodeLog> log;
+    Search search(boot(), o, logging({}, &log));
+    const fractal::SearchOutcome out = search.run(s, 2);
+    std::uint64_t below = 0;
+    std::uint64_t root_asked = 0;
+    for (const NodeLog& n : log) {
+      if (!n.rep.detector) continue;
+      if (n.rep.ply > 0) ++below;
+      if (n.rep.ply == 0) ++root_asked;
+    }
+    CHECK_EQ(root_asked, std::uint64_t{1});  // one root, in one iteration
+    if (out.counters.detector_calls > below + static_cast<std::uint64_t>(r) + 1) {
+      fail(std::to_string(r) + " retries: " + std::to_string(out.counters.detector_calls) + " detector calls, more than the root's " +
+           std::to_string(r + 1) + " and one for each of the " + std::to_string(below) + " nodes below it that asked");
+    }
+    ++searches;
+  }
+  std::printf("  the root's retries: %zu searches; none changed where no root asked again, and no node below a root asked twice\n", searches);
+  CHECK(searches >= 12);
+}
+
+TEST(driver_the_roots_retries_are_range_checked_and_in_the_tables_tag) {
+  for (const int bad : {-1, fractal::kMaxRootDetectorRetries + 1, 1000}) {
+    SearchOptions o = driver_options(true);
+    o.root_detector_retries = bad;
+    CHECK_THROWS_AS(Search(boot(), o), std::invalid_argument);
+  }
+  for (const int good : {0, 1, fractal::kMaxRootDetectorRetries}) {
+    SearchOptions o = driver_options(true);
+    o.root_detector_retries = good;
+    CHECK_NOTHROW(Search(boot(), o));
+  }
+  CHECK_EQ(SearchOptions{}.root_detector_retries, fractal::kMaxRootDetectorRetries);
+  CHECK_EQ(SearchOptions::plain().root_detector_retries, fractal::kMaxRootDetectorRetries);
+  // The tag: a table bound by a search of 40 retries refuses one of 4, and the other way.
+  auto table = std::make_shared<TranspositionTable>(kSmallTable);
+  SearchOptions forty = driver_options(true);
+  SearchOptions four = forty;
+  four.root_detector_retries = 4;
+  Search first(boot(), forty, {}, table);
+  CHECK_EQ(int{first.tag().root_detector_retries}, fractal::kMaxRootDetectorRetries);
+  CHECK_THROWS_AS(Search(boot(), four, {}, table), std::invalid_argument);
+  auto other = std::make_shared<TranspositionTable>(kSmallTable);
+  Search second(boot(), four, {}, other);
+  CHECK_EQ(int{second.tag().root_detector_retries}, 4);
+  CHECK_THROWS_AS(Search(boot(), forty, {}, other), std::invalid_argument);
+  std::printf("  the root's retries: 3 values refused, 3 accepted, the default 40 in plain() too; two tables each refused the other's search\n");
+}
+

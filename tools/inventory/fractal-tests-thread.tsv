@@ -11,7 +11,7 @@ test_notation.cpp	7	0
 test_pool.cpp	17	0
 test_relations.cpp	18	0
 test_search_base.cpp	27	0
-test_search_driver.cpp	0	34
+test_search_driver.cpp	0	37
 test_small_words.cpp	1	0
 test_symmetry.cpp	14	0
 test_threads.cpp	12	0
