@@ -104,6 +104,46 @@ const char* bound_name(Bound b) noexcept {
   return "?";
 }
 
+SearchResult node_result(Value best, Value alpha, Value beta, bool skipped, bool lower_support, bool upper_ok) noexcept {
+  Bound bound = best >= beta ? Bound::Lower : best <= alpha ? Bound::Upper : Bound::Exact;
+  if (skipped) {
+    if (bound == Bound::Exact) bound = Bound::Lower;
+    if (bound == Bound::Upper) bound = Bound::None;
+  }
+  bool proven = false;
+  switch (bound) {
+    case Bound::Exact: proven = lower_support && upper_ok; break;
+    case Bound::Lower: proven = lower_support; break;
+    case Bound::Upper: proven = upper_ok && !skipped; break;
+    case Bound::None: proven = false; break;
+  }
+  Value value = best;
+  if (skipped && is_mated_score(value)) {
+    // A node that skipped a turn never proves a loss.
+    value = -kScoreClamp;
+    bound = Bound::None;
+    proven = false;
+  }
+  if (bound == Bound::Exact && !proven) {
+    // An exact mate claim that is not proven keeps the half that is: a mating score whose turn
+    // is proven worth at least it, as LOWER; a mated score every turn of which is proven worth
+    // at most it, nothing skipped, as UPPER (header comment, "Results").
+    if (value >= kMateLeast && lower_support) {
+      bound = Bound::Lower;
+      proven = true;
+    } else if (is_mated_score(value) && upper_ok && !skipped) {
+      bound = Bound::Upper;
+      proven = true;
+    }
+  }
+  if (!proven && is_mate_score(value)) {
+    // An unproven score is never a mate.
+    value = value > 0 ? kScoreClamp : -kScoreClamp;
+    bound = Bound::None;
+  }
+  return SearchResult{value, bound, proven};
+}
+
 const char* node_end_name(NodeEnd e) noexcept {
   switch (e) {
     case NodeEnd::Leaf: return "leaf";
@@ -1077,31 +1117,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   rep.best = best;
 
   // ---- the result, under the proof rules (6.3) ----------------------------------------
-  Bound bound = best >= beta ? Bound::Lower : best <= alpha ? Bound::Upper : Bound::Exact;
-  if (skipped) {
-    if (bound == Bound::Exact) bound = Bound::Lower;
-    if (bound == Bound::Upper) bound = Bound::None;
-  }
-  bool proven = false;
-  switch (bound) {
-    case Bound::Exact: proven = lower_support && upper_ok; break;
-    case Bound::Lower: proven = lower_support; break;
-    case Bound::Upper: proven = upper_ok && !skipped; break;
-    case Bound::None: proven = false; break;
-  }
-  Value value = best;
-  if (skipped && is_mated_score(value)) {
-    // A node that skipped a turn never proves a loss.
-    value = -kScoreClamp;
-    bound = Bound::None;
-    proven = false;
-  }
-  if (!proven && is_mate_score(value)) {
-    // An unproven score is never a mate.
-    value = value > 0 ? kScoreClamp : -kScoreClamp;
-    bound = Bound::None;
-  }
-  const SearchResult result{value, bound, proven};
+  const SearchResult result = node_result(best, alpha, beta, skipped, lower_support, upper_ok);
   // The store (6.1 step 10): never from a node the node limit cut short.
   if (!aborted_) store(s, ply, depth, result, line.empty() ? nullptr : &line.front(), rep);
   return done(result);

@@ -62,6 +62,11 @@
 //     exhausted with no turn and where the detector proved there is none; and there the check
 //     status in_check's, never the detector's own split.
 //  9. Pins: value, line and node count at depth 3, recorded from this implementation.
+// 10. The proof typing (docs/gates/G1c-driver.md, "A correction to the base's proof typing"):
+//     node_result case by case and over a grid; a mate in one beside optional boards, whose
+//     siblings the candidate limit leaves unproven, proven a win at depths 3 and 4; and a node
+//     all of whose turns lose, the best one's win proven only as LOWER (built with the seams),
+//     proving its loss as UPPER, and never once it skipped a turn.
 // The scorer's interface takes doubles: the tests read them through fractal::exact_integer.
 
 #include <algorithm>
@@ -70,8 +75,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <new>
 #include <optional>
 #include <span>
@@ -1351,4 +1358,221 @@ TEST(search_pins_value_line_and_nodes_at_depth_three) {
     CHECK_EQ(line, std::string(pin.line));
     CHECK_EQ(out.counters.nodes, pin.nodes);
   }
+}
+
+// ==== 10. The proof typing: a node keeps the proven half of an exact mate claim =========================
+
+namespace {
+
+// The turn of `s` written `text` (moves joined by spaces, as text_of writes them), replayed.
+std::optional<std::pair<std::vector<Move>, GameState>> turn_written(const GameState& s, const std::string& text) {
+  const Neutral neutral;
+  TurnGenerator gen(s, neutral, TurnUnit::Successors);
+  while (std::optional<GeneratedTurn> t = gen.next()) {
+    if (text_of(t->moves, s.multiverse().even()) == text) return std::make_pair(t->moves, t->result);
+  }
+  return std::nullopt;
+}
+
+bool mates(const GameState& s) { return detect_mate(s, Detector::Hypercuboid, SearchBudget::nodes(1000000)).verdict == Outcome::Checkmate; }
+
+std::string result_text(const SearchResult& r) {
+  return std::to_string(r.value) + " " + fractal::bound_name(r.bound) + (r.proven ? " proven" : " unproven");
+}
+
+}  // namespace
+
+TEST(search_proof_typing_node_result_case_by_case) {
+  // node_result against the rules of search.hpp's "Results", case by case, then over a grid.
+  using fractal::kInfinity;
+  using fractal::kMateLeast;
+  using fractal::kScoreClamp;
+  using fractal::Value;
+  const Value win = fractal::mating_at(1);
+  const Value loss = fractal::mated_at(2);
+  struct Case {
+    const char* what;
+    Value best;
+    Value alpha;
+    Value beta;
+    bool skipped;
+    bool lower;
+    bool upper;
+    SearchResult want;
+  };
+  const Case cases[] = {
+      {"a mating score, both halves proven", win, -kInfinity, kInfinity, false, true, true, {win, Bound::Exact, true}},
+      {"a mating score, its lower half proven", win, -kInfinity, kInfinity, false, true, false, {win, Bound::Lower, true}},
+      {"a mating score, neither half proven", win, -kInfinity, kInfinity, false, false, false, {kScoreClamp, Bound::None, false}},
+      {"a mating score, only its upper half proven", win, -kInfinity, kInfinity, false, false, true, {kScoreClamp, Bound::None, false}},
+      {"a mating score inside a finite window, its lower half proven", win, 100, fractal::kMate, false, true, false, {win, Bound::Lower, true}},
+      {"the least mating score, its lower half proven", kMateLeast, -kInfinity, kInfinity, false, true, false, {kMateLeast, Bound::Lower, true}},
+      {"a mating score after a skip, its lower half proven", win, -kInfinity, kInfinity, true, true, false, {win, Bound::Lower, true}},
+      {"a mating score after a skip, not proven", win, -kInfinity, kInfinity, true, false, true, {kScoreClamp, Bound::None, false}},
+      {"a mating score at beta, not proven", win, 0, win, false, false, true, {kScoreClamp, Bound::None, false}},
+      {"a mated score, both halves proven", loss, -kInfinity, kInfinity, false, true, true, {loss, Bound::Exact, true}},
+      {"a mated score, its upper half proven", loss, -kInfinity, kInfinity, false, false, true, {loss, Bound::Upper, true}},
+      {"the least mated score, its upper half proven", -kMateLeast, -kInfinity, kInfinity, false, false, true, {-kMateLeast, Bound::Upper, true}},
+      {"a mated score, only its lower half proven", loss, -kInfinity, kInfinity, false, true, false, {-kScoreClamp, Bound::None, false}},
+      {"a mated score, neither half proven", loss, -kInfinity, kInfinity, false, false, false, {-kScoreClamp, Bound::None, false}},
+      {"a mated score after a skip, every half proven", loss, -kInfinity, kInfinity, true, true, true, {-kScoreClamp, Bound::None, false}},
+      {"a mated score after a skip, its upper half proven", loss, -kInfinity, kInfinity, true, false, true, {-kScoreClamp, Bound::None, false}},
+      {"a mated score at alpha, its upper half proven", loss, loss, 0, false, false, true, {loss, Bound::Upper, true}},
+      {"a mated score at alpha, not proven", loss, loss, 0, false, true, false, {-kScoreClamp, Bound::None, false}},
+      {"no mate, only the lower half proven", 500, -kInfinity, kInfinity, false, true, false, {500, Bound::Exact, false}},
+      {"no mate, only the upper half proven", -500, -kInfinity, kInfinity, false, false, true, {-500, Bound::Exact, false}},
+      {"the clamp, only the lower half proven", kScoreClamp, -kInfinity, kInfinity, false, true, false, {kScoreClamp, Bound::Exact, false}},
+      {"minus the clamp, only the upper half proven", -kScoreClamp, -kInfinity, kInfinity, false, false, true, {-kScoreClamp, Bound::Exact, false}},
+      {"no mate at beta, not proven", 500, 0, 500, false, false, true, {500, Bound::Lower, false}},
+      {"no mate at alpha after a skip", 500, 500, 600, true, true, true, {500, Bound::None, false}},
+  };
+  for (const Case& c : cases) {
+    const SearchResult got = fractal::node_result(c.best, c.alpha, c.beta, c.skipped, c.lower, c.upper);
+    if (!(got == c.want)) t5d_test::record_failure(__FILE__, __LINE__, std::string(c.what) + ": " + result_text(got) + ", want " + result_text(c.want));
+  }
+  // Over a grid: what any result may claim (search.hpp, "Results").
+  std::size_t checked = 0;
+  const Value values[] = {loss, -kMateLeast, -kScoreClamp, -1, 0, 1, kScoreClamp, kMateLeast, win};
+  const std::pair<Value, Value> windows[] = {{-kInfinity, kInfinity}, {0, 1}, {-1, 0}, {loss, win}, {100, fractal::kMate}, {-fractal::kMate, -100}};
+  for (const Value best : values) {
+    for (const auto& [alpha, beta] : windows) {
+      for (int bits = 0; bits < 8; ++bits) {
+        const bool skipped = (bits & 1) != 0;
+        const bool lower = (bits & 2) != 0;
+        const bool upper = (bits & 4) != 0;
+        const SearchResult r = fractal::node_result(best, alpha, beta, skipped, lower, upper);
+        const std::string where = "best " + std::to_string(best) + ", window (" + std::to_string(alpha) + ", " + std::to_string(beta) + "), skipped " +
+                                  std::to_string(skipped) + ", lower " + std::to_string(lower) + ", upper " + std::to_string(upper) + ": " + result_text(r);
+        const auto bad = [&](const char* what) { t5d_test::record_failure(__FILE__, __LINE__, where + ": " + what); };
+        ++checked;
+        if (fractal::is_mate_score(r.value) && !r.proven) bad("an unproven mate score");
+        if (r.proven && r.bound == Bound::None) bad("proven with no bound");
+        if (r.bound == Bound::Exact && skipped) bad("exact after a skip");
+        if (r.bound == Bound::Upper && skipped) bad("upper after a skip");
+        if (skipped && fractal::proves_loss(r)) bad("a loss proven after a skip");
+        if (r.proven && r.value != best) bad("a proven value that is not the best");
+        if (r.proven && (r.bound == Bound::Lower || r.bound == Bound::Exact) && !lower) bad("a lower half proven without its support");
+        if (r.proven && (r.bound == Bound::Upper || r.bound == Bound::Exact) && !(upper && !skipped)) bad("an upper half proven without its support");
+        // A value that is not a mate keeps the window's bound (after the skip rule) and its
+        // proof: the correction touches mate scores only.
+        if (!fractal::is_mate_score(best)) {
+          Bound want = best >= beta ? Bound::Lower : best <= alpha ? Bound::Upper : Bound::Exact;
+          if (skipped && want == Bound::Exact) want = Bound::Lower;
+          if (skipped && want == Bound::Upper) want = Bound::None;
+          const bool proven = want == Bound::Exact ? lower && upper : want == Bound::Lower ? lower : want == Bound::Upper ? upper && !skipped : false;
+          if (!(r == SearchResult{best, want, proven})) bad("a value that is not a mate typed otherwise than by its window");
+        }
+        // The correction: a proven half of a mate inside the window is kept.
+        const bool inside = alpha < best && best < beta;
+        if (inside && best >= kMateLeast && lower && !fractal::proves_win(r)) bad("a win proven at its lower half dropped");
+        if (inside && fractal::is_mated_score(best) && upper && !skipped && !fractal::proves_loss(r)) bad("a loss proven at its upper half dropped");
+      }
+    }
+  }
+  std::printf("  node_result: %zu cases by hand, %zu over the grid\n", std::size(cases), checked);
+}
+
+TEST(search_proof_typing_a_mate_in_one_beside_optional_boards_is_proven_at_depths_three_and_four) {
+  // The mating turn's siblings lead to Black nodes the candidate limit cuts short, whose lower
+  // bounds rest on White nodes cut short in turn, so they are not proven: the root's exact claim
+  // is not proven, and it keeps its proven lower half, a win at distance 1.
+  const GameState s = mate_in_one_beside_optional_boards();
+  const auto mate = turn_written(s, "(0T1)Qb1(0T1)b7");
+  REQUIRE(mate.has_value());
+  REQUIRE(mates(mate->second));
+  std::size_t unproven_siblings = 0;
+  for (int net = 0; net < 2; ++net) {
+    for (const int depth : {3, 4}) {
+      const Run run = run_search(net_of(net), s, depth, small_options(true));
+      const std::string where = std::string("mate in one beside optional boards, ") + net_name(net) + ", depth " + std::to_string(depth);
+      const SearchResult& r = run.out.result;
+      if (!fractal::proves_win(r) || r.value != fractal::mating_at(1)) t5d_test::record_failure(__FILE__, __LINE__, where + ": " + result_text(r));
+      CHECK(r.bound == Bound::Lower);  // the exact claim was not proven: the half that was
+      REQUIRE(!run.out.line.empty());
+      CHECK(run.out.turn.has_value() && *run.out.turn == run.out.line.front());
+      const std::optional<GameState> after = replayed(s, run.out.line.front());
+      REQUIRE(after.has_value());
+      CHECK(mates(*after));
+      // What the case rests on: a sibling of the mating turn returned a result not proven at most.
+      for (const NodeLog& n : run.nodes) {
+        if (n.rep.ply != 1) continue;
+        const SearchResult& c = n.rep.result;
+        if (!(c.proven && (c.bound == Bound::Exact || c.bound == Bound::Lower))) ++unproven_siblings;
+      }
+      // Every node's checks; its claim held to the reference at depth 3 (at depth 4 the
+      // full-width trees are large: the long case below holds those claims).
+      check_nodes(run.nodes, net, where, 0, depth == 4 ? fractal::kMaxPly + 1 : 0);
+    }
+  }
+  std::printf("  a mate in one beside optional boards at depths 3 and 4: %zu siblings not proven at most\n", unproven_siblings);
+  CHECK(unproven_siblings > 0);
+}
+
+TEST(search_proof_typing_a_node_all_of_whose_turns_lose_proves_the_loss_as_upper_and_never_after_a_skip) {
+  // Black to move, every Black turn lets White mate at once (Ka7, then Qb7). Below each White
+  // node every child that has a turn returns an unproven evaluation (the seams), so White's node
+  // proves its win only as LOWER; Black's root then proves its loss only as UPPER.
+  const GameState x = fractal_test::single_line(3, {board_of({{"a8", pc(PieceKind::King, B)}, {"c6", pc(PieceKind::King, W)}, {"b1", pc(PieceKind::Queen, W)}})});
+  auto unproven = std::make_shared<std::vector<GameState>>();
+  std::size_t turns = 0;
+  {
+    const Neutral neutral;
+    TurnGenerator gen(x, neutral, TurnUnit::Successors);
+    while (std::optional<GeneratedTurn> t = gen.next()) {
+      ++turns;
+      bool mate_next = false;
+      TurnGenerator white(t->result, neutral, TurnUnit::Successors);
+      while (std::optional<GeneratedTurn> u = white.next()) mate_next = mate_next || mates(u->result);
+      REQUIRE(mate_next);
+      for (GameState& g : successors_with_a_turn(t->result)) unproven->push_back(std::move(g));
+    }
+    REQUIRE(gen.exhausted());
+  }
+  REQUIRE(turns > 0);
+  REQUIRE(!unproven->empty());
+  for (int net = 0; net < 2; ++net) {
+    for (const bool limit : {true, false}) {
+      const std::string where = std::string("every turn loses, ") + net_name(net) + (limit ? ", limit on" : ", limit off");
+      const Run run = run_search(net_of(net), x, 3, small_options(limit), unproven_at(unproven));
+      const SearchResult want{fractal::mated_at(2), Bound::Upper, true};
+      if (!(run.out.result == want)) t5d_test::record_failure(__FILE__, __LINE__, where + ": " + result_text(run.out.result));
+      CHECK(fractal::proves_loss(run.out.result));
+      std::size_t whites = 0;
+      for (const NodeLog& n : run.nodes) {
+        if (n.rep.ply != 1) continue;
+        ++whites;
+        CHECK(n.rep.result == (SearchResult{fractal::mating_at(2), Bound::Lower, true}));
+      }
+      CHECK_EQ(whites, turns);
+      check_nodes(run.nodes, net, where);
+      // With a skip at the root (its generator throws when asked for a second turn), never.
+      SearchSeams seams = unproven_at(unproven);
+      auto nexts = std::make_shared<int>(0);
+      const std::function<void(fractal::GeneratorPoint, std::uint64_t, const GameState&)> inner = seams.on_generator;
+      seams.on_generator = [inner, nexts, x](fractal::GeneratorPoint point, std::uint64_t id, const GameState& s) {
+        if (point == fractal::GeneratorPoint::Next && s == x && ++*nexts == 2) throw std::runtime_error("test: the root's generator throws");
+        inner(point, id, s);
+      };
+      const Run skipped = run_search(net_of(net), x, 3, small_options(limit), seams);
+      REQUIRE(*nexts >= 2);
+      CHECK(skipped.nodes.back().rep.ply == 0 && skipped.nodes.back().rep.skipped);
+      CHECK(!fractal::proves_loss(skipped.out.result));
+      CHECK(skipped.out.result == (SearchResult{-fractal::kScoreClamp, Bound::None, false}));
+      check_nodes(skipped.nodes, net, where + ", the root skipped");
+    }
+  }
+}
+
+TEST(long_search_proof_typing_the_mate_in_one_beside_optional_boards_holds_to_the_reference_at_depth_four) {
+  // The default case's depth-4 searches, every claim from two turns down held to the reference
+  // (the root's win is the mate itself, checked there; the claims above at depth 3 are the
+  // default case's, and the full-width trees of depth 3 below the root are too large to hold).
+  const GameState s = mate_in_one_beside_optional_boards();
+  std::size_t claims = 0;
+  for (int net = 0; net < 2; ++net) {
+    const Run run = run_search(net_of(net), s, 4, small_options(true));
+    CHECK(fractal::proves_win(run.out.result));
+    claims += check_nodes(run.nodes, net, std::string("mate in one beside optional boards, depth 4, ") + net_name(net), 0, 2);
+  }
+  std::printf("  a mate in one beside optional boards at depth 4: %zu claims held to the reference\n", claims);
 }

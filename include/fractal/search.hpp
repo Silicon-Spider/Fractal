@@ -64,11 +64,20 @@
 //    the turn from below), so such a result is, for example, EXACT and not proven.
 //  - A mate score is carried only by a proven result. A node that skipped a turn carries a
 //    mate score only as a win for its mover (positive, LOWER): a losing mate score there is
-//    replaced by -kScoreClamp, bound NONE, not proven. Any other result that is not proven
-//    and whose value is a mate score is replaced by the clamp of its sign, +-kScoreClamp,
-//    bound NONE. Hence an unproven score is never a mate, and a reported mate holds of the
-//    full-width value, so of the game: a proven LOWER or EXACT mate score for the mover is a
-//    win (proves_win), a proven UPPER or EXACT mated score a loss (proves_loss).
+//    replaced by -kScoreClamp, bound NONE, not proven. A node whose window types its value
+//    EXACT, whose exact claim is not proven but whose value is a mate score, keeps the half of
+//    the claim it did prove (ruling 21, applied at the node that found the mate): a mating
+//    score whose best turn is proven worth at least it becomes LOWER, proven; a mated score of
+//    a node that skipped nothing and each of whose turns is proven worth at most its value
+//    becomes UPPER, proven. Each half rests only on the condition the bullets above give for
+//    that half, so it claims nothing they do not; it only stops a proven win (or loss) being
+//    dropped because a sibling of the mating turn was not proven at most (a candidate-limited
+//    child's unproven lower bound, say). A value that is not a mate score keeps EXACT, not
+//    proven. Any other result that is not proven and whose value is a mate score is replaced
+//    by the clamp of its sign, +-kScoreClamp, bound NONE. Hence an unproven score is never a
+//    mate, and a reported mate holds of the full-width value, so of the game: a proven LOWER or
+//    EXACT mate score for the mover is a win (proves_win), a proven UPPER or EXACT mated score
+//    a loss (proves_loss). node_result() gives a node's result by these rules.
 //
 // ORDERING VALUES (5.3, NT4). One integer per piece kind, read from the loaded net: the mean
 // of that kind's material weights in the net's material table over its OWN-side kind rows -
@@ -336,6 +345,13 @@ constexpr bool proves_win(const SearchResult& r) noexcept {
 constexpr bool proves_loss(const SearchResult& r) noexcept {
   return r.proven && r.value <= -kMateLeast && (r.bound == Bound::Upper || r.bound == Bound::Exact);
 }
+
+/// The result of a node that searched a turn to the end, under the proof rules (header comment,
+/// "Results"): its best value, its window, whether it skipped a turn, whether a searched turn
+/// worth `best` is proven worth at least that (`lower_support`), and whether every searched turn
+/// is proven worth at most its value (`upper_ok`). Search::node returns it; a test holds it to
+/// the rules case by case.
+SearchResult node_result(Value best, Value alpha, Value beta, bool skipped, bool lower_support, bool upper_ok) noexcept;
 
 // ==== B. Ordering values and option scores (5.3) ====================================
 
