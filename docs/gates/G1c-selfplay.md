@@ -555,7 +555,15 @@ What the session did besides:
 
 - **The address and undefined-behaviour job's time.** No run before this had put the tool under those sanitisers. The whole suite before this piece (`a38bf25`) took 1,174 user s on the widest path in the same build here, under load, so the piece adds about a twentieth to each pass. CI's job took 30 min 35 s on its last run (47521191515), against a cap of 60.
 - **Not run:** the nightly tier; `fractal-legality --verify` (no copied code changed); g++, MSYS2 and clang 18, which CI builds with; the whole suite under either sanitiser.
-- **CI** is reported in `G1c-driver.md`, "CI", with the branch's other runs.
+
+**CI on the merged commit** (a table of the branch's runs is in `G1c-driver.md`, "CI"):
+
+- **`ad0b6b4`, run 47561316263: the four g++ jobs did not build.** g++ 13.3 and MSYS2's g++ 16.2 refused two names of `tests/test_selfplay.cpp` under `-Werror=shadow`: in `selfplay_program_combine` a lambda's parameter `a` and a local `b` of it, named as two locals of the case are. Apple clang 15 and CI's clang 18 accept that, since the lambda captures neither, so no build in the worktree showed it. Every other object compiled under g++. The two were renamed (`2b19719`); the case prints what it printed. The session then compiled the piece's nine sources again with clang's wider shadow warnings (`-Wshadow-all`), which name this form: none left.
+- **`2b19719`, run 47565483440: all eight jobs passed.** The first build of this piece by g++.
+  - **The slice's checksum is the same on every target:** "the slice checksum is 7618870708595925310, as pinned (selfplay-slice.txt)" on linux gcc 13.3 and linux clang 18 (AVX-512), Windows MSYS2 g++ 16.2 (AVX2 on that runner) and arm64 (NEON), the number Apple clang prints here. The step took 82 s to 171 s (ruling 10).
+  - **The four build jobs:** "test_selfplay.cpp 28 0 0", "total 408 0 0", "inventory: 22 suites as recorded (fractal-tests.tsv)"; the bench's signature and both search-check checksums as before.
+  - **The thread sanitiser on g++:** "total 356 0 52 (408 selected, 1906.2 s)", this piece's 28 cases among the 356, no ThreadSanitizer report; the job took 45 min 59 s of its 60.
+  - **Address and undefined behaviour on clang 18:** the 408 cases on the widest path (541.8 s) and on the scalar path (1,248.7 s), no report; the job took 38 min 34 s of its 60, on a runner slower than the earlier runs' (`G1c-driver.md`, "CI").
 
 ## Delegate decisions
 
@@ -605,7 +613,7 @@ Rulings 1 to 4 are the fifth delegate's texts (its section 5), their counts fill
 
 9. **A refused start draws the whole start again** from the game's stream (N, then k and the opening, or the record, its turn start and N), and the order of a stream's draws is fixed in `selfplay.hpp`. The alternative draws only the position again and keeps N. **Recommended:** accept. It is what "the next draw of that game's stream" says when a start is all its draws.
 
-10. **The slice took 65 s to 82 s here, and CI's time is estimated, not measured**, at about three to four minutes a job if a runner is two to three times slower than an M4 core (the first review measured 135 s with two slices at once on this machine while busy). If it runs past three minutes, the brief asks for a smaller rule. The slice is the delegate's (condition 12) and was not changed. A smaller rule for him to consider: every 50th game (20 games, each set-up once at g = 0, 50, ... and four t0database starts), or the slice in one job and its checksum compared with the others'. **Recommended:** keep every 25th game until CI's first run shows its time.
+10. **The slice took 65 s to 82 s here, and CI's time is estimated, not measured**, at about three to four minutes a job if a runner is two to three times slower than an M4 core (the first review measured 135 s with two slices at once on this machine while busy). If it runs past three minutes, the brief asks for a smaller rule. The slice is the delegate's (condition 12) and was not changed. A smaller rule for him to consider: every 50th game (20 games, each set-up once at g = 0, 50, ... and four t0database starts), or the slice in one job and its checksum compared with the others'. **Recommended:** keep every 25th game until CI's first run shows its time. **CI's first run has since shown it** (run 47565483440, "At the merge"): the step took 82 s on linux clang, 100 s on arm64, 120 s on linux gcc and 171 s on Windows, under three minutes on each. So every 25th game stays. The time is this search's (no quiescence, no pruning) and is read again when those pieces move the pin.
 
 11. **The run of 1,000 games does not fit here and is owed.** 179 games in an hour of two processes, two games unfinished after 20 and 50 minutes. Nothing was tuned (condition 9): the cost is the generators' budgets at about a hundred timelines (base ruling 9's sizing, still owed). **Recommended:** run it on the desktop on the closing commit, in ranges of a few processes, combined with `--combine`, and size the budgets before then, since a game's time inside the cap is not bounded by anything the run can choose.
 
