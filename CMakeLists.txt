@@ -280,6 +280,7 @@ endif()
 message(STATUS "Fractal kernel paths compiled: ${FRACTAL_KERNEL_PATHS} (${CMAKE_SYSTEM_PROCESSOR})")
 
 add_library(fractal_core STATIC
+  src/engine.cpp
   src/eval.cpp
   src/evaluator.cpp
   src/features.cpp
@@ -289,9 +290,12 @@ add_library(fractal_core STATIC
   src/notation.cpp
   src/relations.cpp
   src/search.cpp
+  src/timeman.cpp
   src/tt.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(fractal_core PUBLIC t5d_core)
+# The engine object (src/engine.cpp) runs its searches on threads of their own (Lazy SMP, NA8).
+find_package(Threads REQUIRED)
+target_link_libraries(fractal_core PUBLIC t5d_core Threads::Threads)
 if(FRACTAL_KERNEL_DEFINE)
   target_compile_definitions(fractal_core PRIVATE ${FRACTAL_KERNEL_DEFINE})
 endif()
@@ -312,6 +316,10 @@ endif()
 # test_search_driver holds the driver - the table in the search, the hint, PVS, iterative
 # deepening and aspiration (spec 6, 6.1; NA1, NA2) - to the same reference, NM15 again.
 # test_notation holds the text of 5DUCI to the moves and states of the rules engine (spec 11).
+# test_timeman holds the time manager's limits to hand-computed cases (spec 6, NA7); test_engine
+# the engine object - its options, its one end record a go, its limits and NE4's determinism -
+# and the memory division (G1b.md ruling 11); test_threads Lazy SMP (NA8), the suite the
+# thread-sanitiser job is for (NM17). test_engine and test_threads start threads.
 # A second runner, so the copied suite stays exactly
 # the copied suite. test_net_file replaces the program's global operator new and delete with
 # malloc and free, to watch allocations (its header comment).
@@ -323,6 +331,7 @@ endif()
 add_executable(fractal-tests
   engine/tests/test_main.cpp
   tests/test_capi_game.cpp
+  tests/test_engine.cpp
   tests/test_eval.cpp
   tests/test_evaluator.cpp
   tests/test_features.cpp
@@ -337,6 +346,8 @@ add_executable(fractal-tests
   tests/test_search_driver.cpp
   tests/test_small_words.cpp
   tests/test_symmetry.cpp
+  tests/test_threads.cpp
+  tests/test_timeman.cpp
   tests/test_tt.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)

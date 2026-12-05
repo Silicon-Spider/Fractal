@@ -1,0 +1,1076 @@
+// tests/test_engine.cpp - the tests of the engine object (include/fractal/engine.hpp; docs/SPEC.md
+// 6, NA7; 11, NE2 and NE4) and of the memory division (G1b.md ruling 11).
+//
+// New code, written for Fractal from the spec's text and the session's design brief. It reads
+// the copied engine through its public headers and the positions of tests/engine_helpers.hpp
+// (the tiny set-ups' starts and three hand-built boards); it implements no rule, and takes no
+// position or test from any other implementation or engine. Every engine here runs on one
+// thread unless a case says otherwise, with Hash at its least (64 MiB) so that the table stays
+// small; the engine's searches run on threads of their own, so this suite STARTS THREADS.
+// Every check is made on the test's own thread, after wait() (the runner's failure counter is a
+// plain int).
+//
+// The cases, each isolated, each printing one line of what it compared:
+//  1. The options: names in any case, values refused out of range or not integers and nothing
+//     changed, an unknown name refused, everything refused while a search runs.
+//  2. One end record a go, in every way a go can end: depth, nodes, stop at once, stop later,
+//     a mid-turn position (bounded and infinite), a mated root, a stalemated root, an EvalFile
+//     that does not exist (refused at setoption, the engine still usable), and a go refused
+//     while one runs (no end record for it).
+//  3. The turn returned is legal (replayed and submitted), over the tiny set-ups at several
+//     limits.
+//  4. `nodes N` with one thread is the search's own node-limited outcome: the same turn, result,
+//     depth and node count as a Search built with the engine's options and node limit N.
+//  5. A proven mate ends an infinite search only at stop: the engine waits, the end record
+//     comes once, after stop().
+//  6. Failures: an exception on the main thread, in the info sink, in the end sink; the engine
+//     is usable after each.
+//  7. The engine destroyed while thinking delivers its end record once.
+//  8. NE4, determinism: the same script twice under `nodes`, and under Nodestime with a clock
+//     given, byte for byte, by two engines whose clock seams throw when read; a third engine
+//     under Nodestime with the real clock gives the same bytes.
+//  9. The wall clock: the hard limit stops a search mid-iteration, the soft limit after a
+//     complete iteration, a clock of zero still returns a legal turn; a fake clock, no sleep.
+// 10. A new game makes the engine a fresh one: the same records as a new engine's, and every
+//     thread's evaluator cache emptied.
+// 11. The memory division: its sum is at most H wherever H can hold it; the table of H = 64,
+//     256 and 1024 MiB by 1, 4 and 16 threads; the cache's reserve above an entry's size; the
+//     engine's table holds the entries the division gives, every thread's evaluator the cache's
+//     entries, and both are rebuilt when Threads or Hash is set.
+// 12. A valid EvalFile is read and searched with, and the empty value brings the bootstrap net
+//     back.
+// 13. What the clock costs: a read of the steady clock against a node, and the longest gap
+//     between two polls of the stop predicate in a timed search (figures printed, for scale).
+// 14. The end kind from an outcome (end_kind_of), on synthetic outcomes: no verdict without a
+//     proof, and none from a search cut short.
+// 15. The engine hands the time manager the MOVER's clock and the ACTIVE timelines: Black to
+//     move with Black's clock alone, and with White's much larger; a position with an inactive
+//     timeline and a delay a timeline; on the node clock, so that the bounds are counts.
+// 16. A `position` and a `go` sent from another thread as soon as the end record arrives, while
+//     the end sink still runs: neither is refused, 200 times, one end record a go.
+// 17. Calls from inside a sink (on the search's own thread) are refused with an error text and
+//     never wait for themselves; stop() and thinking() may be called there.
+//
+// Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "engine_helpers.hpp"
+#include "eval_positions.hpp"
+#include "fractal/engine.hpp"
+#include "fractal/evaluator.hpp"
+#include "fractal/net.hpp"
+#include "fractal/net_file.hpp"
+#include "fractal/search.hpp"
+#include "fractal/timeman.hpp"
+#include "fractal/tt.hpp"
+#include "t5d/movegen.hpp"
+#include "t5d/state.hpp"
+#include "t5d/types.hpp"
+#include "test_framework.hpp"
+
+using namespace fractal_engine_test;
+
+namespace {
+
+// An engine at the least Hash, one thread.
+void small(Engine& e) {
+  const auto err = e.set_option("Hash", "64");
+  if (err) throw std::runtime_error(*err);
+}
+
+// A clock seam that throws when read, counting the reads.
+fractal::EngineSeams throwing_clock(std::atomic<int>& reads) {
+  fractal::EngineSeams s;
+  s.clock_us = [&reads]() -> std::int64_t {
+    reads.fetch_add(1);
+    throw std::runtime_error("the clock was read");
+  };
+  return s;
+}
+
+}  // namespace
+
+TEST(engine_options) {
+  const Watchdog dog("engine_options");
+  Engine e;
+  int refused = 0;
+  CHECK(!e.set_option("threads", "3"));
+  CHECK_EQ(e.threads(), 3);
+  CHECK(!e.set_option("THREADS", "1"));
+  CHECK_EQ(e.threads(), 1);
+  CHECK(!e.set_option("hAsH", "128"));
+  CHECK_EQ(e.hash_mib(), 128);
+  CHECK(!e.set_option("moveoverhead", "0"));
+  CHECK_EQ(e.move_overhead(), 0);
+  CHECK(!e.set_option("NodesTime", "1000"));
+  CHECK_EQ(e.nodestime(), 1000);
+  // Out of range, not integers: refused, nothing changed.
+  const std::pair<const char*, const char*> bad[] = {
+      {"Threads", "0"},     {"Threads", "257"},      {"Threads", "two"},     {"Threads", ""},
+      {"Hash", "63"},       {"Hash", "65537"},       {"Hash", "99999999999999999999"},
+      {"MoveOverhead", "-1"}, {"MoveOverhead", "5001"}, {"Nodestime", "1000001"}, {"Nodestime", "1e3"},
+      {"Nodestime", "-"},   {"Threads", "1 "},
+  };
+  for (const auto& [name, value] : bad) {
+    const auto err = e.set_option(name, value);
+    CHECK(err.has_value());
+    if (err) ++refused;
+  }
+  CHECK_EQ(e.threads(), 1);
+  CHECK_EQ(e.hash_mib(), 128);
+  CHECK_EQ(e.move_overhead(), 0);
+  CHECK_EQ(e.nodestime(), 1000);
+  CHECK(e.set_option("Ponder", "true").has_value());
+  ++refused;
+  // Refused while a search runs.
+  small(e);
+  CHECK(!e.set_option("Nodestime", "0"));
+  Collector c;
+  REQUIRE(!e.go(infinite(), c.sink()));
+  CHECK(e.set_option("Threads", "2").has_value());
+  CHECK(e.set_position(position_of("Very Small")).has_value());
+  CHECK(e.new_game().has_value());
+  CHECK(e.prepare().has_value());
+  refused += 4;
+  e.stop();
+  e.wait();
+  CHECK_EQ(c.end_count(), std::size_t{1});
+  CHECK_EQ(e.threads(), 1);
+  CHECK_EQ(refused, 18);
+  std::printf("  5 options set in mixed case; %d settings refused (13 values, 1 unknown name, 4 while thinking), nothing changed\n",
+              refused);
+}
+
+TEST(engine_one_end_record_a_go) {
+  const Watchdog dog("engine_one_end_record_a_go");
+  Engine e;
+  small(e);
+  Collector c;
+  int gos = 0;
+  std::vector<std::string> kinds;
+  const auto one = [&](const GoLimits& l, bool stop_now, EndKind want) {
+    const std::size_t n = run_go(e, c, l, stop_now);
+    CHECK_EQ(n, std::size_t{1});
+    ++gos;
+    std::lock_guard<std::mutex> lock(c.m);
+    REQUIRE(!c.ends.empty());
+    CHECK_EQ(c.ends.back().kind, want);
+    kinds.push_back(fractal::end_kind_name(c.ends.back().kind));
+  };
+  REQUIRE(!e.set_position(position_of("Very Small")));
+  one(depth_limit(2), false, EndKind::Turn);
+  one(nodes_limit(200), false, EndKind::Turn);
+  one(infinite(), true, EndKind::Turn);  // stop at once: the root is always entered
+  // Stop later: after the first complete iteration.
+  {
+    const std::size_t infos = c.info_count();
+    REQUIRE(!e.go(infinite(), c.sink()));
+    CHECK(c.wait_infos(infos + 1));
+    e.stop();
+    e.wait();
+    ++gos;
+    CHECK_EQ(c.end_count(), std::size_t{4});
+    std::lock_guard<std::mutex> lock(c.m);
+    CHECK_EQ(c.ends.back().kind, EndKind::Turn);
+    CHECK(c.ends.back().stopped);
+    kinds.push_back("turn (stopped later)");
+  }
+  // A mid-turn position: bounded, it ends at once; infinite, it waits for stop.
+  REQUIRE(!e.set_position(mid_turn_of(position_of("Very Small"))));
+  one(depth_limit(2), false, EndKind::MidTurn);
+  {
+    REQUIRE(!e.go(infinite(), c.sink()));
+    CHECK(reaches(e, Engine::State::WaitingForStop));
+    CHECK_EQ(c.end_count(), std::size_t{5});
+    e.stop();
+    e.wait();
+    ++gos;
+    CHECK_EQ(c.end_count(), std::size_t{6});
+    kinds.push_back("mid-turn (infinite)");
+  }
+  // A mated root and a stalemated one.
+  REQUIRE(!e.set_position(position_of_state(fractal_test::hand_built_checkmate())));
+  one(depth_limit(3), false, EndKind::Mated);
+  REQUIRE(!e.set_position(position_of_state(fractal_test::hand_built_stalemate())));
+  one(depth_limit(3), false, EndKind::Stalemated);
+  {
+    std::lock_guard<std::mutex> lock(c.m);
+    CHECK(!c.ends.back().turn.has_value());
+    CHECK_EQ(c.ends.back().result, (fractal::SearchResult{0, fractal::Bound::Exact, true}));
+    CHECK(fractal::proves_loss(c.ends[c.ends.size() - 2].result));
+  }
+  // An EvalFile that does not exist: refused at setoption; the engine still searches.
+  const auto err = e.set_option("EvalFile", "/no/such/directory/fractal-test.fnet");
+  CHECK(err.has_value());
+  CHECK(e.eval_file().empty());
+  REQUIRE(!e.set_position(position_of("Very Small - Open")));
+  one(depth_limit(1), false, EndKind::Turn);
+  // A go while one runs is refused, and has no end record of its own.
+  {
+    REQUIRE(!e.go(infinite(), c.sink()));
+    CHECK(e.go(depth_limit(1), c.sink()).has_value());
+    e.stop();
+    e.wait();
+    ++gos;
+    CHECK_EQ(c.end_count(), std::size_t{10});
+    kinds.push_back("turn (a second go refused)");
+  }
+  CHECK_EQ(gos, 10);
+  CHECK_EQ(c.end_count(), std::size_t{10});
+  CHECK_EQ(e.live_threads(), 0);
+  CHECK_EQ(e.threads_started(), e.threads_joined());
+  std::string all;
+  for (const auto& k : kinds) all += (all.empty() ? "" : ", ") + k;
+  std::printf("  %d gos, one end record each: %s\n", gos, all.c_str());
+}
+
+TEST(engine_turns_are_legal) {
+  const Watchdog dog("engine_turns_are_legal");
+  int turns = 0;
+  for (const char* v : {"Very Small", "Very Small - Open", "Small"}) {
+    Engine e;
+    small(e);
+    REQUIRE(!e.set_position(position_of(v)));
+    Collector c;
+    for (const GoLimits& l : {depth_limit(1), depth_limit(2), nodes_limit(1), nodes_limit(37), nodes_limit(400)}) {
+      REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+      std::lock_guard<std::mutex> lock(c.m);
+      const EndRecord& r = c.ends.back();
+      REQUIRE_EQ(r.kind, EndKind::Turn);
+      REQUIRE(r.turn.has_value());
+      CHECK(legal_turn(e.position().turn_start, *r.turn));
+      ++turns;
+    }
+  }
+  CHECK_EQ(turns, 15);
+  std::printf("  %d turns from 3 set-ups at depths 1, 2 and nodes 1, 37, 400: each replayed and submitted\n", turns);
+}
+
+TEST(engine_nodes_is_the_searchs_node_limit) {
+  const Watchdog dog("engine_nodes_is_the_searchs_node_limit");
+  int compared = 0;
+  for (const char* v : {"Very Small", "Small"}) {
+    for (const std::uint64_t n : {std::uint64_t{1}, std::uint64_t{50}, std::uint64_t{333}}) {
+      Engine e;
+      small(e);
+      const GamePosition p = position_of(v);
+      REQUIRE(!e.set_position(p));
+      Collector c;
+      REQUIRE_EQ(run_go(e, c, nodes_limit(n)), std::size_t{1});
+      fractal::Search s(e.net(), e.search_options());
+      s.set_node_limit(n);
+      const fractal::SearchOutcome out = s.run(p.turn_start, fractal::kMaxPly);
+      std::lock_guard<std::mutex> lock(c.m);
+      const EndRecord& r = c.ends.back();
+      CHECK(r.turn == out.turn);
+      CHECK_EQ(r.result, out.result);
+      CHECK_EQ(r.depth, out.depth);
+      CHECK_EQ(r.nodes, out.counters.nodes);
+      CHECK(r.line == out.line);
+      CHECK(r.nodes <= n);
+      CHECK(!r.time.has_value());  // one thread under a node limit: no clock read
+      // One info record per complete iteration, its nodes the iteration's.
+      std::size_t complete = 0;
+      for (const auto& it : out.iterations) {
+        if (it.complete) ++complete;
+      }
+      CHECK_EQ(c.infos.size(), complete);
+      ++compared;
+    }
+  }
+  CHECK_EQ(compared, 6);
+  std::printf("  %d gos under `nodes` (1, 50, 333 on two set-ups): turn, result, depth, nodes and line the Search's own\n", compared);
+}
+
+TEST(engine_proven_mate_waits_for_stop_when_infinite) {
+  const Watchdog dog("engine_proven_mate_waits_for_stop_when_infinite");
+  Engine e;
+  small(e);
+  REQUIRE(!e.set_position(position_of_state(mate_in_one())));
+  Collector c;
+  REQUIRE(!e.go(infinite(), c.sink()));
+  CHECK(reaches(e, Engine::State::WaitingForStop));
+  CHECK(e.thinking());
+  CHECK_EQ(c.end_count(), std::size_t{0});
+  e.stop();
+  e.wait();
+  CHECK_EQ(c.end_count(), std::size_t{1});
+  std::lock_guard<std::mutex> lock(c.m);
+  const EndRecord& r = c.ends.back();
+  CHECK_EQ(r.kind, EndKind::Turn);
+  CHECK(fractal::proves_win(r.result));
+  CHECK(!r.stopped);  // the search ended by itself; only the record waited
+  REQUIRE(r.turn.has_value());
+  CHECK(legal_turn(e.position().turn_start, *r.turn));
+  // The same with depth 5: bounded, the record comes without stop.
+  Collector d;
+  REQUIRE_EQ(run_go(e, d, depth_limit(5)), std::size_t{1});
+  CHECK(fractal::proves_win(d.ends.back().result));
+  // Infinite with a depth as well: the depth bounds the search, the record still waits.
+  Collector f;
+  GoLimits l = depth_limit(5);
+  l.infinite = true;
+  REQUIRE(!e.go(l, f.sink()));
+  CHECK(reaches(e, Engine::State::WaitingForStop));
+  CHECK_EQ(f.end_count(), std::size_t{0});
+  e.stop();
+  e.wait();
+  CHECK_EQ(f.end_count(), std::size_t{1});
+  std::printf("  mate in one, infinite: the search proved the win (%s) and the end record waited for stop, with a depth too; "
+              "with depth 5 alone it did not\n",
+              text_of(r.result).c_str());
+}
+
+TEST(engine_failures_end_once) {
+  const Watchdog dog("engine_failures_end_once");
+  int failures = 0;
+  // An exception on the main search thread.
+  {
+    fractal::EngineSeams s;
+    s.on_thread = [](int i) {
+      if (i == 0) throw std::runtime_error("planted");
+    };
+    Engine e(s);
+    small(e);
+    Collector c;
+    REQUIRE_EQ(run_go(e, c, depth_limit(1)), std::size_t{1});
+    CHECK_EQ(c.ends.back().kind, EndKind::Failed);
+    CHECK(c.ends.back().reason.find("planted") != std::string::npos);
+    ++failures;
+  }
+  // In the info sink, and the engine searches again after it.
+  {
+    Engine e;
+    small(e);
+    REQUIRE(!e.set_position(position_of("Very Small")));
+    Collector c;
+    c.throw_at_info = 1;
+    REQUIRE_EQ(run_go(e, c, depth_limit(2)), std::size_t{1});
+    CHECK_EQ(c.ends.back().kind, EndKind::Failed);
+    CHECK(c.ends.back().reason.find("info sink") != std::string::npos);
+    ++failures;
+    Collector again;
+    REQUIRE_EQ(run_go(e, again, depth_limit(2)), std::size_t{1});
+    CHECK_EQ(again.ends.back().kind, EndKind::Turn);
+  }
+  // In the end sink: delivered once all the same, and the engine idle after it.
+  {
+    Engine e;
+    small(e);
+    Collector c;
+    c.throw_at_end = true;
+    REQUIRE_EQ(run_go(e, c, nodes_limit(10)), std::size_t{1});
+    CHECK(!e.thinking());
+    ++failures;
+    Collector again;
+    REQUIRE_EQ(run_go(e, again, nodes_limit(10)), std::size_t{1});
+  }
+  CHECK_EQ(failures, 3);
+  std::printf("  %d failures planted (main thread, info sink, end sink): one end record each, the engine usable after\n", failures);
+}
+
+TEST(engine_destroyed_while_thinking) {
+  const Watchdog dog("engine_destroyed_while_thinking");
+  Collector c;
+  int destroyed = 0;
+  for (int k = 0; k < 3; ++k) {
+    Engine e;
+    small(e);
+    REQUIRE(!e.go(infinite(), c.sink()));
+    if (k == 1) CHECK(c.wait_infos(c.info_count() + 1));
+    ++destroyed;
+  }
+  CHECK_EQ(c.end_count(), std::size_t{3});
+  CHECK_EQ(destroyed, 3);
+  std::printf("  %d engines destroyed while thinking (infinite): %zu end records\n", destroyed, c.end_count());
+}
+
+namespace {
+
+// A script: positions and gos, as a protocol session would send them.
+std::string run_script(Engine& e, bool nodestime) {
+  Collector c;
+  const auto go = [&](const GoLimits& l) {
+    if (run_go(e, c, l) != 1) throw std::runtime_error("no end record");
+  };
+  e.set_position(position_of("Very Small"));
+  if (nodestime) {
+    GoLimits l;
+    l.clocks[0].time = 400;
+    l.clocks[0].increment = 10;
+    l.clocks[1].time = 400;
+    l.clocks[1].delay = 5;
+    l.clocks[1].timeline_delay = 2;
+    go(l);
+    GoLimits m;
+    m.movetime = 45;
+    go(m);
+    e.set_position(position_of("Small"));
+    go(l);
+    e.new_game();
+    l.depth = 2;
+    go(l);
+  } else {
+    go(nodes_limit(150));
+    go(nodes_limit(151));
+    e.set_position(position_of("Small"));
+    go(nodes_limit(400));
+    e.new_game();
+    GoLimits l = nodes_limit(300);
+    l.depth = 2;
+    go(l);
+  }
+  return transcript(c);
+}
+
+}  // namespace
+
+TEST(engine_determinism) {
+  const Watchdog dog("engine_determinism");
+  int scripts = 0;
+  std::size_t bytes = 0;
+  for (const bool nodestime : {false, true}) {
+    std::atomic<int> reads_a{0};
+    std::atomic<int> reads_b{0};
+    Engine a(throwing_clock(reads_a));
+    Engine b(throwing_clock(reads_b));
+    Engine real;  // the steady clock: never read on these paths either
+    for (Engine* e : {&a, &b, &real}) {
+      small(*e);
+      if (nodestime) REQUIRE(!e->set_option("Nodestime", "20"));
+    }
+    const std::string ta = run_script(a, nodestime);
+    const std::string tb = run_script(b, nodestime);
+    const std::string tr = run_script(real, nodestime);
+    CHECK_EQ(reads_a.load(), 0);
+    CHECK_EQ(reads_b.load(), 0);
+    CHECK(ta == tb);
+    CHECK(ta == tr);
+    CHECK(ta.find("end failed") == std::string::npos);
+    CHECK(ta.find("end turn") != std::string::npos);
+    if (nodestime) {
+      CHECK(ta.find(" time ") != std::string::npos);  // nodes / Nodestime
+    } else {
+      CHECK(ta.find(" time ") == std::string::npos);  // no clock, no time
+    }
+    bytes += ta.size();
+    scripts += 3;
+  }
+  CHECK_EQ(scripts, 6);
+  std::printf("  %d runs of two scripts (nodes; Nodestime 20 with clocks, movetime and delays): %zu bytes the same each time, "
+              "the clock never read\n",
+              scripts, bytes);
+}
+
+TEST(engine_wall_clock_limits) {
+  const Watchdog dog("engine_wall_clock_limits");
+  // A fake clock: it reads `now` (microseconds), which the info sink or the reads move.
+  std::atomic<std::int64_t> now{0};
+  std::atomic<int> reads{0};
+  std::atomic<int> jump_after{-1};  // after this many reads the clock jumps a day ahead
+  std::atomic<std::int64_t> step{0};  // microseconds each read moves the clock on
+  fractal::EngineSeams seams;
+  seams.clock_us = [&]() -> std::int64_t {
+    const int n = reads.fetch_add(1) + 1;
+    if (jump_after.load() >= 0 && n > jump_after.load()) return now.load() + std::int64_t{86400} * 1000000;
+    return now.fetch_add(step.load());
+  };
+  Engine e(seams);
+  small(e);
+  REQUIRE(!e.set_option("MoveOverhead", "0"));
+  REQUIRE(!e.set_position(position_of("Small")));
+  int compared = 0;
+  // The hard limit: wtime 40,000: soft 1,000 ms, hard 8,000 ms. The clock jumps past both after
+  // 60 reads: the search stops at the poll that reads it, in the middle of an iteration.
+  {
+    Collector c;
+    GoLimits l;
+    l.clocks[0].time = 40000;
+    reads = 0;
+    jump_after = 60;
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    CHECK_EQ(r.kind, EndKind::Turn);
+    CHECK(r.stopped);
+    CHECK(r.nodes <= 62);  // the start's read, the polls, and the iterations' reads
+    CHECK(legal_turn(e.position().turn_start, *r.turn));
+    compared += 4;
+  }
+  // The soft limit: the clock stands still until the first info record, whose sink moves it
+  // past the soft limit (1,000 ms) but not the hard (8,000 ms): deepening stops after that
+  // complete iteration, whose turn is the answer.
+  {
+    Collector c;
+    jump_after = -1;
+    now = 0;
+    EngineSink sink = c.sink();
+    auto info = sink.info;
+    sink.info = [&now, &step, info](const InfoRecord& r) {
+      info(r);
+      // Past the soft limit; from here each read moves the clock 1 ms on, so that a search the
+      // soft limit failed to stop meets the hard limit (8,000 ms) and the test fails, not hangs.
+      now.store(std::int64_t{1500} * 1000);
+      step.store(1000);
+    };
+    GoLimits l;
+    l.clocks[0].time = 40000;
+    REQUIRE(!e.go(l, sink));
+    e.wait();
+    REQUIRE_EQ(c.end_count(), std::size_t{1});
+    REQUIRE_EQ(c.infos.size(), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    CHECK_EQ(r.depth, 1);
+    CHECK_EQ(r.depth, c.infos.front().depth);
+    CHECK(r.turn.has_value() && !c.infos.front().line.empty() && *r.turn == c.infos.front().line.front());
+    CHECK(r.time.has_value() && *r.time >= 1500 && *r.time < 1510);
+    step.store(0);
+    compared += 4;
+  }
+  // A clock of zero: hard 0, every poll refuses; the first root is still entered and its turn
+  // is legal.
+  {
+    Collector c;
+    now = 0;
+    GoLimits l;
+    l.clocks[0].time = 0;
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(legal_turn(e.position().turn_start, *r.turn));
+    CHECK_EQ(r.nodes, std::uint64_t{1});
+    compared += 3;
+  }
+  CHECK_EQ(compared, 11);
+  std::printf("  %d comparisons on a fake clock: the hard limit stops mid-iteration, the soft after a complete one, "
+              "a clock of zero still answers\n",
+              compared);
+}
+
+TEST(engine_node_clock_limits) {
+  const Watchdog dog("engine_node_clock_limits");
+  // Nodestime 20, MoveOverhead 30. wtime 400: main 370, soft 370 / 40 = 9 ms (180 nodes), hard
+  // 370 / 5 = 74 ms (1,480 nodes). movetime 45: soft = hard = 15 ms (300 nodes).
+  std::atomic<int> reads{0};
+  Engine e(throwing_clock(reads));
+  small(e);
+  REQUIRE(!e.set_option("Nodestime", "20"));
+  REQUIRE(!e.set_position(position_of("Small")));
+  int compared = 0;
+  {
+    Collector c;
+    GoLimits l;
+    l.clocks[0].time = 400;
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    REQUIRE(!c.infos.empty());
+    const EndRecord& r = c.ends.back();
+    CHECK(r.nodes <= 1480);
+    // Deepening stopped after the first complete iteration whose count reached the soft limit,
+    // unless the hard limit cut the next one short first.
+    for (std::size_t k = 0; k + 1 < c.infos.size(); ++k) CHECK(c.infos[k].nodes < 180);
+    // One thread: the deepening ended after the first complete iteration that reached the soft
+    // limit, well before the hard one, so the end is that iteration's, node for node.
+    CHECK(c.infos.back().nodes >= 180);
+    CHECK(c.infos.back().nodes < 1480);
+    CHECK(!r.interrupted);
+    CHECK_EQ(r.nodes, c.infos.back().nodes);
+    CHECK_EQ(r.depth, c.infos.back().depth);
+    CHECK_EQ(*r.time, static_cast<std::int64_t>(r.nodes / 20));
+    CHECK(r.stopped);
+    compared += 7;
+  }
+  {
+    Collector c;
+    GoLimits l;
+    l.movetime = 45;
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    CHECK(r.nodes <= 300);
+    CHECK(r.stopped);
+    compared += 2;
+  }
+  CHECK_EQ(reads.load(), 0);
+  CHECK_EQ(compared, 9);
+  std::printf("  %d comparisons under Nodestime 20: the soft limit of 180 nodes ends the deepening after an iteration, the hard "
+              "limits of 1,480 and 300 nodes bound the search, no clock read\n",
+              compared);
+}
+
+TEST(engine_new_game_is_a_fresh_engine) {
+  const Watchdog dog("engine_new_game_is_a_fresh_engine");
+  const GamePosition p = position_of("Small");
+  Engine used;
+  small(used);
+  Collector first;
+  REQUIRE(!used.set_position(position_of("Very Small")));
+  REQUIRE_EQ(run_go(used, first, nodes_limit(300)), std::size_t{1});
+  REQUIRE(!used.set_position(p));
+  REQUIRE_EQ(run_go(used, first, nodes_limit(300)), std::size_t{1});
+  REQUIRE(!used.new_game());
+  Collector after;
+  REQUIRE_EQ(run_go(used, after, nodes_limit(300)), std::size_t{1});
+  Engine fresh;
+  small(fresh);
+  REQUIRE(!fresh.set_position(p));
+  Collector clean;
+  REQUIRE_EQ(run_go(fresh, clean, nodes_limit(300)), std::size_t{1});
+  CHECK(transcript(after) == transcript(clean));
+  // Without the new game, the table kept from the first searches changes the search (else the
+  // comparison above would show nothing).
+  Collector kept;
+  REQUIRE_EQ(run_go(used, kept, nodes_limit(300)), std::size_t{1});
+  CHECK(transcript(kept) != transcript(clean));
+  // Every thread's evaluator cache is emptied too (two threads: each searched, each filled).
+  Engine two;
+  small(two);
+  REQUIRE(!two.set_option("Threads", "2"));
+  REQUIRE(!two.set_position(p));
+  Collector both;
+  REQUIRE_EQ(run_go(two, both, nodes_limit(600)), std::size_t{1});
+  const std::size_t filled0 = two.eval_cache_occupied(0);
+  const std::size_t filled1 = two.eval_cache_occupied(1);
+  CHECK(filled0 > 0);
+  CHECK(filled1 > 0);
+  CHECK(used.eval_cache_occupied(0) > 0);
+  REQUIRE(!two.new_game());
+  REQUIRE(!used.new_game());
+  CHECK_EQ(two.eval_cache_occupied(0), std::size_t{0});
+  CHECK_EQ(two.eval_cache_occupied(1), std::size_t{0});
+  CHECK_EQ(used.eval_cache_occupied(0), std::size_t{0});
+  CHECK_EQ(two.table_generation(), 0);
+  std::printf("  after a new game the engine's records equal a new engine's (%zu bytes); without it they differ; the "
+              "evaluator caches emptied (%zu and %zu entries to 0)\n",
+              transcript(clean).size(), filled0, filled1);
+}
+
+TEST(engine_memory_division) {
+  const Watchdog dog("engine_memory_division");
+  int checked = 0;
+  // The sum at most H wherever H can hold it, over every H in a sweep and every thread count.
+  for (std::int64_t h = 1; h <= fractal::kHashMaxMiB; h = h < 128 ? h + 1 : h * 2) {
+    for (int t = 1; t <= fractal::kThreadsMax; t = t < 16 ? t + 1 : t * 2) {
+      const fractal::MemoryDivision d = fractal::divide_memory(h, t);
+      CHECK_EQ(d.hash_bytes, static_cast<std::uint64_t>(h) * fractal::kMiB);
+      CHECK(d.cache_entries >= fractal::kCacheEntriesMin && d.cache_entries <= fractal::kCacheEntriesMax);
+      CHECK(d.table_bytes >= fractal::kLeastTableBytes);
+      CHECK_EQ(d.table_bytes, d.table_entries * fractal::TranspositionTable::entry_bytes());
+      CHECK_EQ(d.fits, d.total() <= d.hash_bytes);
+      if (d.reserved() + fractal::kLeastTableBytes + fractal::TranspositionTable::entry_bytes() <= d.hash_bytes) {
+        CHECK(d.fits);
+        // The table takes the rest, in whole entries: less than one entry is left over.
+        CHECK(d.hash_bytes - d.total() < fractal::TranspositionTable::entry_bytes());
+      }
+      ++checked;
+    }
+  }
+  // The cache's reserve is above an entry: its record and the entry's own 83 bytes (key, use
+  // mark, 64 codes, three bytes), with room to spare.
+  CHECK(sizeof(fractal::PerBoardRecord) + 128 <= fractal::kEvalEntryReserve);
+  // The table of the report.
+  std::printf("  H MiB  threads  cache/thread  cache MiB  pools MiB  spare MiB  table entries  table MiB  fits\n");
+  for (const std::int64_t h : {64, 256, 1024}) {
+    for (const int t : {1, 4, 16}) {
+      const fractal::MemoryDivision d = fractal::divide_memory(h, t);
+      std::printf("  %5lld  %7d  %12llu  %9.1f  %9.1f  %9.1f  %13llu  %9.1f  %s\n", static_cast<long long>(h), t,
+                  static_cast<unsigned long long>(d.cache_entries), static_cast<double>(d.cache_bytes) / 1048576.0,
+                  static_cast<double>(d.pool_bytes) / 1048576.0, static_cast<double>(d.spare_bytes) / 1048576.0,
+                  static_cast<unsigned long long>(d.table_entries), static_cast<double>(d.table_bytes) / 1048576.0,
+                  d.fits ? "yes" : "no");
+    }
+  }
+  // Three divisions by hand. 64 MiB, one thread: the cache 64 MiB / 8 / 2,048 = 4,096 entries,
+  // 8 MiB; the reserves 8,388,608 + 2,097,152 + 14,628,928 = 25,114,688; the table the rest,
+  // (67,108,864 - 25,114,688) / 40 = 1,049,854 entries. 256 MiB, four threads: 4,096 entries a
+  // thread, the reserves 4 x 25,114,688 = 100,458,752, the table (268,435,456 - 100,458,752) /
+  // 40 = 4,199,417. 64 MiB, four threads: 64 MiB / 8 / 4 / 2,048 = 1,024 entries a thread; the
+  // reserves 4 x (2,097,152 + 2,097,152 + 14,628,928) = 75,292,928 > 64 MiB, so the table takes
+  // its least, 1 MiB / 40 rounded up = 26,215 entries, and it does not fit.
+  {
+    const fractal::MemoryDivision a = fractal::divide_memory(64, 1);
+    CHECK_EQ(a.cache_entries, std::uint64_t{4096});
+    CHECK_EQ(a.reserved(), std::uint64_t{25114688});
+    CHECK_EQ(a.table_entries, std::uint64_t{1049854});
+    CHECK(a.fits);
+    const fractal::MemoryDivision b = fractal::divide_memory(256, 4);
+    CHECK_EQ(b.cache_entries, std::uint64_t{4096});
+    CHECK_EQ(b.reserved(), std::uint64_t{100458752});
+    CHECK_EQ(b.table_entries, std::uint64_t{4199417});
+    CHECK(b.fits);
+    const fractal::MemoryDivision c = fractal::divide_memory(64, 4);
+    CHECK_EQ(c.cache_entries, std::uint64_t{1024});
+    CHECK_EQ(c.reserved(), std::uint64_t{75292928});
+    CHECK_EQ(c.table_entries, std::uint64_t{26215});
+    CHECK(!c.fits);
+  }
+  // The engine builds what the division gives, and builds again when Threads or Hash is set.
+  Engine e;
+  small(e);
+  CHECK_EQ(e.table_entries(), std::size_t{0});
+  // Every thread's evaluator was built with the division's cache: its capacity, thread by thread.
+  int caches = 0;
+  const auto caches_are = [&](std::int64_t h, int t) {
+    const auto want = static_cast<std::size_t>(fractal::divide_memory(h, t).cache_entries);
+    for (int i = 0; i < t; ++i) {
+      CHECK_EQ(e.eval_cache_capacity(i), want);
+      ++caches;
+    }
+    CHECK_EQ(e.eval_cache_capacity(t), std::size_t{0});  // no thread past the last
+  };
+  REQUIRE(!e.prepare());
+  CHECK_EQ(e.table_entries(), static_cast<std::size_t>(fractal::divide_memory(64, 1).table_entries));
+  CHECK(!e.memory_note().has_value());
+  caches_are(64, 1);
+  REQUIRE(!e.set_option("Threads", "4"));
+  REQUIRE(!e.prepare());
+  CHECK_EQ(e.table_entries(), static_cast<std::size_t>(fractal::divide_memory(64, 4).table_entries));
+  CHECK(e.memory_note().has_value());  // 64 MiB cannot hold four threads' reserves
+  caches_are(64, 4);
+  REQUIRE(!e.set_option("Hash", "128"));
+  REQUIRE(!e.prepare());
+  caches_are(128, 4);
+  REQUIRE(!e.set_option("Hash", "256"));
+  REQUIRE(!e.prepare());
+  CHECK_EQ(e.table_entries(), static_cast<std::size_t>(fractal::divide_memory(256, 4).table_entries));
+  CHECK(!e.memory_note().has_value());
+  CHECK_EQ(e.search_options().eval_cache, static_cast<std::size_t>(fractal::divide_memory(256, 4).cache_entries));
+  caches_are(256, 4);
+  CHECK_EQ(caches, 13);
+  CHECK(checked > 1000);
+  std::printf("  %d divisions checked; the engine's table followed Threads and Hash (64/1, 64/4 with its note, 256/4), and %d "
+              "evaluators' caches the division's entries (1,024, 2,048 and 4,096)\n",
+              checked, caches);
+}
+
+TEST(engine_eval_file) {
+  const Watchdog dog("engine_eval_file");
+  const std::filesystem::path dir = std::filesystem::temp_directory_path();
+  const std::filesystem::path file = dir / "fractal-test-engine-net-1.fnet";
+  fractal::save_net_file(file, fractal::test_net(1), fractal::kAllKindsMask, fractal::test_net_provenance(1));
+  Engine e;
+  small(e);
+  const std::uint64_t boot = fractal::net_identity(e.net());
+  CHECK(!e.set_option("evalfile", file.string()));
+  CHECK_EQ(e.eval_file(), file.string());
+  const std::uint64_t loaded = fractal::net_identity(e.net());
+  CHECK(loaded != boot);
+  CHECK_EQ(loaded, fractal::net_identity(fractal::test_net(1)));
+  REQUIRE(!e.set_position(position_of("Very Small")));
+  Collector c;
+  REQUIRE_EQ(run_go(e, c, depth_limit(2)), std::size_t{1});
+  CHECK_EQ(c.ends.back().kind, EndKind::Turn);
+  // A file that is not a net: refused, the net in use kept.
+  const std::filesystem::path junk = dir / "fractal-test-engine-junk.fnet";
+  {
+    std::FILE* f = std::fopen(junk.string().c_str(), "wb");
+    REQUIRE(f != nullptr);
+    std::fputs("not a net", f);
+    std::fclose(f);
+  }
+  CHECK(e.set_option("EvalFile", junk.string()).has_value());
+  CHECK_EQ(fractal::net_identity(e.net()), loaded);
+  CHECK(!e.set_option("EvalFile", ""));
+  CHECK_EQ(fractal::net_identity(e.net()), boot);
+  REQUIRE_EQ(run_go(e, c, depth_limit(2)), std::size_t{1});
+  CHECK_EQ(c.ends.back().kind, EndKind::Turn);
+  std::filesystem::remove(file);
+  std::filesystem::remove(junk);
+  std::printf("  test net 1 read from a file and searched with; a file that is no net refused; the empty value brings back the bootstrap net\n");
+}
+
+TEST(engine_what_the_clock_costs) {
+  const Watchdog dog("engine_what_the_clock_costs");
+  // Figures for scale only (this machine), never compared: a read of the steady clock, and the
+  // longest stretch between two polls in a timed search.
+  constexpr int kReads = 200000;
+  const auto t0 = std::chrono::steady_clock::now();
+  std::int64_t sink = 0;
+  for (int i = 0; i < kReads; ++i) sink += std::chrono::steady_clock::now().time_since_epoch().count() & 1;
+  const auto t1 = std::chrono::steady_clock::now();
+  const auto per_read = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count() / kReads;
+  std::atomic<std::int64_t> last{0};
+  std::atomic<std::int64_t> longest{0};
+  std::atomic<int> reads{0};
+  fractal::EngineSeams seams;
+  seams.clock_us = [&]() -> std::int64_t {
+    const std::int64_t now =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const std::int64_t before = last.exchange(now);
+    if (before != 0 && now - before > longest.load()) longest.store(now - before);
+    reads.fetch_add(1);
+    return now;
+  };
+  Engine e(seams);
+  small(e);
+  REQUIRE(!e.set_position(position_of("Small")));
+  Collector c;
+  GoLimits l;
+  l.movetime = 100000;  // a hard limit, so that every poll reads the clock
+  l.nodes = 2000;
+  REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+  const std::uint64_t nodes = c.ends.back().nodes;
+  CHECK(nodes > 0);
+  CHECK(reads.load() >= static_cast<int>(nodes) - 1);  // a read at every poll, and more
+  const std::int64_t span_us = c.ends.back().time.value_or(0) * 1000;
+  std::printf("  a steady-clock read %lld ns; a timed search of %llu nodes made %d reads in about %lld ms; the longest gap "
+              "between two reads %lld us (sink %lld)\n",
+              static_cast<long long>(per_read), static_cast<unsigned long long>(nodes), reads.load(),
+              static_cast<long long>(span_us / 1000), static_cast<long long>(longest.load()), static_cast<long long>(sink & 0));
+}
+
+TEST(engine_end_kind_of_an_outcome) {
+  const Watchdog dog("engine_end_kind_of_an_outcome");
+  using fractal::Bound;
+  using fractal::SearchResult;
+  // A turn to stand in an outcome: the first move the generator gives at Very Small's start.
+  const GamePosition p = position_of("Very Small");
+  t5d::MoveList moves;
+  t5d::generate_moves(p.turn_start, moves);
+  REQUIRE(!moves.empty());
+  const std::vector<t5d::Move> turn{moves.front()};
+  const auto kind = [](std::optional<std::vector<t5d::Move>> t, SearchResult r, bool stopped) {
+    fractal::SearchOutcome o;
+    o.turn = std::move(t);
+    o.result = r;
+    o.stopped = stopped;
+    return fractal::end_kind_of(o);
+  };
+  const SearchResult loss{fractal::mated_at(0), Bound::Exact, true};
+  const SearchResult loss_upper{fractal::mated_at(0), Bound::Upper, true};
+  const SearchResult stalemate{0, Bound::Exact, true};
+  int compared = 0;
+  const auto check = [&](EndKind got, EndKind want) {
+    CHECK_EQ(got, want);
+    ++compared;
+  };
+  // No turn, the search not cut short.
+  check(kind(std::nullopt, SearchResult{0, Bound::Exact, false}, false), EndKind::NoTurn);   // 0, not proven
+  check(kind(std::nullopt, SearchResult{0, Bound::Lower, true}, false), EndKind::NoTurn);    // 0, proven, not EXACT
+  check(kind(std::nullopt, SearchResult{0, Bound::Upper, true}, false), EndKind::NoTurn);
+  check(kind(std::nullopt, SearchResult{-500, Bound::Exact, false}, false), EndKind::NoTurn);  // unproven negative
+  check(kind(std::nullopt, SearchResult{fractal::mated_at(0), Bound::Exact, false}, false), EndKind::NoTurn);  // a mated score, unproven
+  check(kind(std::nullopt, SearchResult{fractal::mated_at(0), Bound::Lower, true}, false), EndKind::NoTurn);  // LOWER proves no loss
+  check(kind(std::nullopt, loss, false), EndKind::Mated);
+  check(kind(std::nullopt, loss_upper, false), EndKind::Mated);
+  check(kind(std::nullopt, stalemate, false), EndKind::Stalemated);
+  // No turn, the search cut short: never a verdict.
+  check(kind(std::nullopt, SearchResult{0, Bound::Exact, false}, true), EndKind::NoTurn);
+  check(kind(std::nullopt, loss, true), EndKind::NoTurn);
+  check(kind(std::nullopt, stalemate, true), EndKind::NoTurn);
+  // A turn: Turn, whatever the result and the stop.
+  check(kind(turn, SearchResult{0, Bound::Exact, false}, false), EndKind::Turn);
+  check(kind(turn, stalemate, false), EndKind::Turn);
+  check(kind(turn, SearchResult{fractal::mating_at(1), Bound::Exact, true}, false), EndKind::Turn);
+  check(kind(turn, SearchResult{-30, Bound::Lower, false}, true), EndKind::Turn);
+  CHECK_EQ(compared, 16);
+  std::printf("  %d synthetic outcomes classified: Mated and Stalemated only from a proof of a search not cut short, Turn "
+              "whenever a turn is held, NoTurn otherwise\n",
+              compared);
+}
+
+TEST(engine_mover_clock_and_active_timelines) {
+  const Watchdog dog("engine_mover_clock_and_active_timelines");
+  // The node clock (Nodestime 20, MoveOverhead 30): the limits are counts, no clock is read.
+  // `nodes 20000` is only a backstop, so that a go given no time limit ends and fails rather
+  // than waits for stop.
+  std::atomic<int> reads{0};
+  Engine e(throwing_clock(reads));
+  small(e);
+  REQUIRE(!e.set_option("Nodestime", "20"));
+  int compared = 0;
+  // Black to move, three active timelines. btime 400: main 370, soft 9 ms (180 nodes), hard
+  // 74 ms (1,480 nodes).
+  const t5d::GameState black = fractal_test::three_timelines(t5d::Colour::Black);
+  REQUIRE(black.to_move() == t5d::Colour::Black);
+  REQUIRE(!e.set_position(position_of_state(black)));
+  std::uint64_t black_nodes[2] = {0, 0};
+  for (int k = 0; k < 2; ++k) {
+    Collector c;
+    GoLimits l = nodes_limit(20000);
+    l.clocks[1].time = 400;
+    if (k == 1) l.clocks[0].time = 1000000;  // White's clock, far larger, is not the mover's
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(r.nodes <= fractal::ms_to_nodes(74, 20));
+    CHECK(legal_turn(e.position().turn_start, *r.turn));
+    black_nodes[k] = r.nodes;
+    compared += 2;
+  }
+  CHECK_EQ(black_nodes[0], black_nodes[1]);  // the same limits, so the same search
+  ++compared;
+  // White to move with timelines 0, +1 and +2, +2 inactive: two active. T = 0, D = 0, L = 50:
+  // soft = hard = 2 x 50 - 30 = 70 ms, 1,400 nodes (three timelines would give 120 ms and 2,400
+  // nodes, one 20 ms and 400).
+  const t5d::GameState inactive = fractal_test::with_inactive();
+  REQUIRE(inactive.inactive_timelines().size() == 1);
+  REQUIRE(inactive.multiverse().timeline_count() == 3);
+  REQUIRE(!e.set_position(position_of_state(inactive)));
+  std::uint64_t inactive_nodes = 0;
+  {
+    Collector c;
+    GoLimits l = nodes_limit(20000);
+    l.clocks[0].time = 0;
+    l.clocks[0].timeline_delay = 50;
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(r.nodes <= fractal::ms_to_nodes(2 * 50 - 30, 20));
+    CHECK(r.nodes > fractal::ms_to_nodes(1 * 50 - 30, 20));
+    CHECK(r.stopped);
+    CHECK(legal_turn(e.position().turn_start, *r.turn));
+    inactive_nodes = r.nodes;
+    compared += 4;
+  }
+  CHECK_EQ(reads.load(), 0);
+  CHECK_EQ(compared, 9);
+  std::printf("  %d comparisons: Black's clock read for Black (%llu nodes, at most 1,480, with White's clock or without); "
+              "two of three timelines active, the delay giving %llu nodes (at most 1,400, above 400)\n",
+              compared, static_cast<unsigned long long>(black_nodes[0]), static_cast<unsigned long long>(inactive_nodes));
+}
+
+TEST(engine_position_and_go_right_after_the_end_record) {
+  const Watchdog dog("engine_position_and_go_right_after_the_end_record");
+  Engine e;
+  small(e);
+  const GamePosition p = position_of("Very Small");
+  REQUIRE(!e.set_position(p));
+  constexpr int kReps = 200;
+  int gos = 0;
+  int refused = 0;
+  int waited = 0;
+  int answered_in_time = 0;
+  Collector first;   // the gos whose end sink lingers
+  Collector second;  // the gos the reader sends at once
+  std::string first_refusal;
+  for (int k = 0; k < kReps; ++k) {
+    Latch delivered;                    // the end sink holds the record: the reader may answer
+    std::atomic<bool> answered{false};  // the reader's calls have returned
+    std::atomic<bool> saw_waiter{false};
+    EngineSink sink = first.sink();
+    auto end = sink.end;
+    sink.end = [&e, &delivered, &answered, &saw_waiter, end](const EndRecord& r) {
+      end(r);
+      delivered.open();
+      // Linger, as a sink that prints and flushes would, until the reader's call is waiting for
+      // this thread to end, or has returned (refused: the fault this case guards against).
+      const auto until = std::chrono::steady_clock::now() + kBound;
+      while (!answered.load() && std::chrono::steady_clock::now() < until) {
+        if (e.callers_waiting() > 0) {
+          saw_waiter.store(true);
+          break;
+        }
+        std::this_thread::yield();
+      }
+    };
+    REQUIRE(!e.go(nodes_limit(20), sink));
+    ++gos;
+    std::optional<std::string> position_error;
+    std::optional<std::string> go_error;
+    bool in_time = false;
+    // The reader: `position` and `go` on even trials, `go` alone on odd ones, sent the moment
+    // the end record is in the sink's hands.
+    std::thread reader([&]() {
+      in_time = delivered.wait();
+      if (k % 2 == 0) position_error = e.set_position(p);
+      go_error = e.go(nodes_limit(20), second.sink());
+      answered.store(true);
+    });
+    reader.join();
+    if (in_time) ++answered_in_time;
+    if (saw_waiter.load()) ++waited;
+    for (const auto* err : {&position_error, &go_error}) {
+      if (err->has_value()) {
+        ++refused;
+        if (first_refusal.empty()) first_refusal = **err;
+      }
+    }
+    if (!go_error) ++gos;
+    e.wait();
+  }
+  CHECK_EQ(refused, 0);
+  CHECK_EQ(answered_in_time, kReps);
+  CHECK_EQ(waited, kReps);  // every reader's call met the end sink still running, and waited
+  CHECK_EQ(gos, 2 * kReps);
+  CHECK_EQ(first.end_count(), static_cast<std::size_t>(kReps));
+  CHECK_EQ(second.end_count(), static_cast<std::size_t>(kReps));
+  CHECK_EQ(e.live_threads(), 0);
+  CHECK_EQ(e.threads_started(), e.threads_joined());
+  if (!first_refusal.empty()) std::printf("  first refusal: %s\n", first_refusal.c_str());
+  std::printf("  %d trials, an end sink lingering until the reader's call waited for it: %d calls refused, %d gos, %zu end "
+              "records\n",
+              kReps, refused, gos, first.end_count() + second.end_count());
+}
+
+TEST(engine_calls_from_inside_a_sink) {
+  const Watchdog dog("engine_calls_from_inside_a_sink");
+  Engine e;
+  small(e);
+  const GamePosition p = position_of("Very Small");
+  REQUIRE(!e.set_position(p));
+  // Written on the search's thread, read on this one after wait().
+  std::vector<std::optional<std::string>> from_info;
+  std::vector<std::optional<std::string>> from_end;
+  bool thinking_in_end = true;
+  Engine::State state_in_end = Engine::State::Searching;
+  const auto every_call = [&e, &p](std::vector<std::optional<std::string>>& out) {
+    out.push_back(e.go(depth_limit(1), EngineSink{}));
+    out.push_back(e.set_position(p));
+    out.push_back(e.set_option("Hash", "64"));
+    out.push_back(e.new_game());
+    out.push_back(e.prepare());
+    out.push_back(e.wait());
+  };
+  Collector c;
+  EngineSink sink = c.sink();
+  auto info = sink.info;
+  auto end = sink.end;
+  sink.info = [&, info](const InfoRecord& r) {
+    info(r);
+    if (from_info.empty()) every_call(from_info);
+  };
+  sink.end = [&, end](const EndRecord& r) {
+    end(r);
+    thinking_in_end = e.thinking();
+    state_in_end = e.state();
+    every_call(from_end);
+    e.stop();  // allowed anywhere; ignored now
+  };
+  REQUIRE(!e.go(depth_limit(2), sink));
+  REQUIRE(c.wait_ends(1));
+  CHECK(!e.wait());
+  CHECK_EQ(c.end_count(), std::size_t{1});
+  CHECK_EQ(c.ends.back().kind, EndKind::Turn);
+  REQUIRE_EQ(from_info.size(), std::size_t{6});
+  REQUIRE_EQ(from_end.size(), std::size_t{6});
+  int refused = 0;
+  for (const auto* calls : {&from_info, &from_end}) {
+    for (const auto& r : *calls) {
+      CHECK(r.has_value());
+      if (r && r->find("own search thread") != std::string::npos) ++refused;
+    }
+  }
+  CHECK_EQ(refused, 12);
+  CHECK(!thinking_in_end);
+  CHECK_EQ(state_in_end, Engine::State::Idle);
+  // The engine is whole after it: the same position, a go, one end record.
+  Collector again;
+  REQUIRE_EQ(run_go(e, again, depth_limit(1)), std::size_t{1});
+  CHECK_EQ(again.ends.back().kind, EndKind::Turn);
+  CHECK_EQ(e.live_threads(), 0);
+  std::printf("  6 calls from the info sink and 6 from the end sink: %d refused as on the search's own thread (\"%s\"); not "
+              "thinking in the end sink; the engine searched again after\n",
+              refused, from_end.front() ? from_end.front()->c_str() : "");
+}
