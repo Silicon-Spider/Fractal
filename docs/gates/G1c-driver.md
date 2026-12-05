@@ -296,6 +296,56 @@ The second case fails on the code before the change (the outcome 32,000, NONE, u
 - **Not run:** the nightly tier; `fractal-legality --verify` (no copied code changed); g++, MSYS2 and the sanitisers, which CI runs.
 - **`long_search` is slow to exit here:** after its last case passes, the reference's memo is freed at exit, and with this machine short of memory it had not finished after 85 minutes, when it was stopped. It does so without the new long case too (`long_search_nm15` and `long_search_honest` alone were still freeing it after 10 minutes, and were stopped): it is not this change's. The new long case alone, with the driver's, ran in 5 s.
 
+## Two additions for the engine
+
+Made on 5 December 2026 by the session, after the correction above, on the MacBook Air under Apple clang 15.0.0 (clang-1500.1.0.2.5), Release, warnings as errors. The engine object above the search (time, threads and the memory setting; its report is `G1c-engine.md`, in the same pull request) needed two things of the search that only the search can give. Neither shapes a value: with the defaults, and with no stop predicate set, the search is the one before, node for node, and both of CI's checksums are unchanged.
+
+**The table's generation may be its owner's** (`SearchOptions::new_generation`, default on). `Search::run` starts a new generation of its table at each run. The generation is one plain byte of the table, and `tt.hpp` says `new_search()` may not run beside anything else on the same table. With Lazy SMP the threads of one search each run a `Search` over one shared table, so each wrote that byte as the others probed and stored: the thread sanitiser reported the race in the engine's first build. With the option off, `run()` leaves the generation alone, and the table's owner calls `TranspositionTable::new_search()` once, before any thread starts. The engine's first answer was to let the threads enter `run()` one at a time, which advanced the generation once a thread and delayed the first test of the hard limit by every helper's start (its reviews measured 30 to 53 ms against a hard limit of 20 ms with 32 threads). The option is not in the table's tag: it changes which entries a store replaces only through the generation's value, as two runs in a row always did.
+
+**The stop predicate bounds the root's detector retries.** A root whose generator yields nothing asks its detector again with its budgets doubled, up to 40 times (ruling 2 of the base, confirmed on 4 December with the item it left owed: "In timed play the hard limit bounds the root's asking again"). The search now polls `SearchSeams::should_stop` before each retry. Told to stop there, the root asks no more and the search ends as one cut short, with no turn found and nothing proven. The node limit is not polled there: it never stopped a root from finding its turn, and it still does not, so a node-limited search is the same search as before (NE4). What stays owed: a detector call already running is not interrupted and runs to its budget, so the longest wait is one call at the last doubled budget; the budgets' sizing (ruling 9 of 4 December) has to bound it.
+
+**Tests,** section 16 of `tests/test_search_driver.cpp`, two cases:
+
+| Case | What it holds |
+| --- | --- |
+| `driver_a_search_told_not_to_starts_no_new_generation_and_its_owner_does` | Very Small and Small, both nets, a shared table. With the option off the generation stays 0 through a run, the owner's `new_search()` makes it 1, a second run leaves it at 1, and no entry carries a later generation; both runs' values are the reference's. The same search with the option on advances the generation at its run, as before |
+| `driver_the_stop_predicate_bounds_the_roots_detector_retries` | Very Small, a generator budget of one node and a detector budget of one node, one iteration at depth 2. Not stopped, the root asks its detector until the witness comes (more than three times, or the case fails as exercising nothing). Told to stop after j polls, for j from 0 to 5 and below that count: the detector was asked j + 1 times, the search says it was stopped, and it carries no turn, no claim, no mate score and one node. A predicate that always answers no changes no counter and no turn. A node limit of 1 still lets the root ask every time and return its witness, and only then stops |
+
+**Faults planted,** each alone in `src/search.cpp` on the tree as committed, `fractal-tests` rebuilt, the driver's 34 cases and the base's run, the file restored and its SHA-256 checked after each (a scratch script outside the tree):
+
+| Fault | Caught by |
+| --- | --- |
+| The option ignored: `run()` starts a new generation whatever it says | `driver_a_search_told_not_to_starts_no_new_generation_and_its_owner_does` (21 failures) |
+| The option read backwards: a new generation only when it is off | The same case (25), and `driver_each_run_advances_the_tables_generation_and_replaces_the_last_runs_deeper_entries` (150) |
+| The poll before a retry removed | `driver_the_stop_predicate_bounds_the_roots_detector_retries` (22 failures) |
+| The poll kept, the search not marked as cut short | The same case (4) |
+| The node limit polled there with the predicate | The same case (2): with a node limit of 1 the root no longer found its turn |
+
+No other case of the two suites fails on the fifth fault: that a node limit reached at the root still lets the root ask again is held by this case's last part alone.
+
+**Pins and checksums.** None moved. CI's two lines print 10077710911993804378 (`--driver plain`) and 1885327506247645378 (the full driver), "findings: 0". Both inventories were recorded again by their commands for the two cases: `test_search_driver.cpp` 32 to 34 in `fractal-tests.tsv`, and 32 to 34 left out in `fractal-tests-thread.tsv` (the suite starts no thread; ruling 37).
+
+**Checks,** by the session on the tree as committed, under Apple clang 15.0.0 (clang-1500.1.0.2.5) on the MacBook Air:
+
+| Check | What it printed |
+| --- | --- |
+| `cmake --build build/engine` | Built, warnings as errors |
+| The copied suite | "inventory: 29 suites as recorded (t5d-tests.tsv)" |
+| Fractal's suite | "test_search_driver.cpp 34 0 0", "total 294 0 0"; "inventory: 17 suites as recorded (fractal-tests.tsv)" |
+| The thread job's line, without the sanitiser | "test_search_driver.cpp 0 0 34", "total 245 0 49"; "left out test_search_driver.cpp: 34 tests", "left out test_tt.cpp: 15 tests"; "inventory: 17 suites as recorded (fractal-tests-thread.tsv)" |
+| `tools/check_provenance.py` | "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing" |
+| `tools/check_docs.py` | "0 problem(s)" |
+| `tools/copy_check.py` | "194 files of this repository"; "0 match(es) to settle, 3 waived" |
+| `tools/check_search_calls.py` | "4 search sources, 0 findings" |
+| `python -m unittest discover -s tools/tests` | "Ran 35 tests", "OK" |
+| `harness.py verify` | All eight sections "ok" |
+| `harness.py gate --tier commit` | "oracle layer [commit]: ok"; "engine differential: SMOKE TEST - PASSED"; "0 declined" |
+| `fractal-searchcheck`, CI's two lines | `--driver plain` 10077710911993804378, the full driver 1885327506247645378; "findings: 0" each |
+| `fractal-notation --records build/t0db --games 733` | "differences: 0" |
+
+- **Not run:** the nightly tier; `fractal-legality --verify` (no copied code changed); g++, MSYS2 and the sanitisers, which CI runs; the `long_` cases (no long case was added or changed).
+- The session ran the same list on the correction above before committing it (`591c19f`), with the same lines but "total 292 0 0" and "total 245 0 47", and planted the correction's first fault again itself: the three base cases and both driver cases failed, and passed again on the restored file.
+
 ## Review
 
 Three independent reviews read this piece on 4 and 5 December 2026, each in a copy of the tree on the MacBook Air, under Apple clang 15.0.0 (clang-1500.1.0.2.5), Release, warnings as errors: one of soundness; one of the checks and portability; one of the tests, with faults planted afresh. None changed a file in the repository. Every finding was accepted, and each is closed below or in the rulings, but one: a per-case timeout (T12).
@@ -364,7 +414,7 @@ The first delegate also noted, for Fergus: Apple clang is in no CI job, and a ma
 
 ## Rulings needed
 
-Rulings 1 to 15 are the choices the design made, each listed as the design asked. Rulings 16 to 31 are choices made in the building. Rulings 32 to 36 come from the reviews and from the three additions the next pieces need. Ruling 38 comes from the correction to the base's proof typing made after them.
+Rulings 1 to 15 are the choices the design made, each listed as the design asked. Rulings 16 to 31 are choices made in the building. Rulings 32 to 36 come from the reviews and from the three additions the next pieces need. Ruling 38 comes from the correction to the base's proof typing made after them, and rulings 39 and 40 from the two additions for the engine.
 
 1. **PROVEN reads "to at least its depth",** which follows from ruling 3 of the base ("a hit returns the stored bit unchanged") once a hit may be deeper than asked. The alternative keeps the proven bit of a deeper hit only for a mate score. No deeper cut happened in any search from a cleared table, so the restatement changed no claim the tests saw; with a table kept across searches (16 deeper cuts in the case built for them) the claims held at the entry's depth. **Recommended:** confirm.
 2. **The table trusts the 64-bit key for a cut.** A false hit needs two positions with one key in one slot, about 5 x 10^-20 a probe, and it could carry a mate. The alternative is a second, independent check on entries that hold a mate score. Where exactness is free the key is not trusted alone: the hint is recognised by position. **Recommended:** confirm, and look again when Lazy SMP multiplies the probes.
@@ -405,3 +455,5 @@ Rulings 1 to 15 are the choices the design made, each listed as the design asked
 37. **The thread-sanitiser job leaves out the single-thread search suites added after the base** (`test_search_driver.cpp` and `test_tt.cpp`, 45 cases), by `run_tests.py --skip-suite`, held to `tools/inventory/fractal-tests-thread.tsv`, which records each as 0 passed and all skipped. **Decided by a delegate** on 5 December 2026, for Fergus to confirm or reverse. With them the job was estimated at about 70 minutes against its cap of 60. Both run on one thread, where that sanitiser has no race to find, and both run under address and undefined behaviour on both kernel paths. Nothing that ran under the thread sanitiser was taken out and the cap is unchanged. A later suite is left out only if it starts no thread; the Lazy SMP suite never is (NM17; `G1b.md` rulings 11 and 12). The alternatives: (a) raise the cap and run everything, over an hour a push and more with each piece; (b) run there only the suites that start threads (`test_pool.cpp`, `test_legality.cpp`, `test_inline_vector.cpp`, later Lazy SMP) and the copied suite, which takes out the evaluation suites and the base search that run there today and belongs with ruling 3 of `G1b-sanitisers-symmetries.md`; (c) two thread jobs. The address and undefined-behaviour job is unchanged; past 45 minutes it is split by kernel path, nothing left out. **Recommended:** confirm, and rule on (b) with G1b's ruling 3.
 
 38. **A node keeps the proven half of an exact mate claim** ("A correction to the base's proof typing", above). Where the window types a node's bound EXACT and the exact claim is not proven, a mating score whose best turn is proven worth at least it is kept as LOWER and proven, and a mated score of a node that skipped nothing, every turn of which is proven worth at most its value, as UPPER and proven; every other unproven mate score is still clamped to ±32,000 with no bound. It is ruling 21 of the base applied at the node that found the mate, claims nothing the header's rules did not already prove, applies in every mode, `plain()` included, and moved no pin and no checksum CI holds. The alternative leaves the base as it was: such a win is reported one iteration later, at a depth where every sibling of the mating turn happens to be proven at most, or not at all when the node limit or the clock stops the search first, and the protocol prints no mate meanwhile; the driver's early end does not fire. **Recommended:** confirm.
+39. **The table's generation may be its owner's** ("Two additions for the engine", above). `SearchOptions::new_generation`, on by default, says whether `run()` starts a new generation of its table; the engine turns it off for the threads of one search and starts the generation itself, once, before any thread runs. The alternatives: an atomic generation in the table, which removes the race and still moves the generation once a thread a search; or the engine's first answer, threads entering `run()` one at a time, which delayed the hard limit's first test by every helper's start. **Recommended:** accept.
+40. **The stop predicate is polled before each of the root's detector retries, and the node limit is not.** It closes, for the retries, the item ruling 2 of the base left owed ("In timed play the hard limit bounds the root's asking again"); a search stopped there ends cut short with no turn, and the protocol then answers as it does for any search that found none. A detector call already running is not interrupted. The alternatives: poll the node limit there too, which would let a node-limited search return no turn where one exists and change node-limited results; or pass the detector a stop of its own, which is a change to copied code. **Recommended:** accept, and bound the running call by the budgets' sizing (ruling 9 of 4 December).

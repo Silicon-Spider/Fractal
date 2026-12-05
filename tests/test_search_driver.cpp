@@ -55,6 +55,10 @@
 //     mate in one beside optional boards proven at depths 3 and 4, deepening and not; and a root
 //     whose win is proven only as LOWER (built with the seams) is a complete iteration whose
 //     outcome carries the mating turn and line, deepening ends there, and the table holds it.
+// 16. For the engine above the search (docs/gates/G1c-driver.md, "Two additions for the engine"):
+//     a search told not to (SearchOptions::new_generation off) starts no new generation of its
+//     table, and its owner does; the stop predicate is polled before each of the root's detector
+//     retries, and a search stopped there ends cut short with no turn.
 
 #include <algorithm>
 #include <cstddef>
@@ -2090,4 +2094,112 @@ TEST(driver_proof_typing_a_root_that_proves_its_win_as_lower_ends_deepening_ther
     }
   }
   std::printf("  a root whose win is proven as lower: 4 searches, each ended at depth 2 with the mate; %zu claims held\n", tally.claims);
+}
+
+// ==== 16. The table's generation left to its owner, and the stop predicate at the root's retries ===============
+
+TEST(driver_a_search_told_not_to_starts_no_new_generation_and_its_owner_does) {
+  // The threads of one search share one table, whose generation is a plain byte: with
+  // new_generation off, run() leaves it alone and the table's owner advances it. The search is
+  // otherwise the same search: its value is the reference's.
+  std::size_t runs = 0;
+  for (const char* v : {"Very Small", "Small"}) {
+    const GameState s = start_of(v);
+    for (int net = 0; net < 2; ++net) {
+      const std::string where = std::string(v) + ", " + net_name(net);
+      auto table = std::make_shared<TranspositionTable>(kSmallTable);
+      SearchOptions o = driver_options(false);
+      o.new_generation = false;
+      std::vector<NodeLog> log;
+      Search search(net_of(net), o, logging({}, &log), table);
+      CHECK_EQ(int{table->generation()}, 0);
+      const DriverRun first = run_on(search, s, 2, log);
+      CHECK_EQ(int{table->generation()}, 0);
+      table->new_search();  // the owner, between two searches
+      CHECK_EQ(int{table->generation()}, 1);
+      const DriverRun second = run_on(search, s, 2, log);
+      CHECK_EQ(int{table->generation()}, 1);
+      for (const auto& [key, e] : second.entries) {
+        if (e.generation > 1) fail(where + ": an entry of a generation the owner never started");
+      }
+      CHECK_EQ(first.out.result.value, reference(net).value(s, 2, 0));
+      CHECK_EQ(second.out.result.value, reference(net).value(s, 2, 0));
+      // The same search with the switch on advances it at each run, as every other case holds.
+      SearchOptions on = driver_options(false);
+      auto other = std::make_shared<TranspositionTable>(kSmallTable);
+      std::vector<NodeLog> log2;
+      Search usual(net_of(net), on, logging({}, &log2), other);
+      (void)run_on(usual, s, 2, log2);
+      CHECK_EQ(int{other->generation()}, 1);
+      runs += 2;
+    }
+  }
+  std::printf("  no new generation: %zu runs left their table's generation to its owner\n", runs);
+  CHECK(runs > 0);
+}
+
+TEST(driver_the_stop_predicate_bounds_the_roots_detector_retries) {
+  // A root whose generator stops having yielded nothing asks its detector again, the budgets
+  // doubled each time, until a turn comes (the budget rule). The stop predicate is polled
+  // before each retry: told to stop after j polls, the root has asked j + 1 times, the search
+  // ends cut short with no turn, and nothing is proven. Not told to stop, it asks until the
+  // witness comes, as the base does.
+  const GameState s = start_of("Very Small");
+  SearchOptions o = driver_options(true);
+  o.generator_nodes = 1;
+  o.detector_nodes = 1;
+  o.deepen = false;
+  std::vector<NodeLog> none;
+  Search free_search(boot(), o, logging({}, &none));
+  const fractal::SearchOutcome free_run = free_search.run(s, 2);
+  REQUIRE(free_run.turn.has_value());
+  CHECK(free_run.turn_from == fractal::RootTurn::Witness);
+  // The root's own calls: one, and one more for every retry (the nodes below its witness ask
+  // their own detectors once each). More than three, or the case exercises nothing.
+  std::uint64_t below = 0;
+  for (const NodeLog& n : none) {
+    if (n.rep.ply > 0 && n.rep.detector) ++below;
+  }
+  REQUIRE(free_run.counters.detector_calls > below + 3);
+  const std::uint64_t asked = free_run.counters.detector_calls - below;
+  std::size_t stopped_runs = 0;
+  for (std::uint64_t j = 0; j + 1 < asked && j < 6; ++j) {
+    std::uint64_t polls = 0;
+    fractal::SearchSeams seams;
+    seams.should_stop = [&polls, j]() { return polls++ >= j; };
+    Search search(boot(), o, seams);
+    const fractal::SearchOutcome out = search.run(s, 2);
+    const std::string where = "told to stop after " + std::to_string(j) + " polls";
+    if (out.counters.detector_calls != j + 1) fail(where + ": the detector was asked " + std::to_string(out.counters.detector_calls) + " times");
+    if (!out.stopped) fail(where + ": the search does not say it was stopped");
+    if (out.turn.has_value()) fail(where + ": a turn, though the detector never gave one");
+    if (out.turn_from != fractal::RootTurn::None) fail(where + ": a turn's source without a turn");
+    if (out.result.proven || out.result.bound != Bound::None) fail(where + ": a claim from a search that found nothing");
+    if (fractal::is_mate_score(out.result.value)) fail(where + ": a mate score");
+    if (out.counters.nodes != 1) fail(where + ": a node below a root that found no turn");
+    ++stopped_runs;
+  }
+  // A predicate that never says stop changes nothing.
+  fractal::SearchSeams never;
+  std::uint64_t calls = 0;
+  never.should_stop = [&calls]() { ++calls; return false; };
+  Search same(boot(), o, never);
+  const fractal::SearchOutcome out = same.run(s, 2);
+  CHECK(out.counters == free_run.counters);
+  CHECK(out.turn == free_run.turn);
+  CHECK(calls >= asked - 1);  // the retries' polls, and those of the nodes below the witness
+  // The node limit is not polled there: reached at the root, it still lets the root ask until
+  // its turn comes (a root always has a legal turn when one exists), and only then stops.
+  SearchOptions limited = o;
+  limited.node_limit = 1;
+  Search bounded(boot(), limited);
+  const fractal::SearchOutcome one = bounded.run(s, 2);
+  CHECK_EQ(one.counters.detector_calls, asked);
+  CHECK(one.stopped);
+  REQUIRE(one.turn.has_value());
+  CHECK(one.turn == free_run.turn);
+  CHECK(one.turn_from == fractal::RootTurn::Witness);
+  std::printf("  the root's retries: the root asked its detector %llu times unstopped; %zu searches stopped after 0 to %zu polls\n",
+              static_cast<unsigned long long>(asked), stopped_runs, stopped_runs - 1);
+  CHECK(stopped_runs >= 2);
 }

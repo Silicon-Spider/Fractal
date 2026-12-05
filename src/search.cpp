@@ -569,7 +569,10 @@ SearchOutcome Search::run(const GameState& root, int depth) {
   root_witness_.reset();
   root_hint_.reset();
   root_record_.reset();
-  if (table_) table_->new_search();
+  // A new generation of the table, unless the search was told that its table's owner starts
+  // it (SearchOptions::new_generation): the generation is one plain byte, and no thread may
+  // write it while another uses the table (tt.hpp).
+  if (table_ && options_.new_generation) table_->new_search();
 
   // The last complete iteration.
   struct Complete {
@@ -1045,6 +1048,12 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     for (int again = 0; ply == 0 && again < kRootDetectorRetries && mr.verdict == t5d::Outcome::Unknown &&
                         (rep.detector_stop == BudgetStop::Nodes || rep.detector_stop == BudgetStop::Positions);
          ++again) {
+      // The stop predicate bounds the retries (in timed play the hard limit must: G1c's ruling
+      // 2). A search told to stop asks no more and ends as one cut short, with no turn found.
+      if (seams_.should_stop && seams_.should_stop()) {
+        aborted_ = true;
+        break;
+      }
       detector_nodes = saturating_add(detector_nodes, std::max<std::uint64_t>(detector_nodes, 1));
       detector_stored = detector_stored > std::numeric_limits<std::size_t>::max() / 2 ? std::numeric_limits<std::size_t>::max()
                                                                                        : detector_stored + std::max<std::size_t>(detector_stored, 1);
