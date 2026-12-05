@@ -421,6 +421,12 @@ By the session, on 5 December 2026. The piece's three commits in the worktree (`
 
 - **Not run:** the nightly tier; `fractal-legality --verify` (no copied code changed); g++, MSYS2 and the address and undefined-behaviour sanitisers, which CI runs; the whole suite under ThreadSanitizer.
 
+**Changed since, with step 10's self-play piece** (6 December 2026; `G1c-selfplay.md`, "The reviews"). That piece's verifications ran the whole test program under load and beside a second copy of itself, and four cases of this piece could fail at random there. No assertion was removed.
+
+- **`protocol_mate_scores`:** the session whose two info lines are compared whole has a clock that never moves (`still_clock()`), since their time and nps came from the real clock.
+- **`protocol_bench_engine`, `protocol_bench_follows_evalfile` and `protocol_eval_moved_stack_map`:** each writes its net in a directory of the test's own (`tests/own_dir.hpp`), and `saved_net` takes the directory. `protocol_bench_engine` failed when another test program removed the net of the same name.
+- **The faults these cases exist to catch still fail them** (`G1c-selfplay.md`, faults W1 to W4: the bench's Hash, the bench ignoring EvalFile, countclass printing the stack, EvalFile read and the bootstrap kept).
+
 ## Delegate decisions
 
 Fergus's instruction of 4 December 2026 ("continue with using a fable agent to answer questions you would normally ask me and when updating the spec doc") puts to a delegated agent each question the session would have asked him; the first, third and fourth delegates' decisions are in `G1c-driver.md`, "Delegate decisions". For this piece the second delegate decided four things about 5DUCI beyond the draft, on 4 December 2026, before the piece was built. It changed no file and opened no other engine's file. Each decision is Fergus's to confirm or reverse.

@@ -30,6 +30,8 @@
 
 #include "fractal/net_file.hpp"
 #include "t5d/pool.hpp"
+#include "t5d/search.hpp"
+#include "t5d/state.hpp"
 #include "t5d/types.hpp"
 
 namespace fractal {
@@ -118,6 +120,29 @@ MemoryDivision divide_memory(std::int64_t hash_mib, int threads) noexcept {
 
 // ==== One go ========================================================================
 
+void note_root_search(RootDetectorRecord& record, bool asked, std::uint64_t calls, BudgetStop stop) noexcept {
+  record.last_asked = asked;
+  record.last_calls = calls;
+  record.last_stop = asked ? stop : BudgetStop::None;
+  if (asked) {
+    ++record.roots;
+    if (calls > 1) ++record.roots_again;
+    record.calls_most = std::max(record.calls_most, calls);
+  }
+}
+
+namespace {
+
+// The main thread's root searches (header comment, "The root's detector in the end record"):
+// the root's state, the calls made on it since the last root report, and the record.
+struct RootWatch {
+  const t5d::GameState* root = nullptr;
+  std::uint64_t calls = 0;
+  RootDetectorRecord record;
+};
+
+}  // namespace
+
 struct Engine::Run {
   GoLimits limits;
   EngineSink sink;
@@ -146,6 +171,8 @@ struct Engine::Run {
   std::atomic<std::uint64_t> helper_polled{0};
   std::vector<std::uint64_t> helper_nodes;   // each helper's count, written before its join
   std::vector<char> helper_failed;
+  // The main thread's root searches (header comment, "The root's detector in the end record").
+  RootWatch root_watch;
 };
 
 namespace {
@@ -158,6 +185,36 @@ struct SearchThreadMark {
   ~SearchThreadMark() { tl_search_engine = nullptr; }
   SearchThreadMark(const SearchThreadMark&) = delete;
   SearchThreadMark& operator=(const SearchThreadMark&) = delete;
+};
+
+// The run whose main thread this is, while its search runs (header comment, "The root's
+// detector in the end record"): set by Engine::search on the main search thread only.
+thread_local RootWatch* tl_root_watch = nullptr;
+
+// The main thread's detector: counts a call made on the root's own state, then asks the rules
+// engine's detector with the budget the search gave.
+t5d::MateResult watched_detect_mate(const t5d::GameState& s, t5d::Detector detector, const t5d::SearchBudget& budget) {
+  RootWatch* w = tl_root_watch;
+  if (w != nullptr && &s == w->root) ++w->calls;
+  return t5d::detect_mate(s, detector, budget);
+}
+
+// The main thread's report of each node: at the root, one root search ends.
+void note_node(const NodeReport& rep) {
+  RootWatch* w = tl_root_watch;
+  if (w == nullptr || rep.ply != 0) return;
+  note_root_search(w->record, rep.detector, w->calls, rep.detector_stop);
+  w->calls = 0;
+}
+
+struct RootRunMark {
+  RootRunMark(RootWatch* watch, const t5d::GameState* root) noexcept {
+    watch->root = root;
+    tl_root_watch = watch;
+  }
+  ~RootRunMark() { tl_root_watch = nullptr; }
+  RootRunMark(const RootRunMark&) = delete;
+  RootRunMark& operator=(const RootRunMark&) = delete;
 };
 
 std::string refused_on_search_thread(const char* what) {
@@ -242,6 +299,7 @@ SearchOptions Engine::search_options() const {
   const MemoryDivision d = division();
   o.eval_cache = static_cast<std::size_t>(d.cache_entries);
   o.table_entries = static_cast<std::size_t>(d.table_entries);
+  o.root_detector_retries = retries_;
   // A test seam (EngineSeams::search_options), unset in play.
   if (seams_.search_options) seams_.search_options(o);
   // The engine owns the table's generation (header comment, "The threads"), whatever the seam did.
@@ -307,6 +365,18 @@ std::optional<std::string> Engine::set_option(std::string_view name, std::string
   return "setoption: no option named '" + std::string(name) + "'";
 }
 
+std::optional<std::string> Engine::set_root_detector_retries(int retries) {
+  if (on_search_thread()) return refused_on_search_thread("root detector retries");
+  std::lock_guard<std::mutex> j(join_m_);
+  if (auto e = settle("root detector retries")) return e;
+  if (retries < 0 || retries > kMaxRootDetectorRetries) {
+    return "root detector retries: " + std::to_string(retries) + " is out of range 0 .. " + std::to_string(kMaxRootDetectorRetries);
+  }
+  if (retries != retries_) dirty_ = true;
+  retries_ = retries;
+  return std::nullopt;
+}
+
 std::optional<std::string> Engine::build() {
   if (!dirty_) return std::nullopt;
   searches_.clear();
@@ -318,7 +388,12 @@ std::optional<std::string> Engine::build() {
     for (int i = 0; i < d.threads; ++i) {
       SearchSeams s;
       s.should_stop = [this, i]() { return poll(i); };
-      if (i == 0) s.on_iteration = [this](const IterationReport& it) { on_iteration(it); };
+      if (i == 0) {
+        s.on_iteration = [this](const IterationReport& it) { on_iteration(it); };
+        // The root searches, seen for the end record (header comment): the main thread only.
+        s.on_node = [](const NodeReport& rep) { note_node(rep); };
+        s.detect_mate = &watched_detect_mate;
+      }
       searches_.push_back(std::make_unique<Search>(*net_, o, std::move(s), table_));
     }
   } catch (const std::exception& e) {
@@ -579,6 +654,7 @@ EndRecord Engine::search(Run& run) {
   SearchOutcome out;
   {
     const t5d::GameState root(position_.turn_start);  // the main thread's own copy
+    const RootRunMark mark(&run.root_watch, &root);
     Search& s = *searches_.front();
     s.set_node_limit(run.exact_limit);
     out = s.run(root, run.depth);
@@ -596,6 +672,8 @@ EndRecord Engine::search(Run& run) {
   end.stopped = out.stopped;
   end.turn_from = out.turn_from;
   end.line = out.line;
+  end.counters = out.counters;
+  end.root_detector = run.root_watch.record;
   end.thread_nodes.reserve(static_cast<std::size_t>(run.threads));
   end.thread_nodes.push_back(out.counters.nodes);
   end.nodes = out.counters.nodes;

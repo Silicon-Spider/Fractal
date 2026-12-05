@@ -328,7 +328,9 @@ target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 # test_timeman holds the time manager's limits to hand-computed cases (spec 6, NA7); test_engine
 # the engine object - its options, its one end record a go, its limits and NE4's determinism -
 # and the memory division (G1b.md ruling 11); test_threads Lazy SMP (NA8), the suite the
-# thread-sanitiser job is for (NM17). test_engine and test_threads start threads.
+# thread-sanitiser job is for (NM17). test_selfplay holds NM16's self-play tool (its library,
+# tools/bench/selfplay.cpp) to its definitions. test_engine, test_threads and test_selfplay start
+# threads.
 # A second runner, so the copied suite stays exactly
 # the copied suite. test_net_file replaces the program's global operator new and delete with
 # malloc and free, to watch allocations (its header comment).
@@ -354,6 +356,7 @@ add_executable(fractal-tests
   tests/test_relations.cpp
   tests/test_search_base.cpp
   tests/test_search_driver.cpp
+  tests/test_selfplay.cpp
   tests/test_small_words.cpp
   tests/test_symmetry.cpp
   tests/test_threads.cpp
@@ -364,7 +367,9 @@ add_executable(fractal-tests
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
 # test_legality runs generators on threads of their own (a search's tables are kept per thread).
 find_package(Threads REQUIRED)
-target_link_libraries(fractal-tests PRIVATE fractal_core t5d_core t5d_tools Threads::Threads)
+target_link_libraries(fractal-tests PRIVATE fractal_selfplay fractal_core t5d_core t5d_tools Threads::Threads)
+# test_selfplay reads the repository's split of t0database (data/splits) and its set-up table.
+target_compile_definitions(fractal-tests PRIVATE "FRACTAL_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 
 # ---- Fractal's Phase 0 tools (new code, not copied) ---------------------------------
 
@@ -409,6 +414,15 @@ target_link_libraries(fractal-searchcheck PRIVATE fractal_core t5d_core)
 add_executable(fractal-notation tools/bench/fractal_notation.cpp)
 target_link_libraries(fractal-notation PRIVATE fractal_core t5d_core)
 
+# NM16 (spec 12.1; 9.2, ND13): the self-play games, their cap, their ends and their checksums.
+# The logic and the program's run are a library (tools/bench/selfplay.cpp, selfplay_run.cpp) that
+# Fractal's suite links too (tests/test_selfplay.cpp); the program is its main.
+add_library(fractal_selfplay STATIC tools/bench/selfplay.cpp tools/bench/selfplay_run.cpp)
+target_include_directories(fractal_selfplay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
+target_link_libraries(fractal_selfplay PUBLIC fractal_core t5d_core)
+add_executable(fractal-selfplay tools/bench/fractal_selfplay.cpp)
+target_link_libraries(fractal-selfplay PRIVATE fractal_selfplay fractal_core t5d_core)
+
 # ---- MinGW: no dependence on the toolchain's runtime DLLs ---------------------------
 #
 # With MSYS2's MinGW-w64 g++, libstdc++, libgcc and winpthreads are DLLs of the
@@ -416,7 +430,7 @@ target_link_libraries(fractal-notation PRIVATE fractal_core t5d_core)
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation)
+  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation fractal-selfplay)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()

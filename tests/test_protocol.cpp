@@ -42,7 +42,8 @@
 // 13. protocol_info_lines_and_pv: every info line read by the reader, every pv replayed legally,
 //     every bestmove legal.
 // 14. protocol_mate_scores: `score mate 1` on a mate in one; `score mate 0` then `nobestmove` on a
-//     mated root; `score cp 0` then `nobestmove` on a stalemate.
+//     mated root (its two info lines equal whole, under a clock that never moves); `score cp 0`
+//     then `nobestmove` on a stalemate.
 // 15. protocol_mid_turn: the reason, then `nobestmove`; under `infinite`, only at stop.
 // 16. protocol_scripted_game: twenty turns against itself through the text alone.
 // 17. protocol_go_after_bestmove: a `go` (and a `position`) sent while the end mark is still being
@@ -109,6 +110,7 @@
 #include "fractal/protocol.hpp"
 #include "fractal/search.hpp"
 #include "fractal/tt.hpp"
+#include "own_dir.hpp"
 #include "t5d/state.hpp"
 #include "t5d/types.hpp"
 #include "test_framework.hpp"
@@ -402,6 +404,14 @@ fractal::EngineSeams throwing_clock(std::atomic<int>& reads) {
     reads.fetch_add(1);
     throw std::runtime_error("the clock was read");
   };
+  return s;
+}
+
+/// A clock seam that never moves: every read gives 0, so that an info line's time and nps are the
+/// same on every run, however loaded the machine (a case that compares such lines whole uses it).
+fractal::EngineSeams still_clock() {
+  fractal::EngineSeams s;
+  s.clock_us = []() -> std::int64_t { return 0; };
   return s;
 }
 
@@ -1029,8 +1039,9 @@ TEST(protocol_mate_scores) {
   REQUIRE(turn.has_value());
   t5d::GameState after(root);
   CHECK(legal_turn(root, *turn, &after));
-  // Mated root: `score mate 0`, then nobestmove.
-  Session m;
+  // Mated root: `score mate 0`, then nobestmove. Its two info lines are compared whole, time and
+  // nps among them, so its clock never moves.
+  Session m(still_clock());
   m.send("position " + args_of_state(fractal_test::hand_built_checkmate()));
   REQUIRE_EQ(m.count("info string"), std::size_t{0});
   // The iteration's line, the line before the end mark, the end mark.
@@ -1635,8 +1646,10 @@ std::string signature_line(const std::string& text) {
   return text.substr(at, text.find('\n', at) - at);
 }
 
-std::filesystem::path saved_net(const fractal::Net& net, const char* name) {
-  const std::filesystem::path file = std::filesystem::temp_directory_path() / name;
+// `net` saved as a file named `name` in `dir`, a directory of the case's own (tests/own_dir.hpp),
+// so that no other test program running at the same time writes or removes it.
+std::filesystem::path saved_net(const fractal_test::OwnDir& dir, const fractal::Net& net, const char* name) {
+  const std::filesystem::path file = dir.path() / name;
   fractal::save_net_file(file, net, fractal::kAllKindsMask, fractal::test_net_provenance(1));
   return file;
 }
@@ -1648,7 +1661,8 @@ TEST(protocol_bench_engine) {
   // Ruling 19: bench's own engine has one thread and Hash 64 MiB (the least), the loop's EvalFile,
   // and none of the loop's other options. Held by the seam that sees the bench's engine, on a
   // default loop and on a loop whose options all differ.
-  const std::filesystem::path file = saved_net(fractal::test_net(1), "fractal-test-protocol-bench-net-1.fnet");
+  const fractal_test::OwnDir own("fractal-test-protocol-bench-engine");
+  const std::filesystem::path file = saved_net(own, fractal::test_net(1), "fractal-test-protocol-bench-net-1.fnet");
   struct Seen {
     int threads = 0;
     std::int64_t hash = 0;
@@ -1692,7 +1706,8 @@ TEST(protocol_bench_engine) {
 TEST(protocol_bench_follows_evalfile) {
   const Watchdog dog("protocol_bench_follows_evalfile");
   // Another net, another signature: bench searches with the loop's net.
-  const std::filesystem::path file = saved_net(fractal::test_net(1), "fractal-test-protocol-bench-net-2.fnet");
+  const fractal_test::OwnDir own("fractal-test-protocol-bench-evalfile");
+  const std::filesystem::path file = saved_net(own, fractal::test_net(1), "fractal-test-protocol-bench-net-2.fnet");
   std::ostringstream a;
   {
     Protocol p(a);
@@ -1735,7 +1750,8 @@ TEST(protocol_eval_moved_stack_map) {
   fractal::Net net = fractal::test_net(1);
   net.edit().stack_map = {2, 0, 4, 1, 3};
   REQUIRE(net.validate().empty());
-  const std::filesystem::path file = saved_net(net, "fractal-test-protocol-moved-stacks.fnet");
+  const fractal_test::OwnDir own("fractal-test-protocol-moved-stacks");
+  const std::filesystem::path file = saved_net(own, net, "fractal-test-protocol-moved-stacks.fnet");
   Session s;
   s.send("setoption name EvalFile value " + file.string());
   std::filesystem::remove(file);

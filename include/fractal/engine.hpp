@@ -81,6 +81,31 @@
 //    limit, which never ends them: there nothing but the forty doublings and stop() bounds them.
 // No clock is read for the retries on the node clock; the node clock's soft limit is compared
 // after an iteration only, so it does not end them either.
+// HOW MANY RETRIES (SearchOptions::root_detector_retries, 0 to kMaxRootDetectorRetries) is the
+// engine's setting set_root_detector_retries, kMaxRootDetectorRetries (40) by default, the
+// search's own default. No 5DUCI command reaches it: set_option knows no such name, so the
+// program `fractal` always searches with 40. NM16's self-play tool (tools/bench/selfplay.hpp)
+// sets it lower. It is refused out of range and while a search runs, as set_option is, and a
+// change rebuilds the table and the searches at the next prepare(), as Threads and Hash do (the
+// value is in the table's tag). With r retries a root that one thread searches under a node limit
+// and nothing stops asks its detector at most r + 1 times; if the last call is stopped by its
+// budget, the go ends NoTurn, not marked stopped, with the reason "no legal turn was found, and
+// none was proven absent".
+//
+// THE ROOT'S DETECTOR IN THE END RECORD (EndRecord::root_detector). The end record carries the
+// main thread's search counters (EndRecord::counters, SearchOutcome::counters) and, because the
+// counters sum the detector's calls over every node, what the main thread's ROOTS did with their
+// detector: a root search is one entry of the root (each iteration of the deepening, each
+// aspiration re-search). The engine sees each root search through two of the search's seams on
+// the main thread alone: the node report of the root (SearchSeams::on_node at ply 0), and every
+// detector call, through SearchSeams::detect_mate, which the engine points at a function that
+// counts the calls made on the root's own state (the object the main thread hands Search::run,
+// the only state at ply 0) and then calls t5d::detect_mate with the same three arguments, the
+// budget given. Between two root reports the calls on the root's state are that root search's
+// calls. Recorded: the root searches that asked their detector, those that asked it more than
+// once, the most calls one made, and of the LAST root search (the one whose report came last):
+// whether it asked, how many calls it made and what stopped the last call (BudgetStop::None:
+// the detector answered). Nothing is changed in what the search does or counts.
 //
 // With `infinite`, or with no limit at all, the clock limits are not computed and the end
 // record waits for stop(), even when the search ended by itself (a proven result, the depth
@@ -289,6 +314,30 @@ enum class EndKind : std::uint8_t { Turn = 0, Mated, Stalemated, NoTurn, MidTurn
 
 const char* end_kind_name(EndKind k) noexcept;
 
+/// What the main thread's root searches did with their detector (header comment, "The root's
+/// detector in the end record"). All zero when no search ran.
+struct RootDetectorRecord {
+  /// Root searches that asked their detector, and those of them that asked it more than once.
+  std::uint64_t roots = 0;
+  std::uint64_t roots_again = 0;
+  /// The most calls one root search made.
+  std::uint64_t calls_most = 0;
+  /// The last root search: whether it asked, its calls, and what stopped its last call
+  /// (BudgetStop::None: the detector answered, or it was not asked).
+  bool last_asked = false;
+  std::uint64_t last_calls = 0;
+  BudgetStop last_stop = BudgetStop::None;
+
+  friend bool operator==(const RootDetectorRecord&, const RootDetectorRecord&) noexcept = default;
+};
+
+/// One root search ended (header comment, "The root's detector in the end record"): whether it
+/// asked its detector, the calls made on the root's state since the last root search ended, and
+/// what stopped its last call. It becomes the LAST root search; when it asked, it counts among
+/// the roots that asked, among those that asked again when it made more than one call, and in
+/// the most calls one made. Pure; the engine calls it from the main thread's root report.
+void note_root_search(RootDetectorRecord& record, bool asked, std::uint64_t calls, BudgetStop stop) noexcept;
+
 /// The end of one go (header comment, "The end record").
 struct EndRecord {
   EndKind kind = EndKind::Failed;
@@ -314,6 +363,10 @@ struct EndRecord {
   int threads = 1;
   /// Helpers whose search threw (the main thread's answer stands).
   int helper_failures = 0;
+  /// The main thread's search counters (SearchOutcome::counters; zero for MidTurn and Failed).
+  SearchCounters counters;
+  /// The main thread's root searches and their detector (header comment).
+  RootDetectorRecord root_detector;
 };
 
 /// Where the engine's records go (header comment, "The end record").
@@ -374,6 +427,11 @@ class Engine {
   /// When Hash cannot hold the division for the threads, what the engine does about it (the
   /// table takes its least); else nothing.
   std::optional<std::string> memory_note() const;
+  /// How often a root asks its detector again (header comment, "How many retries"): 0 to
+  /// kMaxRootDetectorRetries; nothing, or why it was refused (out of range, a search running,
+  /// a sink). No 5DUCI command reaches it.
+  std::optional<std::string> set_root_detector_retries(int retries);
+  int root_detector_retries() const noexcept { return retries_; }
 
   /// Builds the net's searches, the table and the threads' evaluators if an option changed
   /// since the last build: nothing, or why it could not (the next go then ends Failed).
@@ -452,6 +510,7 @@ class Engine {
   std::int64_t move_overhead_ = kMoveOverheadDefault;
   std::int64_t nodestime_ = kNodestimeDefault;
   std::string eval_file_;
+  int retries_ = kMaxRootDetectorRetries;
   // What they build.
   std::unique_ptr<Net> net_;
   bool dirty_ = true;

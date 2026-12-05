@@ -42,6 +42,12 @@
 //     is started, none searches, the counts are 0 and no failure; the engine searches after.
 //     A helper that finds stop() called at its own start does not search either.
 //
+// Cases 10 to 13 hold what a helper did, and whether a helper gets to search, or to poll, before
+// the main thread ends the go is thread timing's choice (a helper that starts after the run has
+// halted does not search: engine.cpp, Engine::helper). Each of them repeats its go, at most 20
+// times, until the helpers took part, and then requires what it holds of them; what it holds of
+// every go is checked on every try. A fault in what they guard fails all 20 tries.
+//
 // Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
 
 #include <algorithm>
@@ -371,29 +377,50 @@ TEST(threads_node_counts_are_the_sum) {
   const Watchdog dog("threads_node_counts_are_the_sum");
   int compared = 0;
   for (const int t : {1, 2, 4}) {
-    Engine e;
-    setup(e, t);
-    REQUIRE(!e.set_position(position_of("Small")));
-    Collector c;
-    REQUIRE_EQ(run_go(e, c, nodes_limit(3000)), std::size_t{1});
-    const EndRecord& r = c.ends.back();
-    REQUIRE_EQ(r.kind, EndKind::Turn);
-    REQUIRE_EQ(r.thread_nodes.size(), static_cast<std::size_t>(t));
-    CHECK_EQ(sum_of(r.thread_nodes), r.nodes);
-    for (int k = 1; k < t; ++k) CHECK(r.thread_nodes[static_cast<std::size_t>(k)] > 0);  // every helper searched
-    REQUIRE(!c.infos.empty());
-    for (const InfoRecord& i : c.infos) CHECK(i.nodes >= i.main_nodes);
-    const InfoRecord& last = c.infos.back();
+    // Whether every helper searches, and polls before the main thread's last complete iteration,
+    // is thread timing's choice: a helper that starts after the main thread has reached the limit
+    // does not search (engine.cpp, Engine::helper), and on a busy machine one may start that late.
+    // So the go is repeated, each time on a fresh engine, at most 20 times, until every helper
+    // searched and the last info record holds the helpers' polls; then both are required. A fault
+    // (a helper's count not reported, helpers' polls not in the info record) fails all 20 tries.
+    // Everything else is checked on every go.
+    int tries = 0;
+    std::vector<std::uint64_t> counts;
+    InfoRecord last;
+    std::uint64_t nodes = 0;
+    for (; tries < 20; ++tries) {
+      Engine e;
+      setup(e, t);
+      REQUIRE(!e.set_position(position_of("Small")));
+      Collector c;
+      REQUIRE_EQ(run_go(e, c, nodes_limit(3000)), std::size_t{1});
+      const EndRecord& r = c.ends.back();
+      REQUIRE_EQ(r.kind, EndKind::Turn);
+      REQUIRE_EQ(r.thread_nodes.size(), static_cast<std::size_t>(t));
+      CHECK_EQ(sum_of(r.thread_nodes), r.nodes);
+      REQUIRE(!c.infos.empty());
+      for (const InfoRecord& i : c.infos) CHECK(i.nodes >= i.main_nodes);
+      if (t == 1) CHECK_EQ(c.infos.back().nodes, c.infos.back().main_nodes);
+      counts = r.thread_nodes;
+      last = c.infos.back();
+      nodes = r.nodes;
+      bool every_helper = true;
+      for (int k = 1; k < t; ++k) every_helper = every_helper && counts[static_cast<std::size_t>(k)] > 0;
+      if (every_helper && (t == 1 || last.nodes > last.main_nodes)) break;
+    }
+    REQUIRE(tries < 20);
+    for (int k = 1; k < t; ++k) CHECK(counts[static_cast<std::size_t>(k)] > 0);  // every helper searched
     if (t == 1) {
       CHECK_EQ(last.nodes, last.main_nodes);
     } else {
       CHECK(last.nodes > last.main_nodes);  // the helpers' polls are in it
     }
     compared += 4;
-    std::string counts;
-    for (const std::uint64_t n : r.thread_nodes) counts += (counts.empty() ? "" : " + ") + std::to_string(n);
-    std::printf("  nodes 3000, %d thread(s): the counts %s sum to %llu; the last info %llu nodes, the main thread's %llu\n", t,
-                counts.c_str(), static_cast<unsigned long long>(r.nodes), static_cast<unsigned long long>(last.nodes),
+    std::string sum;
+    for (const std::uint64_t n : counts) sum += (sum.empty() ? "" : " + ") + std::to_string(n);
+    std::printf("  nodes 3000, %d thread(s), go %d of at most 20: the counts %s sum to %llu; the last info %llu nodes, the main "
+                "thread's %llu\n",
+                t, tries + 1, sum.c_str(), static_cast<unsigned long long>(nodes), static_cast<unsigned long long>(last.nodes),
                 static_cast<unsigned long long>(last.main_nodes));
   }
   CHECK_EQ(compared, 12);
@@ -404,30 +431,42 @@ TEST(threads_node_cap) {
   constexpr std::uint64_t kCap = 300;
   int gos = 0;
   std::uint64_t most_over = 0;
+  int most_tries = 0;
   for (const int t : {2, 4, 8}) {
     Engine e;
     setup(e, t);
     for (const char* v : {"Very Small", "Small", "Standard - Turn Zero", "Misc - Timeline Battleground"}) {
       REQUIRE(!e.set_position(position_of(v)));
       for (int k = 0; k < 5; ++k) {
-        Collector c;
-        REQUIRE_EQ(run_go(e, c, nodes_limit(kCap)), std::size_t{1});
-        const EndRecord& r = c.ends.back();
-        REQUIRE_EQ(r.kind, EndKind::Turn);
-        REQUIRE_EQ(r.thread_nodes.size(), static_cast<std::size_t>(t));
-        // The rule: the threads' nodes sum to at most N + t.
-        CHECK(r.nodes <= kCap + static_cast<std::uint64_t>(t));
-        CHECK(r.nodes > r.thread_nodes[0]);  // the helpers' nodes are in the sum
-        CHECK(legal_turn(e.position().turn_start, *r.turn));
-        if (r.nodes > kCap) most_over = std::max(most_over, r.nodes - kCap);
+        // Whether a helper searches before the cap is reached is thread timing's choice (a helper
+        // that starts after it does not search: engine.cpp, Engine::helper). So the go is repeated,
+        // at most 20 times, until a helper's nodes are in the sum; then that is required. A fault
+        // (the helpers' nodes left out of the sum) fails all 20 tries. The cap and the turn are
+        // checked on every go.
+        int tries = 0;
+        bool summed = false;
+        for (; tries < 20 && !summed; ++tries) {
+          Collector c;
+          REQUIRE_EQ(run_go(e, c, nodes_limit(kCap)), std::size_t{1});
+          const EndRecord& r = c.ends.back();
+          REQUIRE_EQ(r.kind, EndKind::Turn);
+          REQUIRE_EQ(r.thread_nodes.size(), static_cast<std::size_t>(t));
+          // The rule: the threads' nodes sum to at most N + t.
+          CHECK(r.nodes <= kCap + static_cast<std::uint64_t>(t));
+          CHECK(legal_turn(e.position().turn_start, *r.turn));
+          if (r.nodes > kCap) most_over = std::max(most_over, r.nodes - kCap);
+          summed = r.nodes > r.thread_nodes[0];
+        }
+        REQUIRE(summed);  // the helpers' nodes are in the sum
+        most_tries = std::max(most_tries, tries);
         ++gos;
       }
     }
   }
   CHECK_EQ(gos, 60);
   std::printf("  %d gos of nodes 300 with 2, 4 and 8 threads on 4 positions: the sum at most 300 + t each time, at most %llu "
-              "over\n",
-              gos, static_cast<unsigned long long>(most_over));
+              "over; a helper's nodes in it within %d go(s) of at most 20\n",
+              gos, static_cast<unsigned long long>(most_over), most_tries);
 }
 
 TEST(threads_each_thread_trims_its_pool) {
@@ -451,12 +490,36 @@ TEST(threads_each_thread_trims_its_pool) {
     s.waiting_bytes += st.waiting_bytes;
     s.served += st.fresh + st.reused;
   };
-  Engine e(seams);
-  setup(e, kThreads);
-  REQUIRE(!e.set_position(position_of("Small")));
-  Collector c;
-  REQUIRE_EQ(run_go(e, c, depth_limit(2)), std::size_t{1});
-  REQUIRE_EQ(run_go(e, c, nodes_limit(400)), std::size_t{1});
+  // Whether each helper is started in both gos, and searches (uses its pool) in one of them, is
+  // thread timing's choice: under the node limit a helper is not started once the cap is reached,
+  // and one that starts after the main thread has ended its search does not search
+  // (engine.cpp, Engine::helper). So the two gos are repeated, each time on a fresh engine, at most
+  // 20 times, until every thread ended twice having served blocks; then that is required. A fault
+  // (a helper that never trims, or never reaches its end seam) fails all 20 tries. On every try,
+  // every thread that ended had trimmed its pool, and the main thread ended twice.
+  int tries = 0;
+  for (; tries < 20; ++tries) {
+    {
+      std::lock_guard<std::mutex> l(m);
+      seen.assign(kThreads, Seen{});
+    }
+    Engine e(seams);
+    setup(e, kThreads);
+    REQUIRE(!e.set_position(position_of("Small")));
+    Collector c;
+    REQUIRE_EQ(run_go(e, c, depth_limit(2)), std::size_t{1});
+    REQUIRE_EQ(run_go(e, c, nodes_limit(400)), std::size_t{1});
+    std::lock_guard<std::mutex> l(m);
+    CHECK_EQ(seen[0].ends, 2);
+    bool every = true;
+    for (const Seen& s : seen) {
+      CHECK_EQ(s.kept_bytes, std::size_t{0});
+      CHECK_EQ(s.waiting_bytes, std::size_t{0});
+      every = every && s.ends == 2 && s.served > 0;
+    }
+    if (every) break;
+  }
+  REQUIRE(tries < 20);
   std::lock_guard<std::mutex> l(m);
   int threads = 0;
   for (const Seen& s : seen) {
@@ -467,9 +530,9 @@ TEST(threads_each_thread_trims_its_pool) {
     ++threads;
   }
   CHECK_EQ(threads, kThreads);
-  std::printf("  2 gos with %d threads: every thread, the %d helpers included, ended with its pool trimmed (0 bytes kept, 0 "
-              "waiting), each having served %llu blocks or more\n",
-              kThreads, kThreads - 1,
+  std::printf("  2 gos with %d threads (try %d of at most 20): every thread, the %d helpers included, ended with its pool trimmed "
+              "(0 bytes kept, 0 waiting), each having served %llu blocks or more\n",
+              kThreads, tries + 1, kThreads - 1,
               static_cast<unsigned long long>(std::min_element(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) {
                                                 return a.served < b.served;
                                               })->served));
@@ -488,39 +551,60 @@ TEST(threads_the_hard_limit_seen_by_a_helper) {
   for (const int t : {2, 4}) {
     // The clock is past the hard limit (a day on) on a helper's thread only; on the main thread
     // and go()'s caller it stands at 0, never past it. So only a helper's poll can see the limit.
-    std::atomic<int> main_reads{0};
-    std::atomic<int> helper_past{0};
-    fractal::EngineSeams seams;
-    seams.on_thread = [](int i) { tl_search_thread = i; };
-    seams.clock_us = [&]() -> std::int64_t {
-      if (tl_search_thread >= 1) {
-        helper_past.fetch_add(1);
-        return std::int64_t{86400} * 1000000;
-      }
-      if (tl_search_thread == 0) main_reads.fetch_add(1);
-      return 0;
-    };
-    Engine e(seams);
-    setup(e, t);
-    REQUIRE(!e.set_option("MoveOverhead", "0"));
-    REQUIRE(!e.set_position(position_of("Small")));
-    Collector c;
-    // movetime 100,000 ms: a hard limit, so that every poll reads the clock. `nodes 20000` is a
-    // backstop: a search that misses the limit runs to it, and the bound below fails.
-    GoLimits l = nodes_limit(20000);
-    l.movetime = 100000;
-    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
-    const EndRecord& r = c.ends.back();
-    CHECK(r.stopped);
-    CHECK(helper_past.load() > 0);
-    CHECK(main_reads.load() > 0);
-    CHECK(r.nodes < 10000);
-    CHECK_EQ(e.live_threads(), 0);
-    if (r.turn) CHECK(legal_turn(e.position().turn_start, *r.turn));
+    // When a helper first polls is thread timing's choice: one may start late on a busy machine,
+    // or poll before the main thread reads the clock at all. So the go is repeated, each time on a
+    // fresh engine, at most 20 times, until a helper read the clock while the main thread had read
+    // it at least once and fewer than 5,000 times (half the bound below, so that a helper's halt
+    // holds the go under it); then that go must have stopped under the bound. A fault (a helper
+    // that does not poll the clock, or whose halt does not end the go) fails all 20 tries. The
+    // stop, the threads joined and the turn are checked on every go.
+    int tries = 0;
+    int past = 0;
+    int main_before = 0;
+    std::uint64_t nodes = 0;
+    for (; tries < 20; ++tries) {
+      std::atomic<int> main_reads{0};
+      std::atomic<int> helper_past{0};
+      std::atomic<int> main_at_first_past{-1};  // the main thread's reads when a helper first read the clock
+      fractal::EngineSeams seams;
+      seams.on_thread = [](int i) { tl_search_thread = i; };
+      seams.clock_us = [&]() -> std::int64_t {
+        if (tl_search_thread >= 1) {
+          int none = -1;
+          main_at_first_past.compare_exchange_strong(none, main_reads.load());
+          helper_past.fetch_add(1);
+          return std::int64_t{86400} * 1000000;
+        }
+        if (tl_search_thread == 0) main_reads.fetch_add(1);
+        return 0;
+      };
+      Engine e(seams);
+      setup(e, t);
+      REQUIRE(!e.set_option("MoveOverhead", "0"));
+      REQUIRE(!e.set_position(position_of("Small")));
+      Collector c;
+      // movetime 100,000 ms: a hard limit, so that every poll reads the clock. `nodes 20000` is a
+      // backstop: a search that misses the limit runs to it, and the bound below fails.
+      GoLimits l = nodes_limit(20000);
+      l.movetime = 100000;
+      REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+      const EndRecord& r = c.ends.back();
+      CHECK(r.stopped);
+      CHECK_EQ(e.live_threads(), 0);
+      if (r.turn) CHECK(legal_turn(e.position().turn_start, *r.turn));
+      past = helper_past.load();
+      main_before = main_at_first_past.load();
+      nodes = r.nodes;
+      if (past > 0 && main_before >= 1 && main_before < 5000) break;
+    }
+    REQUIRE(tries < 20);
+    CHECK(past > 0);
+    CHECK(main_before > 0);
+    CHECK(nodes < 10000);
     ++runs;
-    std::printf("  %d threads, the clock past the hard limit on the helpers' threads only (%d reads there; the main thread's "
-                "%d all before it): ended at %llu nodes, under the backstop of 20,000\n",
-                t, helper_past.load(), main_reads.load(), static_cast<unsigned long long>(r.nodes));
+    std::printf("  %d threads, the clock past the hard limit on the helpers' threads only (go %d of at most 20: %d reads there, "
+                "the first after %d of the main thread's, all before it): ended at %llu nodes, under the backstop of 20,000\n",
+                t, tries + 1, past, main_before, static_cast<unsigned long long>(nodes));
   }
   CHECK_EQ(runs, 2);
 }
