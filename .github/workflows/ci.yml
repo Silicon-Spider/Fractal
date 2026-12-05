@@ -80,8 +80,30 @@ jobs:
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
-      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search)
+      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search), the first piece's search (plain)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain
+      - name: The same, the full driver (table, hint, PVS, deepening to depth 2)
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1
+      - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
+        run: build/engine/fractal-notation --records build/t0db --games 733
+      - name: The bench's signature held to its pin (NE4; one thread, a node limit, no clock), on the widest kernel path and on the scalar path
+        # tools/inventory/bench-signature.txt: the same number on every job, compiler and kernel path.
+        run: |
+          $PY tools/check_bench.py --exe build/engine/fractal
+          FRACTAL_SIMD=scalar $PY tools/check_bench.py --exe build/engine/fractal
+      - name: A scripted session piped into the engine (5duci, position, go depth 2, the end of input) answers with a bestmove; a differing bench --expect exits nonzero
+        run: |
+          printf '5duci\nisready\nposition startpos\ngo depth 2\n' | build/engine/fractal > session.txt
+          cat session.txt
+          grep -q '^5duciok' session.txt
+          grep -q '^bestmove ' session.txt
+          # The program's exit status (src/main.cpp): a signature that differs from --expect exits nonzero.
+          status=0
+          build/engine/fractal bench nodes 50 --expect 1 > expect.txt || status=$?
+          cat expect.txt
+          echo "exit status $status"
+          test "$status" -ne 0
+          grep -q '^bench expect 1 differs from the signature ' expect.txt
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
@@ -166,8 +188,30 @@ jobs:
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-legality --records build/t0db --verify --no-pin
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
-      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search)
+      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search), the first piece's search (plain)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain
+      - name: The same, the full driver (table, hint, PVS, deepening to depth 2)
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1
+      - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
+        run: build/engine/fractal-notation --records build/t0db --games 733
+      - name: The bench's signature held to its pin (NE4; one thread, a node limit, no clock), on the widest kernel path and on the scalar path
+        # tools/inventory/bench-signature.txt: the same number on every job, compiler and kernel path.
+        run: |
+          $PY tools/check_bench.py --exe build/engine/fractal
+          FRACTAL_SIMD=scalar $PY tools/check_bench.py --exe build/engine/fractal
+      - name: A scripted session piped into the engine (5duci, position, go depth 2, the end of input) answers with a bestmove; a differing bench --expect exits nonzero
+        run: |
+          printf '5duci\nisready\nposition startpos\ngo depth 2\n' | build/engine/fractal > session.txt
+          cat session.txt
+          grep -q '^5duciok' session.txt
+          grep -q '^bestmove ' session.txt
+          # The program's exit status (src/main.cpp): a signature that differs from --expect exits nonzero.
+          status=0
+          build/engine/fractal bench nodes 50 --expect 1 > expect.txt || status=$?
+          cat expect.txt
+          echo "exit status $status"
+          test "$status" -ne 0
+          grep -q '^bench expect 1 differs from the signature ' expect.txt
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
       - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
@@ -229,8 +273,30 @@ jobs:
         run: |
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-relhist --records build/t0db --check-source
-      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search)
+      - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search), the first piece's search (plain)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain
+      - name: The same, the full driver (table, hint, PVS, deepening to depth 2)
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1
+      - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
+        run: build/engine/fractal-notation --records build/t0db --games 733
+      - name: The bench's signature held to its pin (NE4; one thread, a node limit, no clock), on the widest kernel path and on the scalar path
+        # tools/inventory/bench-signature.txt: the same number on every job, compiler and kernel path.
+        run: |
+          $PY tools/check_bench.py --exe build/engine/fractal
+          FRACTAL_SIMD=scalar $PY tools/check_bench.py --exe build/engine/fractal
+      - name: A scripted session piped into the engine (5duci, position, go depth 2, the end of input) answers with a bestmove; a differing bench --expect exits nonzero
+        run: |
+          printf '5duci\nisready\nposition startpos\ngo depth 2\n' | build/engine/fractal > session.txt
+          cat session.txt
+          grep -q '^5duciok' session.txt
+          grep -q '^bestmove ' session.txt
+          # The program's exit status (src/main.cpp): a signature that differs from --expect exits nonzero.
+          status=0
+          build/engine/fractal bench nodes 50 --expect 1 > expect.txt || status=$?
+          cat expect.txt
+          echo "exit status $status"
+          test "$status" -ne 0
+          grep -q '^bench expect 1 differs from the signature ' expect.txt
 
   sanitise-address-undefined:
     # NM17 (spec 12.1) and spec 8.4 ("no signed overflow: CI builds the scalar path with the
@@ -336,8 +402,23 @@ jobs:
     # NM17: ThreadSanitizer over the tests that run threads - Fractal's suite, which holds the
     # per-thread pools' cases (tests/test_pool.cpp) and the turn generators run on threads of
     # their own (tests/test_legality.cpp): the run G1a left owed (docs/gates/G1a-item-1.md,
-    # "Tests deferred"). The Lazy SMP tests join it when the search exists. Then the copied
-    # suite, which runs on one thread, for what that is worth.
+    # "Tests deferred"); and the Lazy SMP suite, tests/test_threads.cpp, with the engine
+    # object's, tests/test_engine.cpp, whose searches run on threads of their own
+    # (docs/gates/G1c-engine.md); and 5DUCI's command loop, tests/test_protocol.cpp, whose loops'
+    # engines search on threads of their own, bench and eval included (docs/gates/G1c-protocol.md).
+    # None of the three is ever named below. tests/test_timeman.cpp starts no
+    # thread and takes milliseconds; it runs here too. Then the copied suite, which runs on one
+    # thread, for what that is worth.
+    #
+    # Left out here: the single-thread search suites added after the base of the search,
+    # tests/test_search_driver.cpp and tests/test_tt.cpp (docs/gates/G1c-driver.md, a delegate's
+    # decision of 5 December 2026). They start no thread, so this sanitiser has no race to find
+    # in them, and they run under address and undefined behaviour on both kernel paths in the
+    # job above. tools/run_tests.py --skip-suite leaves them out, held to an inventory of its
+    # own (tools/inventory/fractal-tests-thread.tsv), which records each as 0 passed and all
+    # skipped. A suite not named here runs here: every suite that ran under this sanitiser
+    # before still does, a new suite does until it is named, and the Lazy SMP suite is never
+    # named (NM17).
     #
     # GCC, not Clang: GCC links its ThreadSanitizer runtime as a shared library, so the test
     # program's own operator new and delete (tests/test_net_file.cpp) take precedence over the
@@ -374,9 +455,9 @@ jobs:
       - name: Build
         id: build
         run: cmake --build build/engine --target fractal-tests t5d-tests
-      - name: Fractal's tests, held to their inventory
+      - name: Fractal's tests but the single-thread search suites added after the base, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --inventory tools/inventory/fractal-tests-thread.tsv
       - name: Copied tests, held to their inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 20
