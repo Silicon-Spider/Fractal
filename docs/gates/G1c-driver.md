@@ -240,7 +240,7 @@ A value that is not a mate score keeps EXACT, not proven. This is ruling 21 of t
 
 - **At depth 2 nothing moved:** the same 21 wins, every counter and the checksum. Each sibling of a mating turn has only leaves below it there, so it is proven at most even where the limit cuts it short.
 - **At depth 3 the proven wins at distance 1 rose from 4 to 15,** and the proven losses further off than distance 0 from 3 to 6; every counter (nodes, cut-offs, candidate stops, the node limit's stops) is the same before and after, so only the results' value, bound and proven bit moved, and the checksum with them. "findings: 0" both times: every proven mate the tool saw is a checkmate by the detector. The 6 still missing against depth 2 were not traced one by one; the node limit stopped 269 searches at depth 3 against 64 at depth 2, and a search it stopped proves a win only from what it searched.
-- **Against the brief:** it quoted 5 wins and 227 stopped searches at depth 3 on the committed base (`0a420dc`), against 4 and 269 here. The session traced it to its own brief: the run those figures came from had `--net bootstrap`, and the brief called that "the test net". The two runs used different nets, so their counts are not comparable, and nothing in the tree is at fault.
+- **Against the brief:** it quoted 5 wins and 227 stopped searches at depth 3 on the committed base (`0a420dc`), against 4 and 269 here. The session traced it to its own brief: the run those figures came from had `--net bootstrap`, and the brief called that "the test net". The two runs used different nets, so their counts are not comparable, and nothing in the tree is at fault. The session then ran the changed code with that net (`--depth 3 --nodes 200000 --stride 40 --net bootstrap --driver plain`): 227 searches stopped by the node limit, the brief's count exactly, and 17 wins proven at distance 1 where the brief's run on the committed base had 5; "findings: 0".
 - Each run took about 28 minutes at depth 2 and 90 at depth 3 here, two at once, under load: for scale only.
 
 **Pins and checksums.** No pin moved and no checksum CI holds moved, so nothing was recorded again.
@@ -379,6 +379,21 @@ On the code as in this report, rerun on 5 December 2026 after the reviews' chang
 - **Not run:** the nightly tier; `fractal-legality --verify` (no copied code changed).
 - **Not built here:** g++ 13.3, clang 18.1 and MSYS2's g++ 16.2, which CI builds with; the x86 kernel paths (AVX2, AVX-512), so the determinism case compared the scalar and NEON paths only; the sanitisers; Windows. CI builds and runs the new files on all of them. Nothing in the tree was changed for this machine's compiler.
 - **No pin moved.** The base's six pins, the copied suite, the legality pins and entry 19's checksums are as they were. The driver's six pins are new, and the reviews' changes moved none of them. Both CI lines print the checksums they printed before those changes (10077710911993804378 and 1885327506247645378), with every counter the same: the checksum covers each position's value, bound, proven bit and node count, the three additions add no counter, and an empty stop predicate is never polled.
+
+## CI
+
+GitHub Actions on `phase-1c-search`, read from the runs' logs by the session. A push cancels the run before it (the workflow's own rule), so some runs show only the jobs that had finished.
+
+| Commit | Run | What it showed |
+| --- | --- | --- |
+| `5a62d58` (the driver and the notation) | 47431339293 | The four g++ jobs did not build: `-Werror=sign-conversion` on `count += condition ? 1 : 0;` at four lines of `tests/test_search_driver.cpp`. Apple clang and CI's clang accept the form. All eleven such lines were rewritten (`a86fa9e`) |
+| `a86fa9e` | 47432378422 | Seven jobs passed: linux gcc 13.3, linux clang 18, Windows MSYS2 g++ 16.2, arm64, the gate's commit tier, the copy check, address and undefined behaviour (29 min 39 s). The full driver's checksum 1885327506247645378, "findings: 0", on the AVX-512 path (gcc, clang, MSYS2) and on NEON (arm64): the number Apple clang prints here. The thread job ran the whole suite under the workflow as pushed: its step passed in 56 min 23 s with no report, and the job was then cancelled at its cap of 60 minutes |
+| `591c19f` (the proof-typing correction) | 47460919944 | Six jobs passed (linux gcc and clang, Windows, arm64, the gate, the copy check) before the next push cancelled the two sanitiser jobs |
+| `908f864` (the two additions for the engine) | 47462581580 | Five jobs passed (linux gcc and clang, arm64, the gate, the copy check) before the next push cancelled Windows and the two sanitiser jobs |
+| `3b407c1` (the engine object; this report's code is unchanged in it) | 47463683570 | Seven jobs passed, address and undefined behaviour among them (30 min 20 s; 333 cases on the widest path and 333 on the scalar path). The full driver's checksum 1885327506247645378 on linux gcc and clang (AVX-512), Windows (AVX2 on that runner) and arm64 (NEON). The thread job ran the whole suite again: "total 333 0 0 (333 selected, 3452.0 s)", no ThreadSanitizer report, two seconds before its cap cancelled the job |
+
+- **So the correction and the two additions have passed on all four compilers and both sanitisers,** in `3b407c1`'s run, which contains them.
+- **Not run by CI yet:** the `--driver plain` line, the `fractal-notation` step and the thread job's `--skip-suite` line with its inventory. They are in a commit that changes `.github/workflows/ci.yml`, which the session's GitHub token may not push (it lacks the `workflow` scope; only Fergus can grant it). Until it is pushed the thread job runs every suite and ends at its cap: twice it finished Fractal's suite just inside the cap (by 2 s the second time) and never reached the copied suite's step. Here the three lines print what the "Checks" tables say.
 
 ## Delegate decisions
 

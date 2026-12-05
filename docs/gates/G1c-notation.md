@@ -169,6 +169,10 @@ On the code as merged into `phase-1c-search` on top of the search's driver (`4e0
 - **In CI:** `fractal-notation --records build/t0db --games 733` runs in the Linux, Windows and ARM jobs, after the search check.
 - **No pin moved.**
 
+## CI
+
+GitHub Actions on `phase-1c-search`; the runs are tabled in `G1c-driver.md`, "CI". This piece's suite, `test_notation.cpp` with 7 cases, passed in every job that ran the suite: on `a86fa9e` (run 47432378422: linux gcc 13.3, linux clang 18, Windows MSYS2 g++ 16.2, arm64, and under address and undefined behaviour) and on `3b407c1` (run 47463683570: the same, and under the thread sanitiser inside the whole suite). **The `fractal-notation --records build/t0db --games 733` step has not run in CI:** it is in the commit that changes the workflow, which the session's token may not push. Here it prints "differences: 0" and the checksum 10473768376539220448.
+
 ## Delegate decisions
 
 Fergus's instruction of 4 December 2026 puts to a delegated agent each question the session would have asked him. The second delegate of that day decided what the protocol's code may be written from and three points of this piece. Each decision is Fergus's to confirm or reverse. The delegate changed no file and opened no other engine's file. (The first delegate's decision, that part c may be built on the session's MacBook Air and on what conditions, is in `G1c-driver.md`.)
