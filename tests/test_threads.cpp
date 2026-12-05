@@ -17,14 +17,15 @@
 //  3. Two engines in one process do not share a table: a one-thread engine searching while a
 //     four-thread engine searches the same position gives the records a one-thread engine
 //     gives alone.
-//  4. Many short searches in a row leak no thread and keep no pooled block.
+//  4. Many short searches in a row leak no thread and keep no pooled block; each go starts 1 to
+//     4 threads (a stop at once or the cap may come before every helper is started).
 //  5. A helper that throws: the main thread's answer stands, the failure is counted.
 //  6. The node clock with several threads reads no clock; its soft limit is compared with the
 //     sum over the threads; the end record's nodes are that sum.
 //  7. The table's generation advances once a go, whatever the thread count (the engine owns it;
 //     no search thread writes it), and a new game sets it back to 0.
-//  8. The wall clock's hard limit, with 2 and 4 threads, stops the main thread at the poll that
-//     reads the clock past it (a fake clock).
+//  8. The wall clock's hard limit, with 2 and 4 threads, stops the search at the first poll, of
+//     any thread, that reads the clock past it (a fake clock).
 //  9. The node clock's hard limit, with 2 and 4 threads, caps the sum over the threads where the
 //     soft limit cannot end the search first.
 // 10. The node counts: each thread's count in the end record, the main thread's first, summing
@@ -34,6 +35,12 @@
 //     most N + t (the shared count; the header comment's rule).
 // 12. Each thread, helpers included, has trimmed its handle pool when it ends (the seam
 //     on_thread_end, after the trim).
+// 13. The hard limit seen by a helper alone: a clock that is past the limit only on a helper's
+//     thread ends the go there, the main thread's own reads all before the limit; a node backstop
+//     makes a search that missed it fail a check, not the watchdog.
+// 14. stop() before the helpers start (from the main thread's start seam, 8 threads): no helper
+//     is started, none searches, the counts are 0 and no failure; the engine searches after.
+//     A helper that finds stop() called at its own start does not search either.
 //
 // Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
 
@@ -76,7 +83,17 @@ TEST(threads_lazy_smp_returns_legal_turns) {
       REQUIRE(!e.set_position(position_of(v)));
       for (const GoLimits& l : {nodes_limit(300), depth_limit(1)}) {
         Collector c;
+        const std::uint64_t before = e.threads_started();
         REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+        // Every helper starts when nothing halts the run while they are being started (a depth
+        // limit); under a cap the helpers already started may reach it first, and then no more
+        // are started (engine.hpp, "The threads"): 1 to t.
+        const std::uint64_t started = e.threads_started() - before;
+        if (l.depth) {
+          CHECK_EQ(started, static_cast<std::uint64_t>(t));
+        } else {
+          CHECK(started >= 1 && started <= static_cast<std::uint64_t>(t));
+        }
         const EndRecord& r = c.ends.back();
         REQUIRE_EQ(r.kind, EndKind::Turn);
         CHECK_EQ(r.threads, t);
@@ -89,7 +106,8 @@ TEST(threads_lazy_smp_returns_legal_turns) {
     }
     CHECK_EQ(e.live_threads(), 0);
     CHECK_EQ(e.threads_started(), e.threads_joined());
-    CHECK_EQ(e.threads_started(), static_cast<std::uint64_t>(8 * t));
+    CHECK(e.threads_started() >= static_cast<std::uint64_t>(4 * t + 4));  // depth 1: t each; nodes: 1 or more
+    CHECK(e.threads_started() <= static_cast<std::uint64_t>(8 * t));
   }
   CHECK_EQ(turns, 24);
   std::printf("  %d Lazy SMP runs with 2, 4 and 8 threads on 4 positions (nodes 300, depth 1): every turn legal, %llu nodes in all, "
@@ -167,11 +185,17 @@ TEST(threads_many_short_searches_leak_nothing) {
   constexpr int kRuns = 60;
   int ended = 0;
   for (int k = 0; k < kRuns; ++k) {
+    const std::uint64_t before = e.threads_started();
     if (run_go(e, c, nodes_limit(20), k % 3 == 0) == 1) ++ended;
     CHECK_EQ(e.live_threads(), 0);
+    // A stop at once, or the cap reached by the helpers already started, ends the starting of
+    // helpers (engine.hpp, "The threads"): each go starts its main thread and at most 3 helpers.
+    const std::uint64_t started = e.threads_started() - before;
+    CHECK(started >= 1 && started <= 4);
   }
   CHECK_EQ(ended, kRuns);
-  CHECK_EQ(e.threads_started(), static_cast<std::uint64_t>(4 * (kRuns + 1)));
+  CHECK(e.threads_started() >= static_cast<std::uint64_t>(kRuns + 1));
+  CHECK(e.threads_started() <= static_cast<std::uint64_t>(4 * (kRuns + 1)));
   CHECK_EQ(e.threads_joined(), e.threads_started());
   // Every search thread ended with its go, freeing what its pool kept; the blocks the pools hold
   // are what they held after the first go.
@@ -283,8 +307,8 @@ TEST(threads_wall_clock_hard_limit) {
   const Watchdog dog("threads_wall_clock_hard_limit");
   int compared = 0;
   for (const int t : {2, 4}) {
-    // A fake clock that stands still, then jumps a day ahead after 60 reads. Only the main
-    // thread and go()'s caller read it.
+    // A fake clock that stands still, then jumps a day ahead after 60 reads. Every search
+    // thread's poll and go()'s caller read it.
     std::atomic<int> reads{0};
     fractal::EngineSeams seams;
     seams.clock_us = [&reads]() -> std::int64_t {
@@ -306,8 +330,8 @@ TEST(threads_wall_clock_hard_limit) {
     REQUIRE_EQ(r.kind, EndKind::Turn);
     CHECK(r.stopped);
     REQUIRE_EQ(r.thread_nodes.size(), static_cast<std::size_t>(t));
-    // The main thread stopped at the poll that read the jump: its polls, the start's read and
-    // the iterations' reads come to 60.
+    // The search stopped at the poll that read the jump: the threads' polls, the start's read
+    // and the iterations' reads come to 60, so the main thread's polls are at most that.
     CHECK(r.thread_nodes[0] <= 62);
     CHECK(legal_turn(e.position().turn_start, *r.turn));
     compared += 4;
@@ -449,4 +473,115 @@ TEST(threads_each_thread_trims_its_pool) {
               static_cast<unsigned long long>(std::min_element(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) {
                                                 return a.served < b.served;
                                               })->served));
+}
+
+namespace {
+
+// Which search thread this is (the on_thread seam's index; -1: not a search thread).
+thread_local int tl_search_thread = -1;
+
+}  // namespace
+
+TEST(threads_the_hard_limit_seen_by_a_helper) {
+  const Watchdog dog("threads_the_hard_limit_seen_by_a_helper");
+  int runs = 0;
+  for (const int t : {2, 4}) {
+    // The clock is past the hard limit (a day on) on a helper's thread only; on the main thread
+    // and go()'s caller it stands at 0, never past it. So only a helper's poll can see the limit.
+    std::atomic<int> main_reads{0};
+    std::atomic<int> helper_past{0};
+    fractal::EngineSeams seams;
+    seams.on_thread = [](int i) { tl_search_thread = i; };
+    seams.clock_us = [&]() -> std::int64_t {
+      if (tl_search_thread >= 1) {
+        helper_past.fetch_add(1);
+        return std::int64_t{86400} * 1000000;
+      }
+      if (tl_search_thread == 0) main_reads.fetch_add(1);
+      return 0;
+    };
+    Engine e(seams);
+    setup(e, t);
+    REQUIRE(!e.set_option("MoveOverhead", "0"));
+    REQUIRE(!e.set_position(position_of("Small")));
+    Collector c;
+    // movetime 100,000 ms: a hard limit, so that every poll reads the clock. `nodes 20000` is a
+    // backstop: a search that misses the limit runs to it, and the bound below fails.
+    GoLimits l = nodes_limit(20000);
+    l.movetime = 100000;
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    CHECK(r.stopped);
+    CHECK(helper_past.load() > 0);
+    CHECK(main_reads.load() > 0);
+    CHECK(r.nodes < 10000);
+    CHECK_EQ(e.live_threads(), 0);
+    if (r.turn) CHECK(legal_turn(e.position().turn_start, *r.turn));
+    ++runs;
+    std::printf("  %d threads, the clock past the hard limit on the helpers' threads only (%d reads there; the main thread's "
+                "%d all before it): ended at %llu nodes, under the backstop of 20,000\n",
+                t, helper_past.load(), main_reads.load(), static_cast<unsigned long long>(r.nodes));
+  }
+  CHECK_EQ(runs, 2);
+}
+
+TEST(threads_stop_before_the_helpers_start) {
+  const Watchdog dog("threads_stop_before_the_helpers_start");
+  constexpr int kThreads = 8;
+  std::atomic<Engine*> self{nullptr};
+  std::atomic<bool> stop_at_start{true};
+  fractal::EngineSeams seams;
+  seams.on_thread = [&self, &stop_at_start](int i) {
+    if (i == 0 && stop_at_start.load()) self.load()->stop();
+  };
+  Engine e(seams);
+  self.store(&e);
+  setup(e, kThreads);
+  REQUIRE(!e.set_position(position_of("Very Small")));
+  Collector c;
+  REQUIRE_EQ(run_go(e, c, depth_limit(3)), std::size_t{1});
+  const EndRecord& r = c.ends.back();
+  CHECK(r.stopped);
+  CHECK_EQ(r.helper_failures, 0);
+  REQUIRE_EQ(r.thread_nodes.size(), static_cast<std::size_t>(kThreads));
+  std::uint64_t helpers = 0;
+  for (int k = 1; k < kThreads; ++k) helpers += r.thread_nodes[static_cast<std::size_t>(k)];
+  CHECK_EQ(helpers, std::uint64_t{0});
+  CHECK_EQ(r.nodes, r.thread_nodes[0]);
+  CHECK_EQ(e.threads_started(), std::uint64_t{1});  // the main thread alone
+  CHECK_EQ(e.threads_joined(), std::uint64_t{1});
+  CHECK_EQ(e.live_threads(), 0);
+  // The engine searches after it, every helper with it.
+  stop_at_start.store(false);
+  Collector again;
+  REQUIRE_EQ(run_go(e, again, depth_limit(2)), std::size_t{1});
+  const EndRecord& a = again.ends.back();
+  REQUIRE_EQ(a.kind, EndKind::Turn);
+  CHECK(legal_turn(e.position().turn_start, *a.turn));
+  CHECK_EQ(e.threads_started(), static_cast<std::uint64_t>(1 + kThreads));
+  CHECK_EQ(e.threads_joined(), e.threads_started());
+  // A helper started that finds stop() called before its search: it does not search, its count
+  // is 0, and it is not a failure (stop() from helper 1's own start seam, two threads).
+  fractal::EngineSeams one;
+  std::atomic<Engine*> other{nullptr};
+  one.on_thread = [&other](int i) {
+    if (i == 1) other.load()->stop();
+  };
+  Engine two(one);
+  other.store(&two);
+  setup(two, 2);
+  REQUIRE(!two.set_position(position_of("Very Small")));
+  Collector d;
+  REQUIRE_EQ(run_go(two, d, infinite()), std::size_t{1});
+  const EndRecord& h = d.ends.back();
+  CHECK(h.stopped);
+  CHECK_EQ(h.helper_failures, 0);
+  REQUIRE_EQ(h.thread_nodes.size(), std::size_t{2});
+  CHECK_EQ(h.thread_nodes[1], std::uint64_t{0});
+  CHECK_EQ(two.threads_started(), std::uint64_t{2});
+  CHECK_EQ(two.live_threads(), 0);
+  std::printf("  stop() before the helpers start, %d threads: 1 thread started, the helpers' counts 0, no failure, %llu "
+              "node(s) in all; then a go of %d threads to a legal turn; a helper stopped at its own start searched %llu "
+              "nodes\n",
+              kThreads, static_cast<unsigned long long>(r.nodes), kThreads, static_cast<unsigned long long>(h.thread_nodes[1]));
 }

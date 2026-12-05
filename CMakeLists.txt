@@ -9,6 +9,7 @@
 #   t5d-tests        the copied tests, in their own in-house runner
 #   t5d-gate         the differential harness's engine adapter
 #   fractal_core     static library: Fractal's own engine code (include/fractal, src/)
+#   fractal          the engine: 5DUCI's command loop on standard input and output (src/main.cpp)
 #   fractal-tests    Fractal's tests of the copied code and of its own, on the same runner (tests/)
 #   fractal-bench    Phase 0 baseline speeds (docs/MEASUREMENTS.md)
 #   fractal-legality where the time of legality goes, and its answers by second routes
@@ -280,6 +281,7 @@ endif()
 message(STATUS "Fractal kernel paths compiled: ${FRACTAL_KERNEL_PATHS} (${CMAKE_SYSTEM_PROCESSOR})")
 
 add_library(fractal_core STATIC
+  src/bench.cpp
   src/engine.cpp
   src/eval.cpp
   src/evaluator.cpp
@@ -288,6 +290,7 @@ add_library(fractal_core STATIC
   src/net.cpp
   src/net_file.cpp
   src/notation.cpp
+  src/protocol.cpp
   src/relations.cpp
   src/search.cpp
   src/timeman.cpp
@@ -299,6 +302,12 @@ target_link_libraries(fractal_core PUBLIC t5d_core Threads::Threads)
 if(FRACTAL_KERNEL_DEFINE)
   target_compile_definitions(fractal_core PRIVATE ${FRACTAL_KERNEL_DEFINE})
 endif()
+# `id name` (src/protocol.cpp) names the project's version.
+target_compile_definitions(fractal_core PRIVATE "FRACTAL_VERSION=\"${PROJECT_VERSION}\"")
+
+# The engine (spec 11, NE1): 5DUCI's command loop, reading standard input.
+add_executable(fractal src/main.cpp)
+target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 
 # ---- Fractal's own tests (new code, not copied; spec 3.6) ----------------------------
 #
@@ -341,6 +350,7 @@ add_executable(fractal-tests
   tests/test_net_file.cpp
   tests/test_notation.cpp
   tests/test_pool.cpp
+  tests/test_protocol.cpp
   tests/test_relations.cpp
   tests/test_search_base.cpp
   tests/test_search_driver.cpp
@@ -406,7 +416,7 @@ target_link_libraries(fractal-notation PRIVATE fractal_core t5d_core)
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation)
+  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
