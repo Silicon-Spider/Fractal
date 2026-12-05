@@ -36,11 +36,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # The search's sources. Later pieces (quiescence, pruning, time, threads) add theirs here. The
 # transposition table's are among them: unpack generates moves for the hint the search replays.
+# The engine object's drive the search (the time manager, Lazy SMP, the memory setting); the
+# time manager's are pure arithmetic on the limits of a `go`, and are held here with them.
 SOURCES = [
     "include/fractal/search.hpp",
     "src/search.cpp",
     "include/fractal/tt.hpp",
     "src/tt.cpp",
+    "include/fractal/engine.hpp",
+    "src/engine.cpp",
+    "include/fractal/timeman.hpp",
+    "src/timeman.cpp",
 ]
 
 FORBIDDEN_NAMES = [
