@@ -8,9 +8,11 @@
 #   linux-arm       the same build on AArch64, so that the NEON kernels are compiled and
 #                   held to the scalar path and the evaluation from scratch on real
 #                   hardware: Fractal's suite and the t0database cross-check.
-#   sanitisers      the same build with the sanitisers (NM17; spec 8.4): address and
-#                   undefined behaviour over both suites, the scalar path and the
-#                   cross-check; thread over the suites that run threads.
+#   sanitisers      the same build with the sanitisers (NM17; spec 8.4), in four jobs:
+#                   address and undefined behaviour over both suites and the cross-check
+#                   on the widest kernel path, and over Fractal's suite again on the
+#                   scalar path; thread over the suites that run threads, and over the
+#                   copied suite.
 #   gate            the five pinned oracle checkouts as submodules: every static check
 #                   of the harness, the copy check among them, and the gate's commit
 #                   tier, which compares the engine with an independent implementation.
@@ -310,13 +312,18 @@ jobs:
         # every job, or a game depends on the target. Exit 1 on an undecided end or a fault too.
         run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db
 
-  sanitise-address-undefined:
+  sanitise-address-undefined-widest:
     # NM17 (spec 12.1) and spec 8.4 ("no signed overflow: CI builds the scalar path with the
     # undefined-behaviour sanitiser"): AddressSanitizer, with LeakSanitizer at exit, and
-    # UndefinedBehaviorSanitizer, on every push. Every target is built with both
-    # (FRACTAL_SANITIZE, CMakeLists.txt). Then: the copied suite; Fractal's suite on the
-    # runner's widest kernel path and again on the scalar path (FRACTAL_SIMD=scalar); and the
-    # t0database cross-check, which runs the evaluator on every kernel path the runner has.
+    # UndefinedBehaviorSanitizer, on every push, in two jobs, one for each kernel path
+    # (docs/gates/G1c-driver.md, a delegate's decision of 6 December 2026: as one job they took
+    # 38 minutes of a cap of 60 on a runner without AVX-512, before the search's later suites).
+    # This one builds every target with both sanitisers (FRACTAL_SANITIZE, CMakeLists.txt) and
+    # runs the copied suite, Fractal's suite on the runner's widest kernel path, and the
+    # t0database cross-check, which runs the evaluator on every kernel path the runner has. The
+    # job below runs Fractal's suite again on the scalar path (FRACTAL_SIMD=scalar). Both hold
+    # Fractal's suite to the one inventory, tools/inventory/fractal-tests.tsv: no suite is left
+    # out of either and no case is thinned for the split.
     #
     # Clang, not GCC. Clang's -fsanitize=undefined holds checks GCC's leaves out:
     # float-cast-overflow (a floating value converted to an integer it does not fit) and
@@ -338,7 +345,10 @@ jobs:
     #                  clang that builds.
     #   UBSAN_OPTIONS  halt_on_error=1 (the build adds -fno-sanitize-recover=all too);
     #                  print_stacktrace=1; report_error_type=1 (the check's name in the summary).
-    name: linux sanitisers (clang, address + undefined)
+    #
+    # The Tools step prints the runner's processor (lscpu): the runners are not one machine,
+    # and a step's seconds mean nothing without the runner that gave them.
+    name: linux sanitisers (clang, address + undefined, widest path)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -359,6 +369,7 @@ jobs:
           clang++ --version
           cmake --version
           python3 --version
+          lscpu
           # The symboliser, for stacks with function, file and line.
           sym=/usr/lib/llvm-$v/bin/llvm-symbolizer
           test -x "$sym" || sym=$(command -v llvm-symbolizer-$v || command -v llvm-symbolizer)
@@ -388,16 +399,72 @@ jobs:
       - name: Fractal's tests, held to their inventory, on the widest kernel path
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
-      - name: Fractal's tests, held to their inventory, on the scalar path
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          FRACTAL_SIMD: scalar
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
       - name: The relation-fact source, and the evaluation on every kernel path, held on every t0database turn start
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           $PY -I data/t0database/to_5dpgn.py build/t0db
           build/engine/fractal-relhist --records build/t0db --check-source
+      - name: Sanitiser reports
+        if: always()
+        run: |
+          shopt -s nullglob
+          reports=(build/sanitiser-reports/*)
+          for r in "${reports[@]}"; do
+            echo "==== $r"
+            cat "$r"
+          done
+          echo "${#reports[@]} sanitiser reports"
+          test "${#reports[@]}" -eq 0
+
+  sanitise-address-undefined-scalar:
+    # The second of the two address and undefined-behaviour jobs (the header of the job above
+    # says why there are two, and what the options are): the same compiler, build type, sanitisers
+    # and runtime options, and Fractal's whole suite against the same inventory, on the scalar
+    # path. The scalar pass is the longer of the two (about 2.3 times the widest pass), so this
+    # job builds the test program alone and runs nothing else.
+    name: linux sanitisers (clang, address + undefined, scalar path)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PY: python3
+      ASAN_OPTIONS: halt_on_error=1:detect_leaks=1:detect_stack_use_after_return=1:check_initialization_order=1:strict_init_order=1:alloc_dealloc_mismatch=1:new_delete_type_mismatch=1:symbolize=1:log_path=${{ github.workspace }}/build/sanitiser-reports/report
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1:report_error_type=1:symbolize=1:log_path=${{ github.workspace }}/build/sanitiser-reports/report
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          # As in the job above: clang's sanitiser runtimes and its symboliser.
+          v=$(clang++ -dumpversion | cut -d. -f1)
+          sudo apt-get install -y ninja-build "libclang-rt-$v-dev" "llvm-$v"
+          clang++ --version
+          cmake --version
+          python3 --version
+          lscpu
+          sym=/usr/lib/llvm-$v/bin/llvm-symbolizer
+          test -x "$sym" || sym=$(command -v llvm-symbolizer-$v || command -v llvm-symbolizer)
+          test -x "$sym"
+          "$sym" --version
+          echo "ASAN_SYMBOLIZER_PATH=$sym" >> "$GITHUB_ENV"
+          echo "UBSAN_SYMBOLIZER_PATH=$sym" >> "$GITHUB_ENV"
+          # As in the job above: 28 bits of mmap randomisation, and log_path's directory.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          mkdir -p build/sanitiser-reports
+      - name: Configure
+        run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ -DFRACTAL_WERROR=ON "-DFRACTAL_SANITIZE=address;undefined"
+      - name: Build
+        id: build
+        run: cmake --build build/engine --target fractal-tests
+      - name: The kernel paths this runner has
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: build/engine/fractal-tests kernels_report_the_paths
+      - name: Fractal's tests, held to their inventory, on the scalar path
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          FRACTAL_SIMD: scalar
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -417,17 +484,19 @@ jobs:
     # "Tests deferred"); and the Lazy SMP suite, tests/test_threads.cpp, with the engine
     # object's, tests/test_engine.cpp, whose searches run on threads of their own
     # (docs/gates/G1c-engine.md); and 5DUCI's command loop, tests/test_protocol.cpp, whose loops'
-    # engines search on threads of their own, bench and eval included (docs/gates/G1c-protocol.md).
-    # None of the three is ever named below. tests/test_timeman.cpp starts no
-    # thread and takes milliseconds; it runs here too. Then the copied suite, which runs on one
-    # thread, for what that is worth.
+    # engines search on threads of their own, bench and eval included (docs/gates/G1c-protocol.md);
+    # and the self-play tool's, tests/test_selfplay.cpp, whose engine does the same
+    # (docs/gates/G1c-selfplay.md). None of the four is ever named below. tests/test_timeman.cpp
+    # starts no thread and takes milliseconds; it runs here too. The copied suite, which runs on
+    # one thread, runs under this sanitiser in the job below (a delegate's decision of
+    # 6 December 2026, docs/gates/G1c-driver.md: with it this job took 46 minutes of a cap of 60).
     #
     # Left out here: the single-thread search suites added after the base of the search,
     # tests/test_search_driver.cpp and tests/test_tt.cpp (docs/gates/G1c-driver.md, a delegate's
     # decision of 5 December 2026). They start no thread, so this sanitiser has no race to find
     # in them, and they run under address and undefined behaviour on both kernel paths in the
-    # job above. tools/run_tests.py --skip-suite leaves them out, held to an inventory of its
-    # own (tools/inventory/fractal-tests-thread.tsv), which records each as 0 passed and all
+    # two jobs above. tools/run_tests.py --skip-suite leaves them out, held to an inventory of
+    # its own (tools/inventory/fractal-tests-thread.tsv), which records each as 0 passed and all
     # skipped. A suite not named here runs here: every suite that ran under this sanitiser
     # before still does, a new suite does until it is named, and the Lazy SMP suite is never
     # named (NM17).
@@ -440,7 +509,7 @@ jobs:
     #
     # TSAN_OPTIONS: halt_on_error=1 (a report ends the program; by default it carries on and
     # exits 66 at the end); second_deadlock_stack=1 (both stacks of a lock-order report);
-    # log_path as in the job above, with the same last step. GCC's runtime symbolises in
+    # log_path as in the jobs above, with the same last step. GCC's runtime symbolises in
     # process (symbolize=1, the default).
     name: linux sanitisers (gcc, thread)
     runs-on: ubuntu-24.04
@@ -459,17 +528,65 @@ jobs:
           g++ --version
           cmake --version
           python3 --version
-          # As in the job above: 28 bits of mmap randomisation, and log_path's directory.
+          lscpu
+          # As in the jobs above: 28 bits of mmap randomisation, and log_path's directory.
           sudo sysctl -w vm.mmap_rnd_bits=28
           mkdir -p build/sanitiser-reports
       - name: Configure
         run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=g++ -DFRACTAL_WERROR=ON -DFRACTAL_SANITIZE=thread
       - name: Build
         id: build
-        run: cmake --build build/engine --target fractal-tests t5d-tests
+        run: cmake --build build/engine --target fractal-tests
+      - name: The kernel paths this runner has
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's tests but the single-thread search suites added after the base, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --inventory tools/inventory/fractal-tests-thread.tsv
+      - name: Sanitiser reports
+        if: always()
+        run: |
+          shopt -s nullglob
+          reports=(build/sanitiser-reports/*)
+          for r in "${reports[@]}"; do
+            echo "==== $r"
+            cat "$r"
+          done
+          echo "${#reports[@]} sanitiser reports"
+          test "${#reports[@]}" -eq 0
+
+  sanitise-thread-copied:
+    # The copied suite under ThreadSanitizer, in a job of its own (the header of the job above
+    # says why, and what the options are): the same compiler, build type, sanitiser and runtime
+    # options, and the step as it was. The copied suite runs on one thread, so this is for what
+    # that is worth (docs/gates/G1b-sanitisers-symmetries.md, ruling 3); nothing that ran under
+    # this sanitiser was taken out when the job was divided.
+    name: linux sanitisers (gcc, thread, copied suite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PY: python3
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:symbolize=1:log_path=${{ github.workspace }}/build/sanitiser-reports/report
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          g++ --version
+          cmake --version
+          python3 --version
+          lscpu
+          # As in the jobs above: 28 bits of mmap randomisation, and log_path's directory.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          mkdir -p build/sanitiser-reports
+      - name: Configure
+        run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=g++ -DFRACTAL_WERROR=ON -DFRACTAL_SANITIZE=thread
+      - name: Build
+        id: build
+        run: cmake --build build/engine --target t5d-tests
       - name: Copied tests, held to their inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 20
