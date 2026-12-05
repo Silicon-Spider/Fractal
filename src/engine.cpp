@@ -242,7 +242,9 @@ SearchOptions Engine::search_options() const {
   const MemoryDivision d = division();
   o.eval_cache = static_cast<std::size_t>(d.cache_entries);
   o.table_entries = static_cast<std::size_t>(d.table_entries);
-  // The engine owns the table's generation (header comment, "The threads").
+  // A test seam (EngineSeams::search_options), unset in play.
+  if (seams_.search_options) seams_.search_options(o);
+  // The engine owns the table's generation (header comment, "The threads"), whatever the seam did.
   o.new_generation = false;
   return o;
 }
@@ -421,9 +423,14 @@ std::optional<std::string> Engine::go(const GoLimits& limits, EngineSink sink) {
   try {
     main_ = std::thread([this]() { main_thread(run_.get()); });
   } catch (const std::exception& e) {
-    std::lock_guard<std::mutex> l(m_);
-    thinking_ = false;
-    state_ = State::Idle;
+    // Refused: no end record comes. The table's generation has advanced all the same (header
+    // comment, "The threads"), and thinking() was true for a moment: a waiter is told it ended.
+    {
+      std::lock_guard<std::mutex> l(m_);
+      thinking_ = false;
+      state_ = State::Idle;
+    }
+    cv_.notify_all();
     return std::string("go: no thread could be started: ") + e.what();
   }
   started_.fetch_add(1);
@@ -454,7 +461,9 @@ std::optional<std::string> Engine::wait() {
 bool Engine::poll(int thread) {
   Run& r = *run_;
   if (stop_.load(std::memory_order_relaxed) || r.halt.load(std::memory_order_relaxed)) return true;
-  if (thread == 0 && r.poll_clock && now_us() - r.start_us >= r.hard_us) {
+  // The wall clock's hard limit, tested by every thread (header comment, "The time"): whichever
+  // thread is on a core when it passes sees it and halts the others.
+  if (r.poll_clock && now_us() - r.start_us >= r.hard_us) {
     r.halt.store(true);
     return true;
   }
@@ -497,15 +506,23 @@ void Engine::helper(Run& run, int index) {
   const auto k = static_cast<std::size_t>(index - 1);
   try {
     if (seams_.on_thread) seams_.on_thread(index);
-    const t5d::GameState root(position_.turn_start);  // this thread's own copy
-    Search& s = *searches_[static_cast<std::size_t>(index)];
-    s.set_node_limit(std::nullopt);
-    run.helper_nodes[k] = s.run(root, run.depth).counters.nodes;
+    // Told to stop before its search began (stop(), or a limit that halted the run): it does not
+    // search, its count stays 0, and that is not a failure.
+    if (!stop_.load() && !run.halt.load()) {
+      const t5d::GameState root(position_.turn_start);  // this thread's own copy
+      Search& s = *searches_[static_cast<std::size_t>(index)];
+      s.set_node_limit(std::nullopt);
+      run.helper_nodes[k] = s.run(root, run.depth).counters.nodes;
+    }
   } catch (...) {
     run.helper_failed[k] = 1;
   }
   t5d::detail::pool::trim();  // each thread trims itself (G1a ruling 3)
-  if (seams_.on_thread_end) seams_.on_thread_end(index);
+  try {
+    if (seams_.on_thread_end) seams_.on_thread_end(index);
+  } catch (...) {
+    run.helper_failed[k] = 1;
+  }
   live_.fetch_sub(1);
 }
 
@@ -528,8 +545,10 @@ EndRecord Engine::search(Run& run) {
   // Search::run as they start: the generation was advanced by go() before any of them. A
   // helper that cannot be started counts as a failure, and the search goes on with those that
   // were. Starting a thread takes time, the more so while the helpers already started search
-  // beside this one: once a timed go's hard limit has passed, no more are started (their counts
-  // stay 0), so that starting them cannot hold the main thread's first poll past the limit.
+  // beside this one: once a timed go's hard limit has passed, or stop() has been called, or the
+  // run has been halted (a node cap reached), no more are started (their counts stay 0), so that
+  // starting them cannot hold the main thread's first poll past the limit, and no helper searches
+  // a first root that nothing would poll.
   std::vector<std::thread> helpers;
   struct Joiner {
     Run& run;
@@ -546,6 +565,7 @@ EndRecord Engine::search(Run& run) {
   helpers.reserve(static_cast<std::size_t>(run.threads - 1));
   int unstarted = 0;
   for (int i = 1; i < run.threads; ++i) {
+    if (stop_.load() || run.halt.load()) break;
     if (run.poll_clock && now_us() - run.start_us >= run.hard_us) break;
     try {
       helpers.emplace_back([this, &run, i]() { helper(run, i); });
@@ -598,25 +618,33 @@ void Engine::main_thread(Run* run) {
   const SearchThreadMark mark(this);
   live_.fetch_add(1);
   EndRecord end;
+  const auto failed = [&end, run](const char* what) {
+    end = EndRecord{};
+    end.threads = run->threads;
+    end.kind = EndKind::Failed;
+    end.reason = what != nullptr ? std::string("the search failed: ") + what : std::string("the search failed");
+  };
+  // The search, the end record's time (a clock read) and the seam at the thread's end: whatever
+  // throws among them ends the go Failed, with its one end record.
   try {
     end = search(*run);
+    if (end.kind != EndKind::MidTurn && end.kind != EndKind::Failed) {
+      end.time = record_time(*run, end.nodes);
+      end.nps = end.time ? nodes_per_second(end.nodes, *end.time) : 0;
+    }
   } catch (const std::exception& e) {
-    end = EndRecord{};
-    end.threads = run->threads;
-    end.kind = EndKind::Failed;
-    end.reason = std::string("the search failed: ") + e.what();
+    failed(e.what());
   } catch (...) {
-    end = EndRecord{};
-    end.threads = run->threads;
-    end.kind = EndKind::Failed;
-    end.reason = "the search failed";
-  }
-  if (end.kind != EndKind::MidTurn && end.kind != EndKind::Failed) {
-    end.time = record_time(*run, end.nodes);
-    end.nps = end.time ? nodes_per_second(end.nodes, *end.time) : 0;
+    failed(nullptr);
   }
   t5d::detail::pool::trim();  // each thread trims itself (G1a ruling 3)
-  if (seams_.on_thread_end) seams_.on_thread_end(0);
+  try {
+    if (seams_.on_thread_end) seams_.on_thread_end(0);
+  } catch (const std::exception& e) {
+    failed(e.what());
+  } catch (...) {
+    failed(nullptr);
+  }
   {
     std::unique_lock<std::mutex> l(m_);
     if (run->waits_for_stop) {

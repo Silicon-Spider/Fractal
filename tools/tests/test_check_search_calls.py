@@ -99,6 +99,20 @@ class CheckSearchCalls(unittest.TestCase):
         self.assertTrue({"src/search.cpp", "src/tt.cpp", "include/fractal/search.hpp", "include/fractal/tt.hpp"} <= holders, holders)
         self.assertEqual(holders - set(check_search_calls.SOURCES), set())
 
+    def test_the_list_names_every_source_that_drives_the_engine(self):
+        # Every library or program file that includes the engine object's header, or the command
+        # loop's (which drives the engine), is on the list: the loop and `fractal` reach the
+        # search through the engine, so they are held to the same calls.
+        root = TOOL.parent.parent
+        drivers = set()
+        for d in ("src", "include/fractal"):
+            for f in sorted((root / d).iterdir()):
+                if f.suffix in (".cpp", ".hpp") and any(
+                        w in f.read_text(encoding="utf-8") for w in ('"fractal/engine.hpp"', '"fractal/protocol.hpp"')):
+                    drivers.add(f.relative_to(root).as_posix())
+        self.assertTrue({"src/engine.cpp", "include/fractal/protocol.hpp", "src/protocol.cpp", "src/main.cpp"} <= drivers, drivers)
+        self.assertEqual(drivers - set(check_search_calls.SOURCES), set())
+
     def test_the_command_fails_on_an_offender_and_on_a_missing_source(self):
         with tempfile.TemporaryDirectory() as d:
             good = Path(d) / "good.cpp"

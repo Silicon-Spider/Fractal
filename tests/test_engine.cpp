@@ -50,6 +50,11 @@
 //     the end sink still runs: neither is refused, 200 times, one end record a go.
 // 17. Calls from inside a sink (on the search's own thread) are refused with an error text and
 //     never wait for themselves; stop() and thinking() may be called there.
+// 18. Failures after the search: the end record's clock read and the main thread's end seam,
+//     each throwing, end the go Failed with its one end record; the engine searches again.
+// 19. NoTurn: with the search-options seam giving the generator and the detector one node each,
+//     a go stopped before its search ends NoTurn with the reason, at one node; the next go,
+//     not stopped, finds its turn from the detector's witness.
 //
 // Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
 
@@ -1073,4 +1078,117 @@ TEST(engine_calls_from_inside_a_sink) {
   std::printf("  6 calls from the info sink and 6 from the end sink: %d refused as on the search's own thread (\"%s\"); not "
               "thinking in the end sink; the engine searched again after\n",
               refused, from_end.front() ? from_end.front()->c_str() : "");
+}
+
+TEST(engine_failures_at_the_end_of_a_go) {
+  const Watchdog dog("engine_failures_at_the_end_of_a_go");
+  int failures = 0;
+  // The end record's time: one thread under `depth 1` reads the clock when the go starts, for
+  // its one iteration's record and for the end record. The clock throws once the iteration's
+  // record has been delivered, so the read that throws is the end record's.
+  {
+    std::atomic<bool> armed{false};
+    fractal::EngineSeams s;
+    s.clock_us = [&armed]() -> std::int64_t {
+      if (armed.load()) throw std::runtime_error("the end record's clock read threw");
+      return 0;
+    };
+    Engine e(s);
+    small(e);
+    REQUIRE(!e.set_position(position_of("Very Small")));
+    Collector c;
+    EngineSink sink = c.sink();
+    auto info = sink.info;
+    sink.info = [info, &armed](const InfoRecord& r) {
+      info(r);
+      armed.store(true);
+    };
+    REQUIRE(!e.go(depth_limit(1), sink));
+    REQUIRE(c.wait_ends(1));
+    CHECK(!e.wait());
+    CHECK_EQ(c.end_count(), std::size_t{1});
+    CHECK_EQ(c.info_count(), std::size_t{1});
+    CHECK_EQ(c.ends.back().kind, EndKind::Failed);
+    CHECK(c.ends.back().reason.find("the end record's clock read threw") != std::string::npos);
+    CHECK(!e.thinking());
+    CHECK_EQ(e.live_threads(), 0);
+    ++failures;
+    armed.store(false);
+    Collector again;
+    REQUIRE_EQ(run_go(e, again, depth_limit(1)), std::size_t{1});
+    CHECK_EQ(again.ends.back().kind, EndKind::Turn);
+  }
+  // The seam at the main thread's end throws: the go ends Failed, once.
+  {
+    std::atomic<bool> armed{true};
+    fractal::EngineSeams s;
+    s.on_thread_end = [&armed](int i) {
+      if (i == 0 && armed.exchange(false)) throw std::runtime_error("planted at the main thread's end");
+    };
+    Engine e(s);
+    small(e);
+    REQUIRE(!e.set_position(position_of("Very Small")));
+    Collector c;
+    REQUIRE_EQ(run_go(e, c, depth_limit(1)), std::size_t{1});
+    CHECK_EQ(c.ends.back().kind, EndKind::Failed);
+    CHECK(c.ends.back().reason.find("planted at the main thread's end") != std::string::npos);
+    CHECK_EQ(e.live_threads(), 0);
+    ++failures;
+    Collector again;
+    REQUIRE_EQ(run_go(e, again, depth_limit(1)), std::size_t{1});
+    CHECK_EQ(again.ends.back().kind, EndKind::Turn);
+  }
+  CHECK_EQ(failures, 2);
+  std::printf("  %d failures planted after the search (the end record's clock read, the main thread's end seam): one end "
+              "record each, Failed with the reason; the engine searched again after each\n",
+              failures);
+}
+
+TEST(engine_no_turn_when_stopped_in_the_roots_retries) {
+  const Watchdog dog("engine_no_turn_when_stopped_in_the_roots_retries");
+  // The search-options seam gives the generator and the detector one node each, so that the
+  // root's generator yields no turn and the root asks its detector again and again (search.hpp,
+  // "The stop predicate"). stop() is called from the main thread's start seam, before its search:
+  // the first root is entered all the same, and the predicate polled before the first retry ends
+  // it with no turn found. The end record is NoTurn, with its reason, and nothing is proven.
+  std::atomic<Engine*> self{nullptr};
+  std::atomic<bool> stop_at_start{true};
+  fractal::EngineSeams s;
+  s.search_options = [](fractal::SearchOptions& o) {
+    o.generator_nodes = 1;
+    o.detector_nodes = 1;
+  };
+  s.on_thread = [&self, &stop_at_start](int i) {
+    if (i == 0 && stop_at_start.load()) self.load()->stop();
+  };
+  Engine e(s);
+  self.store(&e);
+  small(e);
+  CHECK_EQ(e.search_options().generator_nodes, std::uint64_t{1});
+  CHECK_EQ(e.search_options().detector_nodes, std::uint64_t{1});
+  CHECK(!e.search_options().new_generation);
+  REQUIRE(!e.set_position(position_of("Very Small")));
+  Collector c;
+  REQUIRE_EQ(run_go(e, c, depth_limit(2)), std::size_t{1});
+  const EndRecord& r = c.ends.back();
+  CHECK_EQ(r.kind, EndKind::NoTurn);
+  CHECK(r.stopped);
+  CHECK(!r.turn.has_value());
+  CHECK_EQ(r.reason, std::string("the search was cut short before a legal turn was found or proven absent"));
+  CHECK(!r.result.proven);
+  CHECK_EQ(r.nodes, std::uint64_t{1});
+  CHECK_EQ(c.info_count(), std::size_t{0});
+  // Not stopped, the same root asks until its detector's witness comes: the next go works.
+  stop_at_start.store(false);
+  Collector again;
+  REQUIRE_EQ(run_go(e, again, depth_limit(1)), std::size_t{1});
+  const EndRecord& t = again.ends.back();
+  REQUIRE_EQ(t.kind, EndKind::Turn);
+  CHECK(t.turn_from == fractal::RootTurn::Witness);
+  REQUIRE(t.turn.has_value());
+  CHECK(legal_turn(e.position().turn_start, *t.turn));
+  CHECK_EQ(e.live_threads(), 0);
+  std::printf("  generator and detector at 1 node, stopped before the search: `%s` (%llu node); not stopped: a turn from the "
+              "detector's witness, legal\n",
+              fractal::end_kind_name(r.kind), static_cast<unsigned long long>(r.nodes));
 }

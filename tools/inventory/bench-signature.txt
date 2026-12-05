@@ -1,0 +1,6 @@
+# The signature of `fractal bench` with its default limits (include/fractal/protocol.hpp, "Bench";
+# docs/gates/G1c-protocol.md). Checked by `python tools/check_bench.py --exe build/engine/fractal`.
+# Every change to the search, the net, the bench's positions or its limits moves it: it is then
+# recorded again on purpose, by `python tools/check_bench.py --exe build/engine/fractal --record`,
+# with the reason in the gate report. Never edited by hand.
+signature 5910712389654120484

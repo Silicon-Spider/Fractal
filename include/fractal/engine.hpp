@@ -51,9 +51,12 @@
 //
 // THE TIME (6, NA7; include/fractal/timeman.hpp). From the mover's clock in the `go`, or
 // `movetime`, a soft and a hard limit. On the WALL CLOCK (Nodestime 0) the engine reads the
-// clock seam (steady_clock by default) when the search starts; the stop predicate reads it at
-// every poll while a hard limit is set and answers true once the hard limit has passed, and
-// after each complete iteration the deepening stops once the soft limit has passed. On the NODE
+// clock seam (steady_clock by default) when the search starts; while a hard limit is set, EVERY
+// search thread's stop predicate reads it at every poll, helpers included, and the first poll
+// to find the hard limit passed answers true and halts every thread: with more runnable threads
+// than cores the main thread can sit off a core for tens of milliseconds, and whichever thread
+// is on a core sees the deadline. After each complete iteration the main thread's deepening
+// stops once the soft limit has passed. On the NODE
 // CLOCK (Nodestime n > 0) no clock is ever read: every millisecond of a limit is n nodes, the
 // hard limit is a NODE CAP (below), the soft limit a count compared after each complete
 // iteration, and an info record's time is its nodes / n. `depth` limits as its name says.
@@ -65,6 +68,19 @@
 // atomic fetch_add a poll) and is refused once the count has reached N, which also halts every
 // thread. A thread's first root is always entered without a poll, so the threads' nodes sum to
 // at most N + t: the sum passes the cap by at most the thread count.
+//
+// THE ROOT'S DETECTOR RETRIES (search.hpp, "The stop predicate"; base ruling 2). A root whose
+// generator yielded no turn asks its detector again, its budgets doubled, up to forty times.
+// Those retries are polled by the stop predicate alone, never by the search's node limit. So:
+//  - stop() and the wall clock's hard limit end them, as a search cut short with no turn: the
+//    end record is NoTurn;
+//  - with t > 1 threads a node cap (`nodes`, or the node clock's hard limit) is enforced through
+//    that predicate too (the shared count), so there it can also end them, with NoTurn, where one
+//    thread under the same cap would have found the turn;
+//  - with one thread a node cap, and the node clock's hard limit, are the search's own node
+//    limit, which never ends them: there nothing but the forty doublings and stop() bounds them.
+// No clock is read for the retries on the node clock; the node clock's soft limit is compared
+// after an iteration only, so it does not end them either.
 //
 // With `infinite`, or with no limit at all, the clock limits are not computed and the end
 // record waits for stop(), even when the search ended by itself (a proven result, the depth
@@ -78,12 +94,15 @@
 // its own (its own evaluator and cache), each on its own std::thread with its own copy of the
 // root, every one running the same deepening to the same depth. Thread 0, the MAIN thread, is
 // started by go() and starts the t - 1 HELPERS (none more once a timed go's hard limit has
-// passed: those not started count 0 nodes), and all of them enter Search::run at once. The
+// passed, stop() has been called or the run has been halted: those not started count 0 nodes;
+// a helper that finds stop() called or the run halted when it starts does not search either,
+// counts 0 nodes, and is not a failure), and all of them enter Search::run at once. The
 // table's GENERATION belongs to the engine, its owner: every Search is built with
 // SearchOptions::new_generation off, and go() advances the generation once
 // (TranspositionTable::new_search), on its caller's thread, before any search thread starts; no
 // search thread writes it (tt.hpp: no thread may write it while another uses the table). So
-// each go advances it by exactly one, whatever t is. The answer is the main thread's outcome;
+// each go advances it by exactly one, whatever t is; a go refused because its main thread could
+// not be started has advanced it too. The answer is the main thread's outcome;
 // when it ends, the helpers are told to stop and are joined before the end record is built.
 // Only the main thread's iterations make info records; a record's nodes are the main thread's
 // count (main_nodes) plus the helpers' polls so far (approximate with t > 1); the end record's
@@ -114,8 +133,11 @@
 // THE SINKS. The sink's functions are called on the main search thread, one call at a time,
 // never after the end record. From inside a sink (on the search's own thread) go(),
 // set_position(), set_option(), new_game(), prepare() and wait() are REFUSED with an error text
-// (they would wait for the thread they run on); stop(), thinking(), state() and the accessors
-// may be called. The engine must not be destroyed from a sink: neither joining nor detaching
+// (they would wait for the thread they run on); stop(), thinking(), state(), position() and the
+// option accessors (threads(), hash_mib(), move_overhead(), nodestime(), eval_file(), net(),
+// division(), search_options()) may be called; the eval_cache_* accessors only while no search
+// runs (a helper writes its cache while the main thread's sink runs). The engine must not be
+// destroyed from a sink: neither joining nor detaching
 // its own thread is allowed, so the destructor ends the program there (std::terminate). An
 // exception a sink throws ends the search as Failed (from `info`) or is swallowed (from `end`,
 // delivered once whatever happens).
@@ -123,7 +145,10 @@
 // FOR A CALLER WITH A READER THREAD (5DUCI's command loop, stage B).
 //  - One thread, the reader, makes every call but stop(): set_option, new_game, set_position,
 //    prepare, go, wait and the destructor. These are not to be made from two threads at once.
-//  - stop() may be called from any thread at any time; it is ignored when idle.
+//  - stop() may be called from any thread at any time; it is ignored when idle. A stop() takes
+//    effect only once go() has returned: one that lands earlier (go() clears the request as it
+//    starts the search) is ignored, as a stop while idle is. So a stop from another thread must
+//    come after the go() it is meant for has returned.
 //  - `isready` calls prepare(): it builds what the options need (the table, the searches), so
 //    that the next go starts without allocating; while a search runs it is refused, and
 //    `readyok` may be sent at once all the same.
@@ -300,16 +325,23 @@ struct EngineSink {
 /// Test seams. The defaults are the engine's own.
 struct EngineSeams {
   /// The clock, in microseconds, read on the wall clock only (header comment); empty:
-  /// std::chrono::steady_clock. It is called from the main search thread and from go()'s
-  /// caller, so a test clock must be safe to call from more than one thread.
+  /// std::chrono::steady_clock. It is called from every search thread (each poll tests the hard
+  /// limit, helpers included) and from go()'s caller, so a test clock must be safe to call from
+  /// more than one thread at once.
   std::function<std::int64_t()> clock_us;
   /// Called on each search thread as it starts, with its index (0: the main thread), before it
   /// searches; it may throw, to stand for a failing search.
   std::function<void(int)> on_thread;
   /// Called on each search thread as it ends, with its index, after it has trimmed its handle
-  /// pool (G1a ruling 3) and before its end record (thread 0) or its join (a helper). It must
-  /// not throw.
+  /// pool (G1a ruling 3) and before its end record (thread 0) or its join (a helper). A throw
+  /// from it ends the go Failed (thread 0) or counts as the helper's failure.
   std::function<void(int)> on_thread_end;
+  /// A TEST SEAM, unset in play: called with the options the engine has made for its searches
+  /// (search_options()), which it may change, before every build and every time they are read
+  /// (`eval` reads them). new_generation is set off after it whatever it does (the engine owns
+  /// the table's generation). It lets a test make the generator's and the detector's budgets
+  /// small enough for a root to find no turn (an end record NoTurn).
+  std::function<void(SearchOptions&)> search_options;
 };
 
 /// The kind of the end of a search that ran (header comment, "The end record"): Turn when the
@@ -354,7 +386,8 @@ class Engine {
   const GamePosition& position() const noexcept { return position_; }
 
   /// Starts a search and returns at once: nothing, or why it was refused (a search is
-  /// running), in which case no end record comes. Otherwise `sink` receives the info records
+  /// running, or its main thread could not be started; the latter has advanced the table's
+  /// generation), in which case no end record comes. Otherwise `sink` receives the info records
   /// and, once, the end record.
   std::optional<std::string> go(const GoLimits& limits, EngineSink sink);
   /// Asks the search to stop (and ends the wait of a search that ended by itself). Safe from
