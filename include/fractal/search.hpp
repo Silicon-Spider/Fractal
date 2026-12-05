@@ -199,7 +199,12 @@
 // limit stopped: every rule of this comment about the node limit holds of it. The predicate
 // is called on the search's thread, often (once a node), so it must be cheap; it takes no
 // argument. A search it stopped is reproduced, counter for counter, only by a predicate that
-// answers the same at the same calls: one that reads a clock is not deterministic.
+// answers the same at the same calls: one that reads a clock is not deterministic. One more
+// place polls it, and it alone (never the node limit, which does not stop a root from finding
+// its turn): before each time the root asks its detector again (THE BUDGET RULE), so that in
+// timed play the hard limit bounds the retries. Polled true there, the root asks no more and
+// the search ends as one cut short, with no turn found; those calls are polls beyond the
+// count above.
 //
 // THE NODE (6.1), at depth 1 or more, in order: the probe, the hint, the generator, the store.
 // A node is a PV NODE when its window is wider than one (beta - alpha > 1).
@@ -255,7 +260,9 @@
 // LOWER. SearchOptions::pvs off: every turn gets (-beta, -a), as the first piece searched.
 //
 // THE DRIVER (NA1). run() deepens, iteration d = 1 .. depth, on one table that persists across
-// runs of one Search (clear() empties it; run() only advances its generation). Iteration d's
+// runs of one Search (clear() empties it; run() only advances its generation - and not even
+// that with SearchOptions::new_generation off, for the threads of one search over one table,
+// whose owner advances it once before any of them runs). Iteration d's
 // root window is the whole line when d < aspiration_depth, when aspiration is off, or when the
 // last complete iteration's value is a mate score or not EXACT; else (v - delta, v + delta). A
 // root at or below its alpha FAILS LOW, at or above its beta FAILS HIGH: the failed side is
@@ -482,6 +489,11 @@ struct SearchOptions {
   Value aspiration_delta = 50;
   int aspiration_depth = 4;
   int aspiration_widenings = 4;
+  /// run() starts a new generation of the table (tt.hpp: what replacement reads). Off for
+  /// the threads of one search over one shared table: the generation is a plain byte that no
+  /// thread may write while another uses the table, so the table's owner advances it once
+  /// (TranspositionTable::new_search) before any thread runs. It shapes no value.
+  bool new_generation = true;
   /// Test seams, not switches of play. `deepen` off: one search at the depth asked, the whole
   /// line for a window. `pvs` off: every turn searched with (-beta, -max(alpha, best)).
   bool deepen = true;
