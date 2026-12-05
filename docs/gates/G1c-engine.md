@@ -228,6 +228,11 @@ By the session, on 5 December 2026. The piece's two commits in the worktree (`84
 
 - **Not run:** the nightly tier; `fractal-legality --verify` (no copied code changed); g++, MSYS2 and the address and undefined-behaviour sanitisers, which CI runs; the whole suite under ThreadSanitizer.
 
+**CI on the merged commit** (`3b407c1`, run 47463683570; a table of the branch's runs is in `G1c-driver.md`, "CI"). It was the first build of this piece by any compiler but Apple clang, and nothing had to change.
+
+- **Seven jobs passed:** linux gcc 13.3, linux clang 18, Windows MSYS2 g++ 16.2, arm64, the gate's commit tier, the copy check, and address and undefined behaviour (30 min 20 s). Each build job printed "test_engine.cpp 18 0 0", "test_threads.cpp 12 0 0", "test_timeman.cpp 9 0 0", "total 333 0 0" and "inventory: 20 suites as recorded (fractal-tests.tsv)"; the address and undefined-behaviour job ran the 333 cases on the widest path and again on the scalar path.
+- **The thread sanitiser on g++ passed the whole suite,** the engine's and Lazy SMP's cases among them: "total 333 0 0 (333 selected, 3452.0 s)", no ThreadSanitizer report. It did so under the workflow as pushed, which runs every suite, two seconds before the job's cap of 60 minutes cancelled it; the copied suite's step did not run. So the job is not green, and will not be until the workflow's commit is pushed ("At the merge", above), but the run the thread sanitiser owes this piece (NM17) has been made once on CI's compiler.
+
 ## Rulings needed
 
 Rulings 1 to 5 are the brief's open choices on memory and threads; 6 to 13 on time and the records; 14 to 20 are choices made in the building; 21 and 22 are the thread-sanitiser job and what stays owed; 23 to 26 come from the reviews; 27 is the session's, at the merge. Each says what was built, the alternative and a recommendation.
