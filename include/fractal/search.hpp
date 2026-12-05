@@ -168,10 +168,15 @@
 // detector's own split between checkmate and stalemate is not read, so that every verdict takes
 // its check status from one function. If the detector stops, the node takes its static
 // evaluation with bound NONE and proven clear. At the root alone a detector its node or
-// positions budget stopped is asked again, both budgets doubled each time (at most 40 times),
+// positions budget stopped is asked again, both budgets doubled each time (at most
+// SearchOptions::root_detector_retries times: 40 unless set lower),
 // until it answers or its memory ceiling stops it, so that the root always has a legal turn when
 // one exists: the best searched turn, or the first turn its generator yielded (when the node
-// limit cut every turn short), or the detector's witness.
+// limit cut every turn short), or the detector's witness. Forty doublings pass any budget a
+// run can spend, so at the default the root asks until it is answered. Set lower, the retries
+// can run out: the root has then found no turn and proved none absent, takes the unproven
+// evaluation as any node whose detector stopped does, and the outcome carries no turn and is
+// not marked stopped.
 //
 // THE SEARCH (6.1, 6.3; NA6, NA9). Depth-first alpha-beta in negamax form, fail-soft, over
 // whole turns, to a fixed depth in turns, on one thread. At depth 0, the static evaluation
@@ -318,6 +323,9 @@ inline constexpr Value kMate = kScoreClamp + kMaxPly + 1;  // 32,256
 inline constexpr Value kMateLeast = kMate - kMaxPly;  // 32,001
 /// Above every value a search returns: the open window's edges.
 inline constexpr Value kInfinity = kMate + 1;
+/// The most times a root asks its detector again (SearchOptions::root_detector_retries): with
+/// both budgets doubled each time, forty doublings pass any budget a run can spend.
+inline constexpr int kMaxRootDetectorRetries = 40;
 
 /// The score of the side to move at a node at `ply` that is mated there.
 constexpr Value mated_at(int ply) noexcept { return -(kMate - ply); }
@@ -471,6 +479,15 @@ struct SearchOptions {
   std::uint64_t detector_nodes = 100000;
   /// The most positions the detector may hold at once (SearchBudget::max_stored).
   std::size_t detector_stored = 100000;
+  /// How often the root asks its detector again, both budgets doubled each time, when its node
+  /// or positions budget stopped it (header comment, "The budget rule"): 0 to
+  /// kMaxRootDetectorRetries, which is the default and the rule as first built. A root whose
+  /// retries run out with no answer has found no turn and proved none absent: it takes the
+  /// unproven evaluation, as any node whose detector stopped does, and the outcome carries no
+  /// turn and is not marked stopped. Self-play sets a small number, so that no game can wait
+  /// on one root for an unbounded time and each game stays a function of its seed and
+  /// settings (spec 9.2, ND7). It is in the table's tag with the four budgets.
+  int root_detector_retries = kMaxRootDetectorRetries;
   /// "Mandatory boards only" below the root (5.5). Off: the full set everywhere.
   bool candidate_limit = true;
   /// The most nodes the search enters; none, no limit.

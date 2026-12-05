@@ -797,7 +797,7 @@ TEST(tt_a_table_is_shared_only_by_searches_of_one_net_and_one_set_of_value_shapi
   CHECK(t.tag() == std::optional<TableTag>(a));
   std::vector<TableTag> others;
   others.push_back(tag_of(net1));
-  for (int f = 0; f < 6; ++f) {
+  for (int f = 0; f < 7; ++f) {
     TableTag o = a;
     switch (f) {
       case 0: o.candidate_limit = false; break;
@@ -805,6 +805,7 @@ TEST(tt_a_table_is_shared_only_by_searches_of_one_net_and_one_set_of_value_shapi
       case 2: o.generator_stored += 1; break;
       case 3: o.detector_nodes += 1; break;
       case 4: o.detector_stored += 1; break;
+      case 5: o.root_detector_retries = static_cast<std::uint8_t>(o.root_detector_retries - 1); break;
       default: o.relation_scope = 2; break;
     }
     others.push_back(o);

@@ -194,8 +194,9 @@ enum class StoreResult : std::uint8_t {
 
 /// The identity of the searches that may share a table (header comment, "Who may share a
 /// table"): the net's, and the options that change a value - the candidate limit, the four
-/// budgets of the generator and the detector, and the evaluator's relation scope. The search
-/// fills it from its own net and options.
+/// budgets of the generator and the detector, how often the root asks its detector again (it
+/// changes what a root stores), and the evaluator's relation scope. The search fills it from
+/// its own net and options.
 struct TableTag {
   std::uint64_t net = 0;  // net_identity
   bool candidate_limit = true;
@@ -203,6 +204,7 @@ struct TableTag {
   std::uint64_t generator_stored = 0;
   std::uint64_t detector_nodes = 0;
   std::uint64_t detector_stored = 0;
+  std::uint8_t root_detector_retries = 0;
   std::uint8_t relation_scope = 0;  // RelationScope, as its integer
 
   friend bool operator==(const TableTag&, const TableTag&) noexcept = default;

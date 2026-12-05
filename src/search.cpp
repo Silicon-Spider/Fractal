@@ -52,10 +52,6 @@ constexpr bool product_within(std::int64_t a, std::int64_t b, std::int64_t limit
   return out <= limit;
 }
 
-// How often the root asks the detector again, its budget doubled each time (5.4: the root
-// always plays a legal turn).
-constexpr int kRootDetectorRetries = 40;
-
 constexpr std::uint64_t saturating_add(std::uint64_t a, std::uint64_t b) noexcept {
   return a > std::numeric_limits<std::uint64_t>::max() - b ? std::numeric_limits<std::uint64_t>::max() : a + b;
 }
@@ -439,6 +435,9 @@ void Search::check_options() const {
   }
   if (options_.aspiration_depth < 1) throw std::invalid_argument("search: aspiration_depth must be at least 1");
   if (options_.aspiration_widenings < 0) throw std::invalid_argument("search: aspiration_widenings must not be negative");
+  if (options_.root_detector_retries < 0 || options_.root_detector_retries > kMaxRootDetectorRetries) {
+    throw std::invalid_argument("search: root_detector_retries must be 0 to " + std::to_string(kMaxRootDetectorRetries));
+  }
 }
 
 TableTag Search::tag() const {
@@ -449,6 +448,7 @@ TableTag Search::tag() const {
   t.generator_stored = options_.generator_stored;
   t.detector_nodes = options_.detector_nodes;
   t.detector_stored = options_.detector_stored;
+  t.root_detector_retries = static_cast<std::uint8_t>(options_.root_detector_retries);
   t.relation_scope = static_cast<std::uint8_t>(options_.evaluator.scope);
   return t;
 }
@@ -1044,8 +1044,9 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     std::size_t detector_stored = options_.detector_stored;
     t5d::MateResult mr = ask_detector(s, budget(detector_nodes, detector_stored), rep);
     // The root must return a legal turn (5.4): there, a detector its node or positions budget
-    // stopped is asked again with both doubled, until it answers or its memory ceiling stops it.
-    for (int again = 0; ply == 0 && again < kRootDetectorRetries && mr.verdict == t5d::Outcome::Unknown &&
+    // stopped is asked again with both doubled, until it answers, its memory ceiling stops it,
+    // or it has been asked again SearchOptions::root_detector_retries times.
+    for (int again = 0; ply == 0 && again < options_.root_detector_retries && mr.verdict == t5d::Outcome::Unknown &&
                         (rep.detector_stop == BudgetStop::Nodes || rep.detector_stop == BudgetStop::Positions);
          ++again) {
       // The stop predicate bounds the retries (in timed play the hard limit must: G1c's ruling
