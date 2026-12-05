@@ -9,8 +9,8 @@ test_net_file.cpp	41	0
 test_notation.cpp	7	0
 test_pool.cpp	17	0
 test_relations.cpp	18	0
-test_search_base.cpp	24	0
-test_search_driver.cpp	30	0
+test_search_base.cpp	27	0
+test_search_driver.cpp	32	0
 test_small_words.cpp	1	0
 test_symmetry.cpp	14	0
 test_tt.cpp	15	0

@@ -216,6 +216,86 @@ Timings here are this machine's, under load from other agents' builds, and are f
 - **The CI step** is now two: `--driver plain` and the full driver, each about 16 s here on 467 positions when the review ran them; after the reviews, three runs each took 13.9 to 49.2 s and 11.8 to 49.7 s under load (`docs/MEASUREMENTS.md` entry 20). The full driver clears a table of 262,144 entries (10 MB) before each position.
 - **A table of the default size** is 262,144 entries of 40 bytes, 10 MB a search. The tests use 4,096 entries.
 
+## A correction to the base's proof typing
+
+Made on 5 December 2026, after the reviews, on `phase-1c-search` at `3935ee1`, on the MacBook Air under Apple clang 15.0.0 (clang-1500.1.0.2.5), Release, warnings as errors. It changes the base's proof typing, so it holds for `plain()` and the full driver alike; it has no switch.
+
+**What was wrong: a proven win dropped, nothing false claimed.** At the end of a node the window types the bound: EXACT when alpha < best < beta. EXACT is proven only when both halves are: the best turn proven worth at least its value (`lower_support`) and every turn proven worth at most its value (`upper_ok`). Then "an unproven score is never a mate" replaced an unproven mate score by ±32,000 with bound NONE. So a node that was not cut off, held a turn proven to mate, and had one sibling not proven at most (a child the candidate limit cut short, whose own lower bound rested on grandchildren cut short in turn) returned +32,000, NONE, unproven. The win it had proven was dropped: the driver's early end never fired, and the protocol would print no mate. The mirror held for a loss: a node every turn of which was proven to lose, whose best turn's loss was proven only as a bound, returned -32,000, NONE.
+
+**The change.** Where the window types the bound EXACT and the exact claim is not proven, the node keeps the half it proved, before the "never a mate" rule:
+
+- a mating score (at least `kMateLeast`) with `lower_support`: (value, LOWER, proven), a win (`proves_win`);
+- a mated score (at most `-kMateLeast`) with `upper_ok` and no skip: (value, UPPER, proven), a loss (`proves_loss`). With a skip the bound is already LOWER or NONE, and the rule that a node that skipped never proves a loss applies first.
+
+A value that is not a mate score keeps EXACT, not proven. This is ruling 21 of the base ("a complete node may carry a proven mate score as the weak bound") applied at the node that found the mate. It is sound by the header comment's own definitions: the LOWER claim rests only on `lower_support`, the UPPER claim only on `upper_ok` with no skip, which are exactly the conditions "Results" gives for each half, so nothing is claimed that those rules did not already prove. The typing moved, unchanged but for these two lines, into a function of its own, `fractal::node_result(best, alpha, beta, skipped, lower_support, upper_ok)`, which `Search::node` calls and a test holds case by case. `include/fractal/search.hpp`'s "Results" says so.
+
+**The table and the driver, read and tested.** A node may now store (mating score, LOWER, proven) where it stored (32,000, NONE, unproven). The store's form checks (`src/tt.cpp`, `check_form` and `decode`) refuse a mate score only with the proven bit clear, and a proven result only with bound NONE: this entry passes both. Re-basing reads the value alone, whatever the bound. A later probe uses it under the existing rules: a LOWER entry cuts only at or above beta, at a node that is neither a PV node nor the root. Nothing in `tt.hpp` or `src/tt.cpp` changed. `Search::run` ends deepening at a complete iteration whose result proves a win or a loss; a root whose window was open returns a mate score strictly inside it, so such an iteration is complete, and its outcome is that iteration's result, line and turn. A case holds all of this (below). With aspiration, the last complete value being a mate score already opens the window; a root that fails high on a narrow window widens until the window opens, then returns its mate inside it (the same case, with aspiration from depth 2). The mate guard and widening read the best value, not the result, and did not change.
+
+**Measured** with `fractal-searchcheck --records build/t0db --stride 40 --nodes 200000 --net test:1 --driver plain` (583 turn starts), test net 1, the candidate limit on:
+
+| Depth | Proven wins at distance 1, before | After | Searches the node limit stopped, before / after | Checksum before | Checksum after |
+| ---: | ---: | ---: | --- | --- | --- |
+| 2 | 21 | 21 | 64 / 64 | 14381645264871036570 | 14381645264871036570 |
+| 3 | 4 | 15 | 269 / 269 | 14465281640615173846 | 3858337019429769759 |
+
+- **At depth 2 nothing moved:** the same 21 wins, every counter and the checksum. Each sibling of a mating turn has only leaves below it there, so it is proven at most even where the limit cuts it short.
+- **At depth 3 the proven wins at distance 1 rose from 4 to 15,** and the proven losses further off than distance 0 from 3 to 6; every counter (nodes, cut-offs, candidate stops, the node limit's stops) is the same before and after, so only the results' value, bound and proven bit moved, and the checksum with them. "findings: 0" both times: every proven mate the tool saw is a checkmate by the detector. The 6 still missing against depth 2 were not traced one by one; the node limit stopped 269 searches at depth 3 against 64 at depth 2, and a search it stopped proves a win only from what it searched.
+- **Against the brief:** it quoted 5 wins and 227 stopped searches at depth 3 on the committed base (`0a420dc`), against 4 and 269 here. The session traced it to its own brief: the run those figures came from had `--net bootstrap`, and the brief called that "the test net". The two runs used different nets, so their counts are not comparable, and nothing in the tree is at fault.
+- Each run took about 28 minutes at depth 2 and 90 at depth 3 here, two at once, under load: for scale only.
+
+**Pins and checksums.** No pin moved and no checksum CI holds moved, so nothing was recorded again.
+
+- The base's six pins (`search_pins_value_line_and_nodes_at_depth_three`, under `plain()`) and the driver's six (`driver_pins_value_line_nodes_and_depth_at_depth_three`) print the values, lines, node counts and depths they printed before. Neither checks a bound, and no pinned root had a sibling unproven at most: the mate in one has one board, so no node below it is cut short.
+- CI's two lines (`--depth 2 --nodes 1000 --stride 50 --net test:1`): `--driver plain` 10077710911993804378 before and after, the full driver 1885327506247645378 before and after, "findings: 0", every counter the same. At depth 2 each sibling of a mating turn has only leaves below it, so it is proven at most even where the limit cuts it short, and no root drops a win.
+- `docs/MEASUREMENTS.md` entries 19 and 20 are not edited.
+
+**Tests.** Three cases and one long one in `tests/test_search_base.cpp` (section 10), two and one long one in `tests/test_search_driver.cpp` (section 15); `tests/search_reference.hpp` gains the position and the seams they share, and `check_nodes` a ply from which claims are held to the reference (default 0, every claim, as before).
+
+| Case | What it holds |
+| --- | --- |
+| `search_proof_typing_node_result_case_by_case` | 24 cases by hand (each half kept, each half's support required, skips, a mate at its window's edge, the least mate scores, non-mate values at and inside the clamp), then 432 results over a grid of values, windows and the three flags: no unproven mate, no proven NONE, nothing EXACT or UPPER after a skip, no loss proven after a skip, each proven half with its support, every non-mate value typed by its window alone, and every proven half of a mate inside its window kept |
+| `search_proof_typing_a_mate_in_one_beside_optional_boards_is_proven_at_depths_three_and_four` | A new position: the mate in one's board, with a White pawn on an optional board for White and a Black pawn on one for Black, so that the candidate limit can cut short every node below the root. `plain()`, the limit on, both nets, depths 3 and 4: the outcome proves a win at distance 1, as LOWER (the exact claim was not proven), the line's first turn is Qb1-b7 and the detector calls the result checkmate; 108 siblings were not proven at most. Every node's checks, its claims held to the reference at depth 3 (at depth 4 in the long case) |
+| `search_proof_typing_a_node_all_of_whose_turns_lose_proves_the_loss_as_upper_and_never_after_a_skip` | Black to move, every Black turn lets White mate at once (proven from the generator and the detector first). Below each White node every child that has a turn returns an unproven evaluation (its generator made to throw before its first turn, its detector made to stop: the seams). Each White node returns (mating, LOWER, proven); the root (mated at ply 2, UPPER, proven), a proven loss; limit on and off, both nets, every claim held to the reference. With the root's generator made to throw when asked for a second turn, the root skips and returns (-32,000, NONE, unproven), never a loss |
+| `driver_proof_typing_a_mate_in_one_beside_optional_boards_is_proven_at_depths_three_and_four` | The same position on the full driver, both nets, depths 3 and 4, deepening (it ends at depth 2, the first iteration that proves the win) and in one iteration (`deepen` off: the table, the hint, PVS): the win at distance 1 proven every time, 4 of the 8 outcomes as LOWER; every check of a driver's run, the claims against the reference at depth 3 |
+| `driver_proof_typing_a_root_that_proves_its_win_as_lower_ends_deepening_there` | The mate in one, every child of the root that has a turn made to return an unproven evaluation: asked for depth 4, the driver (defaults, and aspiration from depth 2 with delta 10) ends at depth 2 with (mating at 1, LOWER, proven), two iterations, the last complete and its line the outcome's, Qb1-b7, `RootTurn::Best`; the root's last search inside its window and not cut short; the root's entry in the table (mating at 1, LOWER, proven, depth 2); every check of a driver's run. With aspiration the root failed high first |
+| The two long cases | The depth-4 searches of the two position cases, every claim from two turns down held to the reference (from one turn down the reference's memo grew past 1.5 GB) |
+
+The second case fails on the code before the change (the outcome 32,000, NONE, unproven at both depths and both nets), and so do the third (the root -32,000, EXACT, unproven, and each White node 32,000, NONE), the fourth (the four one-iteration searches) and the fifth (32,000, NONE; deepening went on to depth 4): planted by turning the new rule off, the suite rebuilt, the five cases run, `src/search.cpp` restored and its SHA-256 checked. The base's and the driver's reference checks over their own positions (NM15, honest bounds, the sweeps) pass on the changed code.
+
+**Faults planted,** each alone in `node_result`, `fractal-tests` rebuilt and the five new cases run, the file restored and its SHA-256 checked after each (a scratch script outside the tree):
+
+| Fault | Caught by |
+| --- | --- |
+| The new LOWER given without `lower_support` | The case-by-case case (12 failures) |
+| The new UPPER given with a skip (returned at once, before the skip rules, whenever a mated best lies inside the window with `upper_ok`) | The case-by-case case (16); the losing node's case, its root after a skip (16) |
+| The new UPPER given without `upper_ok` | The case-by-case case (12) |
+| The rule applied to a value that is not a mate (each half kept for any positive or negative value) | The case-by-case case (14) |
+
+- **The first fault cannot happen in a search,** only in `node_result` called directly: a mating best at a node whose window types it EXACT comes from a child that returned a mated score, which is always proven, and EXACT or UPPER unless the child's window lay at or below that mated score, when the parent's best could not lie inside its own window. So `lower_support` holds wherever the rule can apply, and only the case that calls the function catches the fault. The fourth claims nothing false either (each half it keeps is supported): it is caught because the case holds a non-mate value to its window's typing.
+
+
+**Checks,** on the tree as left, under Apple clang 15.0.0 (clang-1500.1.0.2.5) on the MacBook Air:
+
+| Check | What it printed |
+| --- | --- |
+| `cmake --build build/engine` | Built, warnings as errors |
+| The copied suite | "total 366 0 3"; "inventory: 29 suites as recorded (t5d-tests.tsv)" |
+| Fractal's suite | "test_search_base.cpp 27 0 0", "test_search_driver.cpp 32 0 0", "total 292 0 0"; "inventory: 17 suites as recorded (fractal-tests.tsv)", after the inventory was recorded again once by `--write-inventory` (it had reported "test_search_base.cpp: recorded 24 passed, 0 skipped; this run 27 passed" and "test_search_driver.cpp: recorded 30 passed, 0 skipped; this run 32 passed"; the diff is those two lines) |
+| The thread job's line, without the sanitiser | "test_search_base.cpp 27 0 0", "test_search_driver.cpp 0 0 32", "total 245 0 47"; "inventory: 17 suites as recorded (fractal-tests-thread.tsv)", after it was recorded again by its own command with both `--skip-suite` options (the diff: `test_search_base.cpp` 24 to 27 passed, `test_search_driver.cpp` 30 to 32 skipped). The three base cases start no thread and run there, about 3 s of this machine's time natively |
+| `tools/check_provenance.py` | "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing" |
+| `tools/check_docs.py` | "0 problem(s)" |
+| `tools/copy_check.py` | "194 files of this repository"; "0 match(es) to settle, 3 waived" |
+| `tools/check_search_calls.py` | "4 search sources, 0 findings" |
+| `python -m unittest discover -s tools/tests` | "Ran 35 tests", "OK" |
+| `harness.py verify` | All eight sections "ok" |
+| `harness.py gate --tier commit` | "oracle layer [commit]: ok"; "engine differential: SMOKE TEST - PASSED"; "0 declined" |
+| `fractal-searchcheck`, CI's two lines | `--driver plain` 10077710911993804378, the full driver 1885327506247645378; "findings: 0" each |
+| `fractal-tests long_driver` | Both cases "ok"; "2 passed, 0 failed, 2 run" |
+| `fractal-tests long_search` | All three cases "ok"; the process was then stopped while freeing memory at exit (below), so it printed no summary line |
+
+- **Not run:** the nightly tier; `fractal-legality --verify` (no copied code changed); g++, MSYS2 and the sanitisers, which CI runs.
+- **`long_search` is slow to exit here:** after its last case passes, the reference's memo is freed at exit, and with this machine short of memory it had not finished after 85 minutes, when it was stopped. It does so without the new long case too (`long_search_nm15` and `long_search_honest` alone were still freeing it after 10 minutes, and were stopped): it is not this change's. The new long case alone, with the driver's, ran in 5 s.
+
 ## Review
 
 Three independent reviews read this piece on 4 and 5 December 2026, each in a copy of the tree on the MacBook Air, under Apple clang 15.0.0 (clang-1500.1.0.2.5), Release, warnings as errors: one of soundness; one of the checks and portability; one of the tests, with faults planted afresh. None changed a file in the repository. Every finding was accepted, and each is closed below or in the rulings, but one: a per-case timeout (T12).
@@ -284,7 +364,7 @@ The first delegate also noted, for Fergus: Apple clang is in no CI job, and a ma
 
 ## Rulings needed
 
-Rulings 1 to 15 are the choices the design made, each listed as the design asked. Rulings 16 to 31 are choices made in the building. Rulings 32 to 36 come from the reviews and from the three additions the next pieces need.
+Rulings 1 to 15 are the choices the design made, each listed as the design asked. Rulings 16 to 31 are choices made in the building. Rulings 32 to 36 come from the reviews and from the three additions the next pieces need. Ruling 38 comes from the correction to the base's proof typing made after them.
 
 1. **PROVEN reads "to at least its depth",** which follows from ruling 3 of the base ("a hit returns the stored bit unchanged") once a hit may be deeper than asked. The alternative keeps the proven bit of a deeper hit only for a mate score. No deeper cut happened in any search from a cleared table, so the restatement changed no claim the tests saw; with a table kept across searches (16 deeper cuts in the case built for them) the claims held at the entry's depth. **Recommended:** confirm.
 2. **The table trusts the 64-bit key for a cut.** A false hit needs two positions with one key in one slot, about 5 x 10^-20 a probe, and it could carry a mate. The alternative is a second, independent check on entries that hold a mate score. Where exactness is free the key is not trusted alone: the hint is recognised by position. **Recommended:** confirm, and look again when Lazy SMP multiplies the probes.
@@ -323,3 +403,5 @@ Rulings 1 to 15 are the choices the design made, each listed as the design asked
 35. **`Search::set_node_limit`** replaces the node limit for later runs, the engine setting it for each `go`. A `Search` is used by one thread, so it is never called during a run; the node limit shapes no value, so the table's tag is unchanged. The alternative passes the node limit to `run()`. **Recommended:** accept.
 36. **`IterationReport::line`** holds a complete iteration's principal variation, the root's turn first, and is empty for an iteration cut short; the protocol's `info` lines read it. The alternative also gives the interrupted iteration's line, marked as such, which the outcome already carries when it is taken. **Recommended:** accept.
 37. **The thread-sanitiser job leaves out the single-thread search suites added after the base** (`test_search_driver.cpp` and `test_tt.cpp`, 45 cases), by `run_tests.py --skip-suite`, held to `tools/inventory/fractal-tests-thread.tsv`, which records each as 0 passed and all skipped. **Decided by a delegate** on 5 December 2026, for Fergus to confirm or reverse. With them the job was estimated at about 70 minutes against its cap of 60. Both run on one thread, where that sanitiser has no race to find, and both run under address and undefined behaviour on both kernel paths. Nothing that ran under the thread sanitiser was taken out and the cap is unchanged. A later suite is left out only if it starts no thread; the Lazy SMP suite never is (NM17; `G1b.md` rulings 11 and 12). The alternatives: (a) raise the cap and run everything, over an hour a push and more with each piece; (b) run there only the suites that start threads (`test_pool.cpp`, `test_legality.cpp`, `test_inline_vector.cpp`, later Lazy SMP) and the copied suite, which takes out the evaluation suites and the base search that run there today and belongs with ruling 3 of `G1b-sanitisers-symmetries.md`; (c) two thread jobs. The address and undefined-behaviour job is unchanged; past 45 minutes it is split by kernel path, nothing left out. **Recommended:** confirm, and rule on (b) with G1b's ruling 3.
+
+38. **A node keeps the proven half of an exact mate claim** ("A correction to the base's proof typing", above). Where the window types a node's bound EXACT and the exact claim is not proven, a mating score whose best turn is proven worth at least it is kept as LOWER and proven, and a mated score of a node that skipped nothing, every turn of which is proven worth at most its value, as UPPER and proven; every other unproven mate score is still clamped to ±32,000 with no bound. It is ruling 21 of the base applied at the node that found the mate, claims nothing the header's rules did not already prove, applies in every mode, `plain()` included, and moved no pin and no checksum CI holds. The alternative leaves the base as it was: such a win is reported one iteration later, at a depth where every sibling of the mating turn happens to be proven at most, or not at all when the node limit or the clock stops the search first, and the protocol prints no mate meanwhile; the driver's early end does not fire. **Recommended:** confirm.

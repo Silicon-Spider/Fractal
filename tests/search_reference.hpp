@@ -28,7 +28,10 @@
 // set-ups, the turn starts of two seeded games of each, the hand-built checkmate and stalemate,
 // a mate in one, the two tempting roots of NM15's second half, and a position with an optional
 // board for each side; wide_position builds positions of many playable boards. test_search_base.cpp's
-// header comment says what each is.
+// header comment says what each is. Outside positions(): a mate in one beside optional boards,
+// and the seams that make chosen nodes return an unproven evaluation (successors_with_a_turn,
+// stopped_detector, unproven_at), which the proof-typing cases read; for them check_nodes also
+// takes the ply from which claims are held to the reference.
 //
 // A test case reads these on the main thread: check_nodes and check_spending report through
 // t5d_test::record_failure, whose counter is a plain int.
@@ -40,7 +43,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -280,6 +285,59 @@ inline GameState optional_for_both() {
   return GameState(std::move(mv));
 }
 
+// A mate in one beside optional boards (not one of positions(): the proof-typing cases use it).
+// Timeline 0 is the mate in one's board (White's king c6 and queen b1, Black's king a8; half-turn
+// 2, White to move); -1, Black's first branch, at half-turn 6 with White to move, holds a White
+// pawn on h3 (White's optional board); +1, White's first branch, at half-turn 5 with Black to
+// move, holds a Black pawn on h6 (Black's optional board after White's turn). So every node below
+// the root may play a quiet move on an optional board, and the candidate limit cuts it short.
+inline GameState mate_in_one_beside_optional_boards() {
+  Multiverse mv(BoardSize{}, false);
+  mv.add_timeline(NewTimeline{0, 2,
+                              {board_of({{"c6", pc(PieceKind::King, W)}, {"b1", pc(PieceKind::Queen, W)}, {"a8", pc(PieceKind::King, B)}})},
+                              std::nullopt, 0, std::nullopt});
+  mv.add_timeline(NewTimeline{-1, 6, {board_of({{"h3", pc(PieceKind::Pawn, W)}})}, B, 1, std::nullopt});
+  mv.add_timeline(NewTimeline{1, 5, {board_of({{"h6", pc(PieceKind::Pawn, B)}})}, W, 1, std::nullopt});
+  mv.set_to_move(W);
+  return GameState(std::move(mv));
+}
+
+// The successors of `s` that have a legal turn (a generator with no budget yields one).
+inline std::vector<GameState> successors_with_a_turn(const GameState& s) {
+  std::vector<GameState> out;
+  const Neutral neutral;
+  TurnGenerator gen(s, neutral, TurnUnit::Successors);
+  while (std::optional<GeneratedTurn> t = gen.next()) {
+    TurnGenerator below(t->result, neutral, TurnUnit::Successors);
+    if (below.next()) out.push_back(t->result);
+  }
+  return out;
+}
+
+// A detector that always stops: no verdict, stopped by its budget.
+inline MateResult stopped_detector(const GameState&, Detector, const SearchBudget&) {
+  MateResult r;
+  r.verdict = Outcome::Unknown;
+  r.stats.stopped_by_budget = true;
+  return r;
+}
+
+// Seams under which a node at any of `states` has its generator throw before its first turn and
+// its detector stop: such a node returns its static evaluation, bound NONE, not proven (search.hpp,
+// "The budget rule"). Built with the test seams, since no natural position stops a generator
+// at a chosen node.
+inline SearchSeams unproven_at(std::shared_ptr<const std::vector<GameState>> states) {
+  SearchSeams seams;
+  seams.detect_mate = &stopped_detector;
+  seams.on_generator = [states](fractal::GeneratorPoint point, std::uint64_t, const GameState& s) {
+    if (point == fractal::GeneratorPoint::Threw) return;
+    if (std::any_of(states->begin(), states->end(), [&](const GameState& x) { return x == s; })) {
+      throw std::runtime_error("test: this node's generator throws");
+    }
+  };
+  return seams;
+}
+
 inline const std::vector<Pos>& positions() {
   static const std::vector<Pos> all = [] {
     std::vector<Pos> out;
@@ -378,8 +436,10 @@ inline std::optional<GameState> replayed(const GameState& s, const std::vector<M
 }
 
 // The checks every node report must pass (search.hpp, "Results"; spec 6.3), its proven claim
-// held to the reference's full-width value. Returns the number of claims checked.
-inline std::size_t check_nodes(const std::vector<NodeLog>& nodes, int net, const std::string& where, int min_ply = 0) {
+// held to the reference's full-width value. Returns the number of claims checked. A node at a ply
+// below `min_ply` is passed over; one at a ply below `claims_from` has every check but its claim's
+// against the reference (whose full-width tree may be too large to build in a default case).
+inline std::size_t check_nodes(const std::vector<NodeLog>& nodes, int net, const std::string& where, int min_ply = 0, int claims_from = 0) {
   std::size_t claims = 0;
   for (const NodeLog& n : nodes) {
     const NodeReport& r = n.rep;
@@ -405,7 +465,7 @@ inline std::size_t check_nodes(const std::vector<NodeLog>& nodes, int net, const
     if (r.searched > 0 && r.yielded == 0 && !r.witness && r.hint != fractal::HintUse::Replayed) {
       fail("turns searched that no generator yielded");
     }
-    if (res.proven) {
+    if (res.proven && r.ply >= claims_from) {
       ++claims;
       // The claim is of the node's depth, or at a table cut of the entry's; a verdict's entry
       // (kMaxPly) holds at every depth, so at the node's.

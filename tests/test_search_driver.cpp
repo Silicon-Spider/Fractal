@@ -50,6 +50,11 @@
 // 12. Plain is the base (9.16): plain() and the driver agree with the limit off, and plain()
 //     leaves every counter of the driver at 0.
 // 13. Pins (9.15): the driver's own value, line, nodes and depth for the base's six positions.
+// 14. The stop predicate, and the node limit set between runs.
+// 15. The proof typing (docs/gates/G1c-driver.md, "A correction to the base's proof typing"): the
+//     mate in one beside optional boards proven at depths 3 and 4, deepening and not; and a root
+//     whose win is proven only as LOWER (built with the seams) is a complete iteration whose
+//     outcome carries the mating turn and line, deepening ends there, and the table holds it.
 
 #include <algorithm>
 #include <cstddef>
@@ -395,6 +400,18 @@ std::size_t check_run(const DriverRun& run, int net, const std::string& where, T
   const std::size_t claims = check_nodes(run.nodes, net, where);
   tally.claims += claims;
   return claims;
+}
+
+// The same, every claim but held to the reference: for a search whose full-width tree is too
+// large to build in a default case.
+void check_run_without_claims(const DriverRun& run, const std::string& where, Tally& tally) {
+  tally.add(run.out.counters);
+  tally.nodes += run.nodes.size();
+  if (run.out.counters.hints_unmatched != 0) fail(where + ": a replayed hint the generator never yielded");
+  check_counts_and_lines(run, where, tally);
+  check_driver_nodes(run.nodes, where, tally);
+  check_stores(run, where, tally);
+  (void)check_nodes(run.nodes, 0, where, 0, fractal::kMaxPly + 1);
 }
 
 // The node checks of the base and of the driver, for a run whose table was planted (so that its
@@ -1966,4 +1983,111 @@ TEST(driver_set_node_limit_replaces_the_limit_for_later_runs) {
   }
   std::printf("  set_node_limit: %zu runs, each equal to a new search made with that limit\n", compared);
   CHECK_EQ(compared, std::size_t{20});
+}
+
+// ==== 15. The proof typing ======================================================================================
+
+TEST(driver_proof_typing_a_mate_in_one_beside_optional_boards_is_proven_at_depths_three_and_four) {
+  const GameState s = mate_in_one_beside_optional_boards();
+  Tally tally;
+  std::size_t lower = 0;
+  for (const bool deepen : {true, false}) {
+    for (int net = 0; net < 2; ++net) {
+      for (const int depth : {3, 4}) {
+        SearchOptions o = driver_options(true);
+        o.deepen = deepen;
+        const DriverRun run = run_driver(net_of(net), s, depth, o);
+        const std::string where = std::string("mate in one beside optional boards, ") + net_name(net) + ", depth " + std::to_string(depth) +
+                                  (deepen ? ", deepening" : ", one iteration");
+        const SearchResult& r = run.out.result;
+        if (!fractal::proves_win(r) || r.value != fractal::mating_at(1)) fail(where + ": the win is not proven");
+        if (r.bound == Bound::Lower) ++lower;
+        REQUIRE(!run.out.line.empty());
+        CHECK(run.out.turn.has_value() && *run.out.turn == run.out.line.front());
+        const std::optional<GameState> after = replayed(s, run.out.line.front());
+        REQUIRE(after.has_value());
+        CHECK(detect_mate(*after, Detector::Hypercuboid, SearchBudget::nodes(1000000)).verdict == Outcome::Checkmate);
+        // Deepening ends at the first iteration that proves the win; the mate shows at depth 2.
+        if (deepen) CHECK_EQ(run.out.depth, 2);
+        if (!deepen) CHECK_EQ(run.out.depth, depth);
+        if (depth == 3 || deepen) {
+          check_run(run, net, where, tally);
+        } else {
+          // Depth 4 in one iteration: every check of a run but the claims against the reference
+          // (its full-width trees are large: the long case below holds them).
+          check_run_without_claims(run, where, tally);
+        }
+      }
+    }
+  }
+  std::printf("  a mate in one beside optional boards on the driver: %zu of 8 outcomes the lower half; %zu claims held\n", lower, tally.claims);
+  CHECK(lower > 0);
+}
+
+TEST(long_driver_proof_typing_the_mate_in_one_beside_optional_boards_holds_to_the_reference_at_depth_four) {
+  // The default case's depth-4 searches in one iteration, every claim from two turns down held to
+  // the reference (the root's win is the mate itself, checked there; the claims above at depth 3
+  // are the default case's, and the full-width trees of depth 3 below the root are too large).
+  const GameState s = mate_in_one_beside_optional_boards();
+  Tally tally;
+  for (int net = 0; net < 2; ++net) {
+    SearchOptions o = driver_options(true);
+    o.deepen = false;
+    const DriverRun run = run_driver(net_of(net), s, 4, o);
+    const std::string where = std::string("mate in one beside optional boards, depth 4, one iteration, ") + net_name(net);
+    CHECK(fractal::proves_win(run.out.result));
+    check_run_without_claims(run, where, tally);
+    tally.claims += check_nodes(run.nodes, net, where, 0, 2);
+  }
+  std::printf("  a mate in one beside optional boards at depth 4 on the driver: %zu claims held to the reference\n", tally.claims);
+}
+
+TEST(driver_proof_typing_a_root_that_proves_its_win_as_lower_ends_deepening_there) {
+  // The mate in one, every child of the root that has a turn made to return an unproven
+  // evaluation (the seams): from depth 2 the root's exact claim is not proven, and it keeps its
+  // proven lower half. That iteration is complete (its root returned inside its window), its
+  // outcome carries the mating turn and line, deepening ends there though depth 4 was asked, and
+  // the root's entry holds the win, LOWER and proven.
+  const GameState s = mate_in_one();
+  auto unproven = std::make_shared<std::vector<GameState>>(successors_with_a_turn(s));
+  REQUIRE(!unproven->empty());
+  const SearchResult want{fractal::mating_at(1), Bound::Lower, true};
+  Tally tally;
+  for (const bool aspire : {false, true}) {
+    for (int net = 0; net < 2; ++net) {
+      SearchOptions o = driver_options(true);
+      if (aspire) {
+        o.aspiration_depth = 2;
+        o.aspiration_delta = 10;
+      }
+      const std::string where = std::string("a root whose win is proven as lower, ") + net_name(net) + (aspire ? ", aspiration from depth 2" : "");
+      const DriverRun run = run_driver(net_of(net), s, 4, o, unproven_at(unproven));
+      const SearchOutcome& out = run.out;
+      if (!(out.result == want)) fail(where + ": " + std::to_string(out.result.value) + " " + fractal::bound_name(out.result.bound));
+      CHECK(fractal::proves_win(out.result));
+      CHECK(!out.stopped && !out.interrupted);
+      CHECK_EQ(out.depth, 2);
+      REQUIRE(out.iterations.size() == 2);
+      CHECK(out.iterations.back().complete);
+      CHECK(out.iterations.back().result == want);
+      CHECK(out.iterations.back().line == out.line);
+      REQUIRE(out.line.size() == 1);
+      CHECK_EQ(text_of(out.line.front(), false), std::string("(0T1)Qb1(0T1)b7"));
+      CHECK(out.turn.has_value() && *out.turn == out.line.front());
+      CHECK(out.turn_from == fractal::RootTurn::Best);
+      if (aspire) CHECK(out.counters.aspiration_fail_highs > 0);
+      // The root's last search, inside its window, not cut short.
+      const NodeReport& root = run.nodes.back().rep;
+      CHECK(root.ply == 0 && root.alpha < root.best && root.best < root.beta && !root.skipped);
+      bool stored = false;
+      for (const auto& [key, e] : run.entries) {
+        if (key != s.zobrist()) continue;
+        stored = true;
+        CHECK(e.value == fractal::mating_at(1) && e.bound == Bound::Lower && e.proven && e.depth == 2);
+      }
+      CHECK(stored);
+      check_run(run, net, where, tally);
+    }
+  }
+  std::printf("  a root whose win is proven as lower: 4 searches, each ended at depth 2 with the mate; %zu claims held\n", tally.claims);
 }
