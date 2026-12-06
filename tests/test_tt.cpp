@@ -797,7 +797,8 @@ TEST(tt_a_table_is_shared_only_by_searches_of_one_net_and_one_set_of_value_shapi
   CHECK(t.tag() == std::optional<TableTag>(a));
   std::vector<TableTag> others;
   others.push_back(tag_of(net1));
-  for (int f = 0; f < 7; ++f) {
+  // Every field of the tag but the net, each in turn (the net is the first of `others`).
+  for (int f = 0; f < 11; ++f) {
     TableTag o = a;
     switch (f) {
       case 0: o.candidate_limit = false; break;
@@ -806,10 +807,16 @@ TEST(tt_a_table_is_shared_only_by_searches_of_one_net_and_one_set_of_value_shapi
       case 3: o.detector_nodes += 1; break;
       case 4: o.detector_stored += 1; break;
       case 5: o.root_detector_retries = static_cast<std::uint8_t>(o.root_detector_retries - 1); break;
-      default: o.relation_scope = 2; break;
+      case 6: o.relation_scope = 2; break;
+      case 7: o.quiescence_turns += 1; break;
+      case 8: o.quiescence_captures += 1; break;
+      case 9: o.quiescence_evasions += 1; break;
+      default: o.exchange_test = !o.exchange_test; break;
     }
+    CHECK(!(o == a));
     others.push_back(o);
   }
+  CHECK_EQ(others.size(), std::size_t{12});
   for (const TableTag& o : others) CHECK_THROWS_AS(t.bind(o), std::invalid_argument);
   CHECK(t.tag() == std::optional<TableTag>(a));
   t.store(3, entry(1, Bound::Lower, false, 1));

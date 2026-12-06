@@ -147,7 +147,7 @@ struct Engine::Run {
   GoLimits limits;
   EngineSink sink;
   int threads = 1;
-  int depth = kMaxPly;
+  int depth = 1;  // go() sets it
   bool waits_for_stop = false;
   std::optional<std::string> failure;  // prepare() failed
   bool mid_turn = false;
@@ -170,6 +170,7 @@ struct Engine::Run {
   // The helpers' polls answered "go on" so far, for the info records (approximate).
   std::atomic<std::uint64_t> helper_polled{0};
   std::vector<std::uint64_t> helper_nodes;   // each helper's count, written before its join
+  std::vector<std::uint64_t> helper_q_nodes; // each helper's q-nodes, written before its join
   std::vector<char> helper_failed;
   // The main thread's root searches (header comment, "The root's detector in the end record").
   RootWatch root_watch;
@@ -223,6 +224,8 @@ std::string refused_on_search_thread(const char* what) {
 }
 
 }  // namespace
+
+int go_depth(std::optional<int> asked, int deepest) noexcept { return asked ? std::clamp(*asked, 1, deepest) : deepest; }
 
 EndKind end_kind_of(const SearchOutcome& out) noexcept {
   if (out.turn) return EndKind::Turn;
@@ -442,7 +445,10 @@ std::optional<std::string> Engine::go(const GoLimits& limits, EngineSink sink) {
   run->threads = threads_;
   run->nodestime = nodestime_;
   run->mid_turn = !position_.partial.empty();
-  run->depth = limits.depth ? std::clamp(*limits.depth, 1, kMaxPly) : kMaxPly;
+  // The depth (header comment, "The time"): the search's greatest depth, which a limit above it
+  // is clamped to. With no searches built the go fails (run->failure) and searches nothing.
+  const int deepest = searches_.empty() ? 1 : searches_.front()->max_depth();
+  run->depth = go_depth(limits.depth, deepest);
 
   // The time (header comment): the mover's clock or movetime, unless infinite.
   TimeLimits tl;
@@ -482,6 +488,7 @@ std::optional<std::string> Engine::go(const GoLimits& limits, EngineSink sink) {
   const bool counted = nodestime_ > 0 || (run->threads == 1 && limits.nodes.has_value() && !tl.hard);
   run->reads_clock = !counted;
   run->helper_nodes.assign(static_cast<std::size_t>(std::max(run->threads - 1, 0)), 0);
+  run->helper_q_nodes.assign(run->helper_nodes.size(), 0);
   run->helper_failed.assign(run->helper_nodes.size(), 0);
   // The table's new generation, once a go, here, before any search thread starts: its only
   // writer (header comment, "The threads").
@@ -587,7 +594,9 @@ void Engine::helper(Run& run, int index) {
       const t5d::GameState root(position_.turn_start);  // this thread's own copy
       Search& s = *searches_[static_cast<std::size_t>(index)];
       s.set_node_limit(std::nullopt);
-      run.helper_nodes[k] = s.run(root, run.depth).counters.nodes;
+      const SearchOutcome h = s.run(root, run.depth);
+      run.helper_nodes[k] = h.counters.nodes;
+      run.helper_q_nodes[k] = h.counters.q_nodes;
     }
   } catch (...) {
     run.helper_failed[k] = 1;
@@ -676,9 +685,13 @@ EndRecord Engine::search(Run& run) {
   end.root_detector = run.root_watch.record;
   end.thread_nodes.reserve(static_cast<std::size_t>(run.threads));
   end.thread_nodes.push_back(out.counters.nodes);
+  end.thread_q_nodes.reserve(static_cast<std::size_t>(run.threads));
+  end.thread_q_nodes.push_back(out.counters.q_nodes);
+  end.depth_asked = run.depth;
   end.nodes = out.counters.nodes;
   for (std::size_t k = 0; k < run.helper_nodes.size(); ++k) {
     end.thread_nodes.push_back(run.helper_nodes[k]);
+    end.thread_q_nodes.push_back(run.helper_q_nodes[k]);
     end.nodes += run.helper_nodes[k];
     if (run.helper_failed[k] != 0) ++end.helper_failures;
   }

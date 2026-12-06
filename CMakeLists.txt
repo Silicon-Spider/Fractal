@@ -53,6 +53,9 @@ option(FRACTAL_WERROR "Treat compiler warnings as errors" OFF)
 # file and line to each frame. MinGW has no sanitiser runtime: there the undefined-behaviour
 # checks alone run, each as a trap, with
 #   -DFRACTAL_SANITIZE=undefined -DCMAKE_CXX_FLAGS=-fsanitize-undefined-trap-on-error
+# In such a build the sweeps of tests/test_search_quiescence.cpp take a sample of their positions
+# (docs/gates/G1c-quiescence.md, "The suite under the sanitisers"). The full sample: run the tests
+# with the environment variable FRACTAL_FULL_SAMPLE=1, which only a sanitised build reads.
 set(FRACTAL_SANITIZE "" CACHE STRING
     "Sanitisers for every target, compiled and linked: a list such as address;undefined, or thread (empty: none)")
 set(FRACTAL_SANITIZE_FLAGS "")
@@ -324,6 +327,10 @@ target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 # later suites. test_tt holds the transposition table and the packed sub-move (spec 6, NA2).
 # test_search_driver holds the driver - the table in the search, the hint, PVS, iterative
 # deepening and aspiration (spec 6, 6.1; NA1, NA2) - to the same reference, NM15 again.
+# test_search_quiescence holds quiescence (spec 6.2, NA5): the quiescence scorer and the exchange
+# test to the reference's own reading of a capture turn, the evaluator's facts, the table's tag,
+# and the q-node to plain minimax with Q at its horizon (NM15 again), its caps, check status from
+# the royal flags and the table at the horizon.
 # test_notation holds the text of 5DUCI to the moves and states of the rules engine (spec 11).
 # test_timeman holds the time manager's limits to hand-computed cases (spec 6, NA7); test_engine
 # the engine object - its options, its one end record a go, its limits and NE4's determinism -
@@ -356,6 +363,7 @@ add_executable(fractal-tests
   tests/test_relations.cpp
   tests/test_search_base.cpp
   tests/test_search_driver.cpp
+  tests/test_search_quiescence.cpp
   tests/test_selfplay.cpp
   tests/test_small_words.cpp
   tests/test_symmetry.cpp

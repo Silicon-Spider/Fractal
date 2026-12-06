@@ -59,7 +59,10 @@
 // stops once the soft limit has passed. On the NODE
 // CLOCK (Nodestime n > 0) no clock is ever read: every millisecond of a limit is n nodes, the
 // hard limit is a NODE CAP (below), the soft limit a count compared after each complete
-// iteration, and an info record's time is its nodes / n. `depth` limits as its name says.
+// iteration, and an info record's time is its nodes / n. `depth` limits as its name says, up
+// to the search's GREATEST DEPTH (Search::max_depth(): kMaxPly less the quiescence turns, 253
+// with the default 2): a `depth` above it searches to it, and a go with no depth limit deepens
+// to it.
 // Every limit given binds.
 //
 // THE NODE CAP N (`nodes`, the node clock's hard limit, the lesser when both are given). With
@@ -287,7 +290,7 @@ struct GoLimits {
   /// By t5d::index_of(colour): White's, then Black's. Only the mover's is read.
   std::array<SideClock, 2> clocks{};
   std::optional<std::int64_t> movetime;
-  /// Turns, clamped to 1 .. kMaxPly; none: kMaxPly.
+  /// Turns, clamped to 1 .. the search's greatest depth (Search::max_depth()); none: that depth.
   std::optional<int> depth;
   std::optional<std::uint64_t> nodes;
   bool infinite = false;
@@ -358,6 +361,11 @@ struct EndRecord {
   /// threw or never started: 0); their sum is `nodes`. Empty when no search ran (MidTurn,
   /// Failed).
   std::vector<std::uint64_t> thread_nodes;
+  /// Each thread's q-nodes (SearchCounters::q_nodes), in thread_nodes' order and on its terms.
+  std::vector<std::uint64_t> thread_q_nodes;
+  /// The depth every thread's search was given (go_depth: the go's depth clamped to the search's
+  /// greatest, or that greatest when none was asked); 0 when no search ran.
+  int depth_asked = 0;
   std::optional<std::int64_t> time;
   std::uint64_t nps = 0;
   int threads = 1;
@@ -401,6 +409,10 @@ struct EngineSeams {
 /// outcome holds a turn; with none, Mated for a proven loss and Stalemated for exactly
 /// {0, EXACT, proven}, unless the search was cut short (stopped); NoTurn otherwise. Pure.
 EndKind end_kind_of(const SearchOutcome& out) noexcept;
+
+/// The depth a go searches to (header comment, "The time"): `asked` clamped to 1 .. `deepest`,
+/// the search's greatest depth (Search::max_depth()); with no depth asked, `deepest`. Pure.
+int go_depth(std::optional<int> asked, int deepest) noexcept;
 
 // ==== D. The engine ==================================================================
 

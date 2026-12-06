@@ -41,6 +41,11 @@
 // 14. stop() before the helpers start (from the main thread's start seam, 8 threads): no helper
 //     is started, none searches, the counts are 0 and no failure; the engine searches after.
 //     A helper that finds stop() called at its own start does not search either.
+// 15. Quiescence on every thread (the sixth delegate's condition 16): the options the engine builds
+//     every thread's Search with have quiescence on, at the search's default; a search of depth 1
+//     under them counts every node but the root as a q-node (a node of depth 0 is the q-root); and
+//     gos of depth 1 with 2 and 4 threads search q-nodes, counted from the end record's per-thread
+//     nodes by that identity.
 //
 // Cases 10 to 13 hold what a helper did, and whether a helper gets to search, or to poll, before
 // the main thread ends the go is thread timing's choice (a helper that starts after the run has
@@ -668,4 +673,64 @@ TEST(threads_stop_before_the_helpers_start) {
               "node(s) in all; then a go of %d threads to a legal turn; a helper stopped at its own start searched %llu "
               "nodes\n",
               kThreads, static_cast<unsigned long long>(r.nodes), kThreads, static_cast<unsigned long long>(h.thread_nodes[1]));
+}
+
+TEST(threads_quiescence_q_nodes_on_gos_of_two_and_four_threads) {
+  const Watchdog dog("threads_quiescence_q_nodes_on_gos_of_two_and_four_threads");
+  int gos = 0;
+  int helpers_searched = 0;
+  std::uint64_t go_q_nodes = 0;
+  std::uint64_t helper_q_nodes = 0;
+  int turns = 0;
+  for (const int t : {2, 4}) {
+    Engine e;
+    setup(e, t);
+    // The options every thread's Search is built with (src/engine.cpp, build()): quiescence on.
+    const fractal::SearchOptions o = e.search_options();
+    turns = o.quiescence_turns;
+    CHECK(o.quiescence_turns > 0);
+    CHECK_EQ(o.quiescence_turns, fractal::SearchOptions{}.quiescence_turns);
+    for (const char* v : {"Very Small", "Small", "Standard - Turn Zero", "Misc - Timeline Battleground"}) {
+      REQUIRE(!e.set_position(position_of(v)));
+      // One search of depth 1 under those options, on this thread: its q-nodes are its nodes less
+      // the root.
+      {
+        fractal::Search alone(e.net(), o);
+        const fractal::SearchOutcome out = alone.run(e.position().turn_start, 1);
+        CHECK(out.counters.q_nodes > 0);
+        CHECK_EQ(out.counters.q_nodes + 1, out.counters.nodes);
+      }
+      Collector c;
+      REQUIRE_EQ(run_go(e, c, depth_limit(1)), std::size_t{1});
+      const EndRecord& r = c.ends.back();
+      REQUIRE_EQ(r.kind, EndKind::Turn);
+      REQUIRE_EQ(r.thread_nodes.size(), static_cast<std::size_t>(t));
+      REQUIRE_EQ(r.thread_q_nodes.size(), static_cast<std::size_t>(t));
+      CHECK_EQ(r.depth_asked, 1);
+      // Each thread that searched was given depth 1 and entered the root once: the rest of its nodes
+      // are q-nodes, which the end record's per-thread q-node counts hold on every thread.
+      std::uint64_t q_nodes = 0;
+      for (std::size_t k = 0; k < r.thread_nodes.size(); ++k) {
+        if (r.thread_nodes[k] == 0) {  // a helper that did not search: the main thread had ended
+          CHECK_EQ(r.thread_q_nodes[k], std::uint64_t{0});
+          continue;
+        }
+        CHECK_EQ(r.thread_q_nodes[k] + 1, r.thread_nodes[k]);
+        q_nodes += r.thread_nodes[k] - 1;
+        if (k > 0) {
+          helper_q_nodes += r.thread_nodes[k] - 1;
+          ++helpers_searched;
+        }
+      }
+      CHECK(q_nodes > 0);
+      go_q_nodes += q_nodes;
+      ++gos;
+    }
+  }
+  CHECK_EQ(gos, 8);
+  CHECK(go_q_nodes > 0);
+  CHECK(helper_q_nodes > 0);  // the helpers, summed over the 8 gos, searched q-nodes
+  std::printf("  %d gos of depth 1 with 2 and 4 threads on 4 positions, quiescence %d on every thread: %llu q-nodes searched, %llu of "
+              "them on the %d helpers that searched\n",
+              gos, turns, static_cast<unsigned long long>(go_q_nodes), static_cast<unsigned long long>(helper_q_nodes), helpers_searched);
 }

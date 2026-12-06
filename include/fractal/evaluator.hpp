@@ -116,6 +116,13 @@
 // included (false, both, with no relations: eval.hpp, "The relation scope"). Its stats
 // count what its readings asked of movegen (EvaluatorStats::movegen).
 //
+// THE FACTS OF THE LAST EVALUATION (Evaluator::last_facts; for quiescence, spec 6.2, which
+// reads the mover's captures and the defences of the exchange test from them). Phase 1 reads
+// the facts afresh at every evaluation, whether its records then come from the cache or not,
+// into memory the evaluator reuses; the accessor shows them as they stand: exactly
+// fractal::relation_facts of the last state evaluated under the evaluator's scope, until the
+// next evaluation overwrites them. An evaluation that throws leaves them unspecified.
+//
 // THE COUNTERS (EvalCounters) depend on a switch, COUNTING, fixed when the evaluator is
 // made (a record keeps its clips only when it is built with counting on):
 //  - Counting on: every counter equals the reference's. A record keeps the piece-activation
@@ -135,6 +142,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "fractal/eval.hpp"
@@ -286,6 +294,11 @@ class Evaluator {
   /// Throws as that does, and std::logic_error if the net has been edited since it was
   /// validated.
   Evaluation evaluate(const t5d::GameState& s);
+
+  /// The facts of the last evaluation (header comment, "The facts of the last evaluation"):
+  /// fractal::relation_facts of its state under scope(), in that function's order; empty
+  /// under scope NONE and before any evaluation. Valid until the next call of evaluate().
+  std::span<const RelationFact> last_facts() const noexcept { return facts_; }
 
   /// The kernels' path, whether it counts, and the relations it reads.
   Path path() const noexcept { return kernels_->path; }

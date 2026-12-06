@@ -427,6 +427,11 @@ By the session, on 5 December 2026. The piece's three commits in the worktree (`
 - **`protocol_bench_engine`, `protocol_bench_follows_evalfile` and `protocol_eval_moved_stack_map`:** each writes its net in a directory of the test's own (`tests/own_dir.hpp`), and `saved_net` takes the directory. `protocol_bench_engine` failed when another test program removed the net of the same name.
 - **The faults these cases exist to catch still fail them** (`G1c-selfplay.md`, faults W1 to W4: the bench's Hash, the bench ignoring EvalFile, countclass printing the stack, EvalFile read and the bootstrap kept).
 
+**Changed since, with the quiescence piece** (6 December 2026; `G1c-quiescence.md`). No file of the protocol changed. Two things a user of `fractal` sees did:
+
+- **The bench's signature moved, from 5910712389654120484 to 15630643317106850130,** recorded again by its command (`tools/check_bench.py --record`). The engine builds its searches from `SearchOptions`' defaults, which now hold quiescence of two turns, so the bench's 24 searches of 5,000 nodes are other trees (117,377 nodes in all where there were 120,000). Where this report gives the old number it is the search's before that piece.
+- **A depth above the search's greatest is searched to the greatest.** The protocol's own ranges are as they were: `go depth N` is still read from 0 to `kMaxPly` and `bench depth` refused above it. The engine clamps beyond that (`G1c-engine.md`, "At the merge"), so `go depth 255` and a bare `go` search to 253 with quiescence at its default.
+
 ## Delegate decisions
 
 Fergus's instruction of 4 December 2026 ("continue with using a fable agent to answer questions you would normally ask me and when updating the spec doc") puts to a delegated agent each question the session would have asked him; the first, third and fourth delegates' decisions are in `G1c-driver.md`, "Delegate decisions". For this piece the second delegate decided four things about 5DUCI beyond the draft, on 4 December 2026, before the piece was built. It changed no file and opened no other engine's file. Each decision is Fergus's to confirm or reverse.

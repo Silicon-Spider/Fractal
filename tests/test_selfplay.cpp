@@ -1085,7 +1085,9 @@ TEST(selfplay_slice_rule) {
 
 TEST(selfplay_ranges_combine) {
   const Watchdog dog("selfplay_ranges_combine");
-  const std::vector<std::uint64_t> all = {6, 7, 22, 23, 38};
+  // Game 39 rather than 38: with quiescence the default search, game 38 at 20 nodes takes seconds
+  // and game 39 a hundredth of one; any five games hold what the case holds.
+  const std::vector<std::uint64_t> all = {6, 7, 22, 23, 39};
   sp::Player whole(small_settings(), setups());
   std::vector<sp::GameSummary> w;
   for (const std::uint64_t g : all) w.push_back(whole.play(g));
@@ -1093,7 +1095,7 @@ TEST(selfplay_ranges_combine) {
   std::vector<std::string> lines;
   {
     sp::Player a(small_settings(), setups());
-    for (const std::uint64_t g : {std::uint64_t{23}, std::uint64_t{38}}) lines.push_back(sp::data_line(a.play(g)));
+    for (const std::uint64_t g : {std::uint64_t{23}, std::uint64_t{39}}) lines.push_back(sp::data_line(a.play(g)));
   }
   {
     sp::Player b(small_settings(), setups());
@@ -1116,7 +1118,7 @@ TEST(selfplay_ranges_combine) {
   std::vector<sp::GameSummary> twice = {w[0], w[0]};
   CHECK(throws_with([&twice]() { (void)sp::in_game_order(twice); }, "appears twice"));
   CHECK_EQ(exact, 5);
-  std::printf("  games 6, 7, 22, 23, 38 by one engine, and in two ranges by two engines read back from %d lines of data (each "
+  std::printf("  games 6, 7, 22, 23, 39 by one engine, and in two ranges by two engines read back from %d lines of data (each "
               "exact): the same checksum and tables\n",
               exact);
 }
@@ -2083,10 +2085,15 @@ TEST(selfplay_program_combine) {
     CHECK(r.err.find(why) != std::string::npos);
     if (r.status == 2 && r.err.find(why) != std::string::npos) ++errors;
   };
-  const Ran rc = run({"--games", "38..38", "--nodes", "21"});
+  // The runs that differ one setting are of game 22 (Very Small - Open, a game no file they are
+  // combined with holds), which ends in a few turns under every setting here, test net 1 included;
+  // only the seed's run is of game 38, whose seed-7 stream refuses an opening start (below).
+  // (With quiescence the default search, game 38 at 20 nodes takes seconds, and game 23 under test net 1
+  // eight, where game 22 takes a hundredth of one.)
+  const Ran rc = run({"--games", "22..22", "--nodes", "21"});
   const std::string c = file("c.txt", rc.out);
   error_is(program({"--combine", a, c}), "nodes is '20' in " + a + " and '21' in " + c);
-  const Ran rd = run({"--games", "38..38", "--retries", "2"});
+  const Ran rd = run({"--games", "22..22", "--retries", "2"});
   const std::string d = file("d.txt", rd.out);
   error_is(program({"--combine", a, d}), "retries is '4' in " + a + " and '2' in " + d);
   const Ran re = run({"--games", "38..38", "--seed", "7"});
@@ -2292,7 +2299,7 @@ TEST(selfplay_program_combine) {
     if (alone.status == 1 && std::find(at_default.begin(), at_default.end(), g.nodes) == at_default.end()) ++held;
   }
   // Every one of the 16 settings, differed in turn from the first run's (games 6..7): through the
-  // program's flag where there is one (game 38 run with it; the nodes, retries and seed runs are
+  // program's flag where there is one (game 22 run with it; the nodes, retries and seed runs are
   // those above), by editing the setting line of that run's output where there is none; each
   // refused with the key and both values named.
   {
@@ -2302,24 +2309,24 @@ TEST(selfplay_program_combine) {
       std::string key;
       std::string out;  // the output of a run whose flag differs it
     };
-    const auto at38 = [&run](const std::vector<std::string>& flag) {
-      std::vector<std::string> args = {"--games", "38..38"};
+    const auto at22 = [&run](const std::vector<std::string>& flag) {
+      std::vector<std::string> args = {"--games", "22..22"};
       args.insert(args.end(), flag.begin(), flag.end());
       const Ran v = run(args);
       CHECK_EQ(v.status, 0);
       return v.out;
     };
     const std::vector<Differ> by_flag = {
-        {"commit", at38({"--commit", "x"})},
-        {"net", at38({"--evalfile", net.string()})},
+        {"commit", at22({"--commit", "x"})},
+        {"net", at22({"--evalfile", net.string()})},
         {"seed", re.out},
-        {"cap_turns", at38({"--cap-turns", "199"})},
-        {"cap_boards", at38({"--cap-boards", "399"})},
+        {"cap_turns", at22({"--cap-turns", "199"})},
+        {"cap_boards", at22({"--cap-boards", "399"})},
         {"nodes", rc.out},
         {"retries", rd.out},
-        {"hash", at38({"--hash", "65"})},
-        {"cross_check_nodes", at38({"--cross-check-nodes", "999"})},
-        {"recheck", program({"--games", "38..38", "--nodes", "20"}).out},  // the recheck on: no --no-recheck
+        {"hash", at22({"--hash", "65"})},
+        {"cross_check_nodes", at22({"--cross-check-nodes", "999"})},
+        {"recheck", program({"--games", "22..22", "--nodes", "20"}).out},  // the recheck on: no --no-recheck
     };
     std::set<std::string> refused;
     const auto refuses = [&refused, &file](const std::string& key, const std::string& first, const std::string& a_text,

@@ -1,13 +1,16 @@
 // Fractal - include/fractal/search.hpp
 //
-// The search (docs/SPEC.md 5.3, 5.4, 5.5, 6, 6.1 steps 1, 3, 5, 7, 9 and 10, 6.3; NT3-NT6,
-// NA1, NA2, NA6, NA9; step 8 of spec 14.2, its first two pieces): the values a search returns,
-// the option scores the turn generator orders turns by, the candidate set, the budget rule,
-// alpha-beta over whole turns with the proof rules, the transposition table's probe and store
-// (include/fractal/tt.hpp holds the table), the hint, PVS, and the driver: iterative deepening
-// with aspiration windows. Later pieces add quiescence, pruning, the null move, killers and
-// history, time and threads to these files; none of them is here. SearchOptions::plain() is
-// the first piece's search, node for node, kept as the tests' reference.
+// The search (docs/SPEC.md 5.3, 5.4, 5.5, 6, 6.1 steps 1, 3, 5, 7, 9 and 10, 6.2, 6.3; NT3-NT6,
+// NA1, NA2, NA5, NA6, NA9; step 8 of spec 14.2, its first three pieces): the values a search
+// returns, the option scores the turn generator orders turns by, the candidate set, the budget
+// rule, alpha-beta over whole turns with the proof rules, the transposition table's probe and
+// store (include/fractal/tt.hpp holds the table), the hint, PVS, the driver (iterative
+// deepening with aspiration windows), and quiescence (6.2): the value at the horizon, the
+// q-node with its scorer, exchange test, evasions and caps, check status from the evaluation's
+// royal flags, and the table at the horizon. Later pieces add pruning, the null move, killers
+// and history, time and threads to these files; none of them is here. SearchOptions::plain()
+// is the first piece's search, node for node, kept as the tests' reference; with
+// quiescence_turns 0 the search is the driver's, node for node.
 //
 // New code written for Fractal, from the spec's text. It reads the rules engine copied from
 // Temporal-5D only through its public headers and implements no rule: which turns are legal
@@ -37,12 +40,16 @@
 // with the honest-bounds rule applied: EXACT, LOWER (the node is worth at least the value),
 // UPPER (at most), or NONE (nothing). PROVEN means the claim holds of a FULL-WIDTH VALUE of the
 // node to at least its depth: the minimax value of a tree that takes every legal turn at every
-// node, takes its verdicts from the rules engine, and evaluates no line sooner than `depth`
-// turns below the node - and not merely of the turns this search looked at. Without the table
-// (or where no entry deeper than asked was used) that is the value plain minimax gives over
-// every legal turn the generator yields to the same depth, with the same evaluation at depth 0;
-// a hit from a deeper entry makes it the value of a deeper tree (THE TABLE, below). A mate
-// claim holds of the game at any depth. A result with bound NONE is never proven.
+// node, takes its verdicts from the rules engine, and has the HORIZON'S VALUE no sooner than
+// `depth` turns below the node - and not merely of the turns this search looked at. The
+// horizon's value is the static evaluation with quiescence off, and Q, the quiescence value,
+// with it on (THE HORIZON, below); at a q-node the claim is of Q with the node's turns left.
+// Without the table (or where no entry deeper than asked was used) that is the value plain
+// minimax gives over every legal turn the generator yields to the same depth, with the same
+// horizon's value at depth 0; a hit from a deeper entry makes it the value of a deeper tree
+// (THE TABLE, below). A mate claim holds of the game at any depth, as a bound on its distance
+// where quiescence found it (THE HORIZON, "Mates and the game"). A result with bound NONE is
+// never proven.
 //  - A child's result (v, bound, proven), seen from its parent, is a move worth -v: an exact
 //    child gives the move's worth both ways; a child's UPPER bound is a LOWER bound on the
 //    move, and a child's LOWER bound an UPPER bound on it. Only a proven child gives either.
@@ -87,8 +94,9 @@
 // the number of distinct ordering values below its own (0..11), so kinds of equal value
 // share a rank and the order of the ranks is the order of the values.
 //
-// OPTION SCORES (5.3, NT3). The scorer gives each option of a turn start's playable boards
-// (the generator's axes; n of them) an integer, in bands. A board is MANDATORY when the
+// OPTION SCORES (5.3, NT3). The main search's scorer (ScoreRole Root and Below; quiescence has
+// its own, below) gives each option of a turn start's playable boards (the generator's axes; n
+// of them) an integer, in bands. A board is MANDATORY when the
 // engine says the mover must still play it (GameState::mandatory), OPTIONAL when it is
 // another playable board of the mover's. A move is QUIET unless it captures or promotes.
 //  - Leaving any board, and the arrival half of a non-branching jump onto another playable
@@ -127,6 +135,76 @@
 // a capture or promotion sums higher than none. A turn with no hinted sub-move sums below
 // zero exactly when it plays a quiet move on an optional board; one with a hinted sub-move
 // sums at least H - n x O = O > 0.
+//
+// THE QUIESCENCE SCORER (5.3's bands, 6.2; ScoreRole::Quiescence). The capture search at the
+// horizon orders a turn start's turns under a scorer of its own, with the constants C, O and H
+// of OPTION SCORES, set per position as there, and no hint band. Per option of a playable board:
+//  - a capture that QUALIFIES (THE EXCHANGE TEST, below): C + key, the capture band, as above;
+//  - a promotion, capturing or not, to the BEST KIND the rules allow - the highest ordering
+//    value among the promotions of that move, the first in t5d::generate_moves' order among
+//    equals: C + key, whatever the exchange test says. The engine lists one move per kind, all
+//    with one key; the other kinds go to the optional band, so that one pawn does not fill the
+//    cap of capture turns. (The J6 twin of a promoting jump reads as the jump.)
+//  - on a mandatory board, its DESIGNATED QUIET MOVE: 0. It is defined from the position alone:
+//    the first move of that board in generate_moves' order that neither captures nor promotes,
+//    compared whole (Move's ==), so that the J6 twin of a designated jump, which differs by its
+//    branching flag alone, is not designated. It is never read from the quiet rank: a designated
+//    move that followed killers or history would make the horizon's value depend on the order
+//    nodes were visited in. (6.2 says "best-ordered"; the two agree while every rank is 0.)
+//  - leaving an optional board, and the arrival half of a jump: 0;
+//  - every other option, the OPTIONAL BAND: -O + its quiet rank (leaving a board ranks 0). That
+//    is a quiet move other than the designated one on a mandatory board, any quiet move on an
+//    optional board, a capture that does not qualify, a promotion to another kind, and leaving
+//    a mandatory board.
+// The scorer is made from the node's move list in generate_moves' order (t5d::count_moves leaves
+// it in the search's scratch), and copies out what it reads - each designated move, each best
+// kind - so that a child's reuse of that list cannot reach it (the generator calls its scorer
+// during its construction only); and from the DEFENDED SQUARES of THE EXCHANGE TEST, built from
+// the node's own facts before any child is evaluated.
+//
+// A CAPTURE TURN is a turn with a capture-band option and no optional-band option: it holds a
+// qualifying capture or a best-kind promotion, and every other board plays its designated quiet
+// move, another capture-band option, is left (an optional board) or receives a jump.
+//
+// WHAT A SUM TELLS holds under the quiescence scorer, with k read as the optional-band options
+// (proof). Write S = h x H - k x O + P: h = 0 (no hint); k the boards whose option is in the
+// optional band (0 <= k <= n); and P the sum over the n boards of the rest of each option's
+// score - C + key (at most C + kMaxCaptureKey) for a capture-band option, 0 for a designated
+// move, an optional board left or an arrival, the quiet rank (at most L - 1) of an
+// optional-band option. So 0 <= P <= n x (C + kMaxCaptureKey) = O - 1, as before; R = S lies in
+// -n x O .. O - 1; and BandLayout::read gives h = 0, k and P exactly. A turn with no capture-band
+// option has P <= n x (L - 1) < C; one with such an option has P >= C. Hence a turn is a capture
+// turn exactly when its reading has k = 0 and P >= C, and that is exactly when S >= C: a capture
+// turn sums at least C; any other turn sums below C (k >= 1: S <= -O + O - 1 < 0; k = 0 with no
+// capture-band option: S = P < C). The generator emits turns in non-increasing sum, so its
+// capture turns come first, and once its bound() is below C none is left. Three worked shapes
+// (L = 1; two boards: C = 3, O = 317; three boards: C = 4, O = 478; k the capture's key):
+//  (i) A and B mandatory; a qualifying capture on A and B's designated move: 3 + k + 0, a capture
+//      turn; the capture with another quiet move on B: 3 + k - 317 < 0, not one.
+//  (ii) A and B mandatory; a capturing jump from A onto B that does not branch: A's departure
+//      3 + k, B's arrival 0, a capture turn; its J6 twin after B's designated move: 3 + k + 0,
+//      a second capture turn, with another successor.
+//  (iii) A and B mandatory, C optional; a capture on A that branches and rewinds the present, so
+//      that B may be left: A 4 + k, B left -478, C left 0, below 0 and NOT a capture turn; with
+//      B's designated move instead, 4 + k, a capture turn if that move is legal.
+// WHAT IT COSTS: the designated move is only pseudo-legal. Where it cannot be played (a pinned
+// piece, a royal stepping into an attack), no turn holds it, and the position has no capture
+// turn whatever captures it has; and a capture that rewinds the present keeps only its "play the
+// designated moves" form. The set of capture turns is still a function of the position alone.
+//
+// THE EXCHANGE TEST (6.2; SearchOptions::exchange_test, on by default, arm NX1's switch; off:
+// every capture qualifies). A capture qualifies when its victim's ordering value is at least its
+// attacker's (the moving piece as it stood, before any promotion), or no enemy relation defends
+// its victim: no fact of the turn start that is a defence, whose attacker is of the victim's
+// colour, with the victim's timeline, half-turn and square - a capturing move's to_timeline,
+// to_half_turn and to_square, or for en passant the captured pawn's square (aux_square), as
+// RelationFact has it (capture_victim). Only defences onto a head board are read (a passed copy
+// counting as its head: relations.hpp's is_input), so a victim on a HISTORY board, the victim of
+// a capture that branches, is never defended and such a capture always qualifies; the J6 twin
+// of a capturing jump carries the jump's coordinates and is looked up at the head's. Under the
+// scopes ATTACKS ALONE and NONE no defence was read, and every victim is taken as defended
+// (defended_squares). The ordering values decide which captures qualify and order them; they
+// are never added to a score.
 //
 // THE CANDIDATE SET (5.5, NT6). At the root, every legal turn. Below it, MANDATORY BOARDS
 // ONLY: a turn is a candidate when it plays no quiet move on an optional board. The node
@@ -179,15 +257,18 @@
 // not marked stopped.
 //
 // THE SEARCH (6.1, 6.3; NA6, NA9). Depth-first alpha-beta in negamax form, fail-soft, over
-// whole turns, to a fixed depth in turns, on one thread. At depth 0, the static evaluation
-// through the one Evaluator the search owns. Above it, in order: the scorer, the generator,
+// whole turns, to a fixed depth in turns, on one thread. At depth 0, the horizon's value: the
+// static evaluation through the one Evaluator the search owns, or with quiescence on the
+// q-root (THE HORIZON). Above it, in order: the scorer, the generator,
 // turns pulled best first within the candidate set, each child searched with the window
 // (-beta, -max(alpha, best)) - or, with PVS, a null window first (THE WINDOWS, below); a
 // cut-off when a value reaches beta. VERDICTS from the rules
 // engine alone: a generator EXHAUSTED having yielded no turn, then t5d::in_check - mated, or
 // stalemate; or, where the generator yielded no turn and stopped, threw or was not built, the
-// detector's terminated proof that there is none, then t5d::in_check likewise. in_check is
-// asked at those two kinds of node and nowhere else in this piece. A NODE LIMIT, when set,
+// detector's terminated proof that there is none, then t5d::in_check likewise. In the main
+// search in_check is asked at those two kinds of node and nowhere else; a q-node with turns
+// left asks it for its check status unless the royal flag spares the call (THE HORIZON, "Check
+// status"), and a q-node in check, which knows its status already, never asks it twice. A NODE LIMIT, when set,
 // stops the search deterministically: a node (other than the root) is not entered once the
 // count of nodes entered has reached it; every node then unwinding has skipped a turn, and
 // the result of a child cut short is never used.
@@ -215,7 +296,8 @@
 // A node is a PV NODE when its window is wider than one (beta - alpha > 1).
 //
 // THE TABLE (6, NA2; 6.1 steps 1 and 10; ruling 3). Every node of depth >= 1 probes, the root
-// included; depth 0 neither probes nor stores. Mate scores are stored relative to the node and
+// included; depth 0 neither probes nor stores with quiescence off, and with it on only the
+// q-root does (THE HORIZON, "The table at the horizon"). Mate scores are stored relative to the node and
 // re-based by ply at a probe (tt.hpp); an entry whose mate, re-based, would lie past kMaxPly
 // gives no bound, and its hint is still used. At a node that is neither a PV node nor the
 // root, an entry at least as deep as the node whose value is usable CUTS: EXACT gives (v,
@@ -225,7 +307,8 @@
 // from a node that skipped nothing. "No mate is reported unless every legal turn was searched"
 // reads, with a table: searched by this node, or by the node whose entry it used. A DEEPER CUT
 // is a table cut from an entry deeper than the node (a verdict's entry, stored at kMaxPly
-// because a verdict holds at every depth, is not one); the claim is then of the entry's depth,
+// because a mated verdict holds at every depth and a stalemate at every depth of 1 or more, is
+// not one at a node of depth 1 or more); the claim is then of the entry's depth,
 // and the search counts them. It is not shown that a position cannot be met at two plies of
 // one search (a turn may play several boards, and a branch or a reactivation moves the present
 // back), so a deeper cut can occur within one run; where none occurred, every claim is of
@@ -236,7 +319,10 @@
 // for its hint alone. With the result goes the best turn, in an order it can be played: all of
 // its sub-moves, marked WHOLE, when it has at most three and each packs; else the first three
 // that pack, not whole. The table trusts the 64-bit key for a cut; where exactness is free (the
-// hint), the key is not trusted alone.
+// hint), the key is not trusted alone. THE TAG (tt.hpp, "Who may share a table"): a shared table
+// serves only searches that agree on every option that shapes a value, quiescence's four among
+// them - quiescence_turns, quiescence_captures and exchange_test define the horizon's value, and
+// quiescence_evasions decides where a q-node skips, as the candidate limit does at a node.
 //
 // THE HINT (6.1 step 5; 5.3's first row). At the root, the driver's record of the best turn of
 // the last complete iteration, else the table's; below it, the table's. A hint that is WHOLE
@@ -284,11 +370,90 @@
 // loss, or that found no legal turn. Each iteration's report carries its principal variation
 // when it is complete (the protocol's `info` lines read it), and none when it was cut short.
 // Everything said here of the node limit holds of the stop predicate too.
+//
+// THE HORIZON (6.2, NA5; 6.1 steps 2 and 3). With SearchOptions::quiescence_turns q0 > 0, a
+// node of depth 0 is the Q-ROOT: a q-node with q0 turns left. Its value is Q(s, q0), defined
+// from the position alone, with the net and the options that shape it (quiescence_turns,
+// quiescence_captures, exchange_test, the relation scope) - never from the window, the table,
+// the budgets, the node limit or the order nodes were visited in:
+//  - Q(s, 0) is the static evaluation, whether or not the mover is in check (6.2: "two turns,
+//    then the static eval").
+//  - Mover in check, q >= 1: the maximum over EVERY legal turn of -Q(child, q - 1); with no
+//    legal turn, mated at the node's ply.
+//  - Not in check, q >= 1: the maximum of the static evaluation e (STAND PAT) and -Q(child,
+//    q - 1) over the node's CAPTURE TURNS (A CAPTURE TURN, above): the first quiescence_captures
+//    of them in the quiescence generator's order (non-increasing sum, ties broken by the
+//    generator, deterministically; 0: all of them). With NO CAPTURE - no fact of the turn start
+//    whose attacker is the mover's, that is not a defence and was not read on a passed board
+//    (under the scope NONE, no capturing move in the move list) - Q is e and no generator is
+//    built, whatever promotions there are (6.2 words it on captures alone).
+// So PROVEN at a node of depth d means: the claim holds of the minimax value of a tree that
+// takes every legal turn to depth d and has Q at its horizon; at a q-node with q turns left,
+// of Q(s, q).
+// WHY THE CAPS DIFFER (2.4 of the design). Not in check, the set searched is fixed by the
+// position: it depends on no value, so it is part of Q, an alpha-beta search of it is exact, and
+// reaching quiescence_captures is NOT a skip. In check, 6.3's mate guard makes the set depend
+// on values (the node goes past the cap while its best is a mated score), and under a window a
+// child's fail-soft bound can hide a mate from the guard; so Q in check is defined over every
+// legal turn, and the cap of quiescence_evasions is a SKIP: at the cap the node pulls once
+// more, and a turn that comes then is not searched and makes the node skip (it then claims at
+// most a lower bound); nothing coming from an exhausted generator means every evasion was
+// searched. While the best is a mated score the cap does not apply. With quiescence_evasions
+// 0 nothing is capped and the search computes Q exactly. A generator stopped by its budget,
+// one that threw, or a layout that does not fit is a skip, as anywhere.
+// THE Q-NODE, in order: the node limit and the stop predicate, and the count, as at any node;
+// at q = 0 the static evaluation, EXACT and proven, with no check status asked, no probe and no
+// store; the table (the q-root only, below); the static evaluation e, its royal flags and its
+// facts (the q-root evaluates even when its entry holds an evaluation, since it needs the facts
+// and the flag); CHECK STATUS; then, not in check, stand pat - the node's first value, worth e
+// exactly by Q's definition, so that a q-node not in check never reads a verdict, never asks the
+// detector and never returns the "no turn searched" results of a node - a cut-off when e >=
+// beta (LOWER, proven), no generator when there is no capture, else the capture turns under the
+// quiescence scorer, each searched with q - 1 and the window (-beta, -max(alpha, best)),
+// pulling while one may be left (the generator's bound() at C or above, the turn pulled at C or
+// above) and the cap is not reached; in check, the evasions under the main search's scorer (the
+// role Below, no hint band) over the full set - the candidate limit does not apply in
+// quiescence - each searched with q - 1, and the verdicts and the budget rule of a node: an
+// exhausted generator with no turn is mated (check status already known), a stopped one asks
+// the detector under its budget, whose terminated proof of no turn is mated, whose witness is
+// searched with q - 1, and failing both the static evaluation unproven. No hint is replayed and
+// no hint band given in quiescence (a turn from the table would make Q depend on the table), and
+// no null window is used inside it (the q-root takes the window its parent gives). The result is
+// typed by node_result, as at any node, and the line runs through q-nodes.
+// CHECK STATUS (6.1 step 3; G1b.md ruling 11; G1b-evaluator.md, "The royal flags"; G1b-cost.md
+// ruling 1). flag_covers_check(s, scope) holds when relations were read (scope not NONE) and the
+// rules are the defaults (spec 7.3: "Under the default rules it covers every R1 check"). Then a
+// mover's royal flag (Evaluation::royal_attacked of the mover's colour) that reads false SPARES
+// the call: the mover is not in check. In every other case in_check is asked. The flags only
+// ever spare a call; they never say "in check".
+// THE DEPTH BOUND. run() refuses a depth above kMaxPly - quiescence_turns (max_depth()), so that
+// no q-node lies past kMaxPly and every mate score keeps its form.
+// MATES AND THE GAME. Q leaves out the attacker's quiet turns, so a mate found through
+// quiescence need not be the shortest. A proven mate claim holds of the game as a BOUND on the
+// distance: a proven LOWER or EXACT mating score is a win in at most that many turns, a proven
+// UPPER or EXACT mated score a loss in at most that many; an EXACT mate's distance is exact only
+// of the tree with Q at its horizon. (With quiescence off the tree is full-width to its depth and
+// the distance exact, as before.) The driver still ends deepening at a proven win or loss.
+// THE TABLE AT THE HORIZON (6.1 steps 1 and 10). Only the q-root probes and stores; q-nodes
+// below it compute Q with fewer turns left, another function of the position, and do neither.
+// The probe is a node of depth 0's: at a q-root that is not a PV node, a usable entry cuts under
+// the rules of THE TABLE. An entry of depth >= 1 cuts as a DEEPER CUT. A MATED verdict's entry
+// cuts as a verdict (in check with turns left, Q is over every legal turn, so no legal turn is
+// mated in Q too); a STALEMATE's entry does not hold of Q (a q-root not in check stands pat and
+// reads no stalemate) and cuts only as a deeper cut, its claim of depth 1. The store: a mated
+// verdict as any verdict (EXACT, proven, depth kMaxPly, no turn); every other result at depth
+// 0, with the static evaluation in the entry and the best turn when a capture turn or an
+// evasion beat the stand-pat (else no turn) - a hint for a later, deeper search, never for
+// quiescence; the unproven fallback at depth 0, bound NONE, proven clear. A q-root whose probe
+// found an entry of its key of depth 1 or more stores no depth-0 result (THE STORE WITHHELD):
+// the table's own rule would let an EXACT store of the same generation replace the deeper entry
+// and its turn. With quiescence off, depth 0 neither probes nor stores.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
 
 #include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -301,6 +466,7 @@
 
 #include "fractal/evaluator.hpp"
 #include "fractal/net.hpp"
+#include "fractal/relations.hpp"
 #include "fractal/tt.hpp"
 #include "t5d/check.hpp"
 #include "t5d/move.hpp"
@@ -421,18 +587,69 @@ struct BandLayout {
 /// The integer a double holds, if it is a finite integer within kExactLimit; else nullopt.
 std::optional<std::int64_t> exact_integer(double x) noexcept;
 
-/// Where a scorer serves (header comment): the root, or a node below it. Both score alike in
-/// this piece; quiescence will add its own.
-enum class ScoreRole : std::uint8_t { Root = 0, Below };
+/// Where a scorer serves (header comment): the root, or a node below it, which score alike;
+/// or the capture search (QUIESCENCE, 6.2), which has bands of its own (header comment, "The
+/// quiescence scorer") and is made by its own constructor.
+enum class ScoreRole : std::uint8_t { Root = 0, Below, Quiescence };
+
+/// A square of one board: its timeline, half-turn and square.
+struct SquareAt {
+  std::int32_t timeline = 0;
+  std::int32_t half_turn = 0;
+  std::int8_t square = t5d::kNoSquare;
+
+  friend auto operator<=>(const SquareAt&, const SquareAt&) noexcept = default;
+};
+
+/// Where the piece a capturing move takes stands (header comment, "The exchange test"): the
+/// move's destination (to_timeline, to_half_turn, to_square), or, for en passant, the captured
+/// pawn's square (aux_square) on that board, as RelationFact has it.
+SquareAt capture_victim(const t5d::Move& m) noexcept;
+
+/// The pieces of one colour that an enemy relation defends, read from a turn start's facts
+/// (header comment, "The exchange test").
+struct DefendedSquares {
+  /// No defence was read (the scope is ATTACKS ALONE or NONE): every victim is taken as
+  /// defended.
+  bool all = false;
+  /// Where a defence fact of the colour's has its victim, on a head board (a passed copy
+  /// counting as its head): sorted, each once.
+  std::vector<SquareAt> squares;
+
+  bool defended(const SquareAt& at) const noexcept;
+};
+
+/// The squares of `colour`'s pieces that a relation of `colour`'s own defends, from `facts`,
+/// a turn start's facts read under `scope`: every fact that is a defence, whose attacker is of
+/// `colour` and whose victim stands on a head board (relations.hpp, is_input). Under ATTACKS
+/// ALONE and NONE, `all`. Throws std::invalid_argument for a scope that is none of the three.
+DefendedSquares defended_squares(std::span<const RelationFact> facts, t5d::Colour colour, RelationScope scope);
+
+/// The exchange test (6.2; header comment): whether the capture `m` qualifies for the capture
+/// band - with `exchange_test` off, always; else when its victim's ordering value is at least
+/// its attacker's (the moving piece before any promotion), or `defended` does not hold the
+/// victim's square (capture_victim). False for a move that captures nothing.
+bool capture_qualifies(const t5d::Move& m, const OrderingValues& ordering, const DefendedSquares& defended,
+                       bool exchange_test) noexcept;
 
 /// The search's scorer (header comment, "Option scores"), for one turn start. It keeps a
 /// reference to the state and to the ordering values, which must outlive it.
 class OptionScorer final : public t5d::TurnScorer {
  public:
-  /// `hint`: the packed sub-moves of the band (header comment), at most kMaxHintMoves; an
-  /// option move is hinted when it matches one. Throws std::invalid_argument for more.
+  /// The scorer of the main search (`role` Root or Below). `hint`: the packed sub-moves of the
+  /// band (header comment), at most kMaxHintMoves; an option move is hinted when it matches
+  /// one. Throws std::invalid_argument for more, or for the role Quiescence.
   OptionScorer(const t5d::GameState& turn_start, const OrderingValues& ordering, ScoreRole role,
                std::span<const PackedMove> hint = {});
+  /// The QUIESCENCE SCORER (role Quiescence; header comment, "The quiescence scorer"), never
+  /// with a hint. `moves`: the pseudo-legal moves of `turn_start` in t5d::generate_moves' order
+  /// (the node's list, which t5d::count_moves leaves in its scratch); the scorer copies what it
+  /// needs from them - each mandatory board's designated quiet move and the best promotion
+  /// kind of each promoting move - and keeps no reference to them. `defended`: the squares of
+  /// the mover's opponent that the opponent defends (defended_squares), taken as its own.
+  /// `exchange_test`: SearchOptions::exchange_test.
+  OptionScorer(const t5d::GameState& turn_start, const OrderingValues& ordering, std::span<const t5d::Move> moves,
+               DefendedSquares defended, bool exchange_test);
 
   /// Whether the position's sums fit (BandLayout::make); a scorer that does not fit scores
   /// nothing, and its score functions throw std::logic_error.
@@ -453,17 +670,37 @@ class OptionScorer final : public t5d::TurnScorer {
   /// The capture key of a capturing or promoting move (0..kMaxCaptureKey).
   int capture_key(const t5d::Move& m) const noexcept;
 
+  /// The quiescence scorer's readings (role Quiescence; nullopt and false under the others).
+  /// The designated quiet move of the mandatory board of `timeline`: the first move of that
+  /// board in generate_moves' order that neither captures nor promotes; nullopt for an
+  /// optional board or a board with no such move.
+  std::optional<t5d::Move> designated(int timeline) const;
+  /// Whether `m`, a promoting move, promotes to the best kind its square allows: the highest
+  /// ordering value among the promotions of the same move, the first in generate_moves' order
+  /// among equals (the J6 twin of a promoting jump reads as the jump).
+  bool best_promotion(const t5d::Move& m) const noexcept;
+  /// The exchange test of a capture, with the scorer's defended squares and switch.
+  bool qualifies(const t5d::Move& m) const noexcept;
+
  private:
   // A quiet move's rank within its band: 0 .. quiet_levels - 1. Killers and history (5.3)
   // come in through here; every quiet move ranks 0 in this piece.
   int quiet_rank(const t5d::Move& m) const noexcept;
   bool hinted(const t5d::Move& m) const noexcept;
+  std::int64_t quiescence_move_score(const t5d::Move& m, int timeline) const;
 
   const t5d::GameState& state_;
   const OrderingValues& ordering_;
   ScoreRole role_;
   std::vector<PackedMove> hint_;
   std::optional<BandLayout> layout_;
+  // The quiescence scorer's own: each mandatory board's designated move (by ascending
+  // timeline), the best promotion of each promoting move (its kBranching flag cleared), the
+  // defended squares and the switch.
+  std::vector<std::pair<int, t5d::Move>> designated_;
+  std::vector<t5d::Move> best_promotions_;
+  DefendedSquares defended_;
+  bool exchange_test_ = true;
 };
 
 // ==== C. The search's options, counters and hooks ===================================
@@ -515,17 +752,31 @@ struct SearchOptions {
   /// line for a window. `pvs` off: every turn searched with (-beta, -max(alpha, best)).
   bool deepen = true;
   bool pvs = true;
+  /// Quiescence (6.2, NA5; header comment, "The quiescence scorer" and "The exchange test"):
+  /// the turns a q-node at the horizon has left (0: off, the horizon is the static evaluation;
+  /// 0 .. kMaxQuiescence); the most capture turns a q-node not in check searches (0: no cap, a
+  /// test seam); the most evasions one in check searches (0: no cap, a test seam); and the
+  /// exchange test (off: every capture qualifies; arm NX1's switch). Each is in the table's tag.
+  int quiescence_turns = 2;
+  int quiescence_captures = 8;
+  int quiescence_evasions = 4;
+  bool exchange_test = true;
 
-  /// The first piece's search, node for node: no table, no deepening, no aspiration, no PVS.
+  /// The first piece's search, node for node: no table, no deepening, no aspiration, no PVS,
+  /// no quiescence.
   static SearchOptions plain() {
     SearchOptions o;
     o.table_entries = 0;
     o.aspiration_delta = 0;
     o.deepen = false;
     o.pvs = false;
+    o.quiescence_turns = 0;
     return o;
   }
 };
+
+/// The most turns SearchOptions::quiescence_turns may give a q-node (0, 2 and 4 in play).
+inline constexpr int kMaxQuiescence = 8;
 
 /// What a search did, from its start.
 struct SearchCounters {
@@ -585,6 +836,23 @@ struct SearchCounters {
   std::uint64_t iterations = 0;           // root searches of the deepening, re-searches apart
   std::uint64_t aspiration_fail_lows = 0;
   std::uint64_t aspiration_fail_highs = 0;
+  // Quiescence (6.2; header comment, "The horizon"). A q-node is a node: `nodes` counts it, and
+  // `leaves` counts the q-nodes at q = 0 (and the nodes of depth 0 with quiescence off).
+  std::uint64_t q_nodes = 0;              // q-nodes entered, the q-roots included
+  std::uint64_t q_roots = 0;              // q-nodes of depth 0 entered (q = quiescence_turns)
+  std::uint64_t q_in_check = 0;           // q-nodes with turns left whose mover is in check
+  std::uint64_t stand_pats = 0;           // q-nodes that stood pat (not in check, turns left)
+  std::uint64_t stand_pat_cutoffs = 0;    // the stand-pat reached beta
+  std::uint64_t q_no_capture = 0;         // no capture: no generator built
+  std::uint64_t q_capture_turns = 0;      // capture turns searched
+  std::uint64_t q_evasions = 0;           // evasions searched (a witness among them)
+  std::uint64_t q_capture_caps = 0;       // nodes that reached quiescence_captures (not a skip)
+  std::uint64_t q_evasion_caps = 0;       // nodes that reached quiescence_evasions with a turn left (a skip)
+  std::uint64_t q_evasion_extra_pulls = 0;  // the pull at the evasion cap
+  std::uint64_t q_exchange_refusals = 0;  // captures the exchange test kept out of the capture band
+  std::uint64_t checks_spared = 0;        // the royal flag read false where it covers check
+  std::uint64_t q_checks_asked = 0;       // calls of in_check at q-nodes (counted in checks_asked too)
+  std::uint64_t q_stores_withheld = 0;    // a q-root's depth-0 result not stored over a deeper entry
 
   friend bool operator==(const SearchCounters&, const SearchCounters&) noexcept = default;
 };
@@ -617,6 +885,13 @@ enum class NodeEnd : std::uint8_t {
   Aborted,         // the node limit or the stop predicate: cut short inside
   TableCut,        // the table's entry decided the node: no turn searched
   HintCut,         // the replayed hint reached beta: no generator built
+  // A q-node's own ends (header comment, "The horizon"); none of them is a skip but EvasionCap.
+  QLeaf,           // q = 0: the static evaluation
+  StandPatCut,     // not in check, the stand-pat reached beta: no generator
+  NoCapture,       // not in check, the mover has no capture: no generator
+  CaptureBandEnd,  // not in check, no capture turn left (bound() or the turn pulled below C)
+  CaptureCap,      // not in check, quiescence_captures turns searched: part of Q, not a skip
+  EvasionCap,      // in check, quiescence_evasions searched and a turn left: a skip
 };
 
 const char* node_end_name(NodeEnd e) noexcept;
@@ -698,6 +973,16 @@ struct NodeReport {
   /// What the node gave the table, and what the table did with it (none: no store).
   std::optional<TableEntry> stored;
   StoreResult store_result = StoreResult::Written;
+  /// Quiescence (header comment, "The horizon"): the turns a q-node had left (-1 at a node of
+  /// the main search); its check status (-1 not known, 0 not in check, 1 in check); whether
+  /// the royal flag spared the call to in_check; the stand-pat value, when the node stood pat;
+  /// whether a cap ended its pulling; whether a q-root withheld its store over a deeper entry.
+  int q = -1;
+  int in_check = -1;
+  bool check_spared = false;
+  std::optional<Value> stand_pat;
+  bool capped = false;
+  bool store_withheld = false;
 };
 
 /// The points at which a test may make a generator fail (SearchSeams::on_generator).
@@ -711,8 +996,10 @@ struct IterationReport;
 
 /// Test seams. The defaults are the engine's own functions and no hook.
 struct SearchSeams {
-  /// Check status (R1), asked only at a verdict: at a node whose generator was exhausted
-  /// having yielded no turn, or whose detector's terminated search proved there is none.
+  /// Check status (R1). In the main search, asked only at a verdict: at a node whose generator
+  /// was exhausted having yielded no turn, or whose detector's terminated search proved there is
+  /// none. At a q-node with turns left, asked for its check status unless the royal flag spares
+  /// the call (header comment, "The horizon", and flag_covers_check).
   bool (*in_check)(const t5d::GameState&) = &t5d::in_check;
   /// The depth-first detector, always given a budget.
   t5d::MateResult (*detect_mate)(const t5d::GameState&, t5d::Detector, const t5d::SearchBudget&) = &t5d::detect_mate;
@@ -781,6 +1068,23 @@ struct SearchOutcome {
 
 // ==== D. The search ==================================================================
 
+/// One static evaluation as a q-node reads it (Search::evaluate): the score, the royal flags
+/// by colour (White, then Black; Evaluation::royal_attacked), and the facts of that evaluation
+/// (Evaluator::last_facts: empty under scope NONE), which stay valid only until the search's
+/// evaluator evaluates again - a q-node builds what it needs from them (the defended squares)
+/// before any child is searched.
+struct StaticEvaluation {
+  Value score = 0;
+  std::array<bool, 2> royal_attacked{};
+  std::span<const RelationFact> facts;
+};
+
+/// Whether the royal flags of an evaluation of `s` read under `scope` cover check (header
+/// comment, "Check status"; spec 7.3: "Under the default rules it covers every R1 check"):
+/// relations were read (scope not NONE) and `s`'s rules are the defaults. Where it holds, a
+/// mover's flag that reads false means the mover is not in check.
+bool flag_covers_check(const t5d::GameState& s, RelationScope scope) noexcept;
+
 class Search {
  public:
   /// A search with `net`, which must outlive it and stay validated, and a table of its own of
@@ -795,10 +1099,14 @@ class Search {
   Search(const Search&) = delete;
   Search& operator=(const Search&) = delete;
 
-  /// Searches the turn start `root` to `depth` turns (1 .. kMaxPly), deepening (header
-  /// comment, "The driver"). Throws std::invalid_argument for a depth out of range or a state
-  /// that is not a turn start.
+  /// Searches the turn start `root` to `depth` turns (1 .. max_depth()), deepening (header
+  /// comment, "The driver", "The horizon"). Throws std::invalid_argument for a depth out of
+  /// range or a state that is not a turn start.
   SearchOutcome run(const t5d::GameState& root, int depth);
+
+  /// The greatest depth run() accepts: kMaxPly - quiescence_turns (header comment, "The depth
+  /// bound"). A caller that limits a search's depth clamps to it and never computes it itself.
+  int max_depth() const noexcept { return kMaxPly - options_.quiescence_turns; }
 
   /// Empties the table (the heuristics piece will add its tables). A shared table is bound
   /// again to this search: it is emptied for every search that shares it.
@@ -822,15 +1130,36 @@ class Search {
   using Turn = std::vector<t5d::Move>;
   using Line = std::vector<Turn>;
 
+  // What a node has searched, for the proof rules (node_result): the best value, whether a
+  // searched turn worth it is proven worth at least that, whether every searched turn is proven
+  // worth at most its value, and the turns searched. A q-node not in check starts it from its
+  // stand-pat (best e, both bits true).
+  struct Tally {
+    Value best = -kInfinity;
+    bool lower_support = false;
+    bool upper_ok = true;
+    std::uint64_t searched = 0;
+  };
+
   SearchResult node(const t5d::GameState& s, int depth, Value alpha, Value beta, int ply, Line& line);
-  Value evaluate(const t5d::GameState& s);
+  // A q-node with `q` turns left (header comment, "The horizon"); `q_root`: of depth 0, the
+  // one q-node that probes and stores.
+  SearchResult qnode(const t5d::GameState& s, int q, Value alpha, Value beta, int ply, Line& line, bool q_root);
+  // A child's result taken into a node's tally and line, under `moves`, the turn that reached
+  // it; true on a cut-off (the best reaches beta). Search::node and the q-node both call it.
+  bool take(Tally& t, const SearchResult& r, const Turn& moves, Line& child_line, Line& line, Value beta);
+  // What a generator spent, read into the node's report and the counters before it is destroyed.
+  void read_generator(const t5d::TurnGenerator& gen, const t5d::SearchBudget& b, NodeReport& rep);
+  // The static evaluation through the search's evaluator, counted (StaticEvaluation).
+  StaticEvaluation evaluate(const t5d::GameState& s);
   t5d::SearchBudget budget(std::uint64_t nodes, std::size_t stored) const noexcept;
   // The node limit reached, else the stop predicate polled (header comment).
   bool must_stop() const;
   t5d::MateResult ask_detector(const t5d::GameState& s, const t5d::SearchBudget& b, NodeReport& rep);
   bool replay(const t5d::GameState& s, const std::vector<t5d::Move>& moves, t5d::GameState& out);
   bool replay_packed(const t5d::GameState& s, std::span<const PackedMove> moves, Turn& turn, t5d::GameState& out);
-  void store(const t5d::GameState& s, int ply, int depth, const SearchResult& r, const Turn* best, NodeReport& rep);
+  void store(const t5d::GameState& s, int ply, int depth, const SearchResult& r, const Turn* best, NodeReport& rep,
+             std::optional<Value> static_eval = std::nullopt);
   void check_options() const;
 
   const Net& net_;

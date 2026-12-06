@@ -1151,3 +1151,160 @@ Not comparable with entries 1 to 19: another machine and compiler, and the machi
 - **The full driver:** 35.8 s, 49.7 s and 11.8 s.
 
 The spread, from 11.8 s to 49.7 s for the same work, is the load of the shared machine, not the search: every one of the six runs printed the same counters and checksum (10077710911993804378 and 1885327506247645378). The earlier runs of the driver's report, about 16 s each, fall inside it.
+
+## 21. Forty self-play games' cost by board cap, with and without quiescence (2026-12-06)
+
+G1c's third piece (`docs/gates/G1c-quiescence.md`) makes quiescence the default search. This entry records what that costs in Fractal's own games: the forty games of the self-play slice (NM16, g mod 25 == 0) under five board caps, each game's seconds at the slice's cap, and the bench. It is compared with nothing in entries 1 to 19, and it sets no target and gives no verdict: the times were taken on a machine that is not the project's desktop and are for scale only. The checksums and the ends are the content; they are the same on every target.
+
+- **Machine:** MacBook Air, Apple M4, 16 GB, fanless, macOS, Apple clang 15.0.0 (clang-1500.1.0.2.5) with libc++, Release, the NEON path, one thread. Other agents' builds and test runs shared the machine; the load average is given beside each figure.
+- **Engines:** without quiescence, the main tree at `7e60a2a` for the slice runs and at `000a563` for the bench; with it, the quiescence piece merged with `000a563` (`4dcaf1c`). The engine and self-play sources are the same at `000a563` and `7e60a2a`. No copied file differs.
+- **Records:** the relabelled t0database records (entry 10), read for the slice's openings.
+- **One run each, a departure from the first delegate's condition 5.** That condition asks for the spread of at least three runs. Only the full cap with quiescence has three times (2,731, 2,248 and 1,977 s). Every other figure here, the four lower caps on both sides, the full cap without quiescence, each game's seconds and the bench, is one run: each is a count-bearing run made for scale, its counts and checksums are exact, and its seconds are not for comparison.
+- **Commands:** `fractal-selfplay --slice --no-recheck --records build/t0db --cap-boards C`, for C = 60, 100, 150 and 200, and without `--cap-boards` (ND13's cap: 200 turns or 400 boards); `fractal bench`.
+
+| Board cap | Without quiescence: s wall | Checksum | Verdicts, at the cap | With quiescence: s wall | Checksum | Verdicts, at the cap |
+| ---: | ---: | --- | --- | ---: | --- | --- |
+| 60 | 6.6 | 18182643913587755519 | 14, 26 | 26.6 | 15889321310518509463 | 22, 18 |
+| 100 | 11.8 | 17673968168538161526 | 20, 20 | 171.4 | 10615971162286910943 | 25, 15 |
+| 150 | 17.2 | 8617707406982974689 | 22, 18 | 224.2 | 15353776376912350143 | 26, 14 |
+| 200 | 37.3 | 3594530720228885756 | 22, 18 | 350.5 | 6797759152357739787 | 26, 14 |
+| 400 | 118.1 | 7618870708595925310 | 27, 13 | 2,731.2 | 6520802781558933272 | 30, 10 |
+
+No run had an undecided end or a fault. Without quiescence the runs were made at load average 5 to 6 (the full cap 115.4 user s); with it at load 2 to 6 (the full cap 2,657.8 user s and 47,449 x 10^9 instructions retired). The slice at the full cap with quiescence was also timed at 2,248 s and 1,977 s by the piece's recording and check, on other loads.
+
+**Each game at the full cap.** The end with quiescence also gives its turns (T), boards (B) and timelines.
+
+| Game | Before, s | Before, end | After, s | After, end | After, T, B and timelines at the end |
+| ---: | ---: | --- | ---: | --- | --- |
+| 0 | 4.377 | cap boards | 3.100 | cap boards | T  32 B 429 timelines 107 |
+| 25 | 0.004 | mate | 0.005 | mate | T   5 B   8 timelines   3 |
+| 50 | 6.543 | cap boards | 12.428 | cap boards | T  34 B 410 timelines 104 |
+| 75 | 0.207 | mate | 0.745 | mate | T  25 B  47 timelines   9 |
+| 100 | 3.912 | cap boards | 37.582 | cap boards | T  32 B 481 timelines 111 |
+| 125 | 0.047 | stalemate | 0.032 | stalemate | T  10 B  73 timelines  21 |
+| 150 | 0.066 | mate | 0.056 | mate | T   9 B  24 timelines   7 |
+| 175 | 0.029 | stalemate | 0.014 | stalemate | T   8 B  27 timelines   7 |
+| 200 | 1.463 | mate | 0.116 | mate | T  17 B  26 timelines   4 |
+| 225 | 0.600 | mate | 8.447 | cap boards | T  27 B 400 timelines  91 |
+| 250 | 0.107 | mate | 0.092 | mate | T  24 B  59 timelines  10 |
+| 275 | 2.602 | mate | 0.396 | mate | T  22 B  74 timelines  15 |
+| 300 | 4.640 | mate | 363.117 | mate | T  22 B 378 timelines  73 |
+| 325 | 2.252 | mate | 0.289 | mate | T  18 B  55 timelines  12 |
+| 350 | 0.191 | mate | 0.099 | mate | T  10 B  41 timelines  13 |
+| 375 | 0.043 | mate | 0.021 | mate | T  12 B  13 timelines   1 |
+| 400 | 0.007 | mate | 0.002 | mate | T   8 B   9 timelines   1 |
+| 425 | 0.287 | stalemate | 0.050 | mate | T  11 B  25 timelines   7 |
+| 450 | 4.956 | cap boards | 5.621 | cap boards | T  23 B 408 timelines 104 |
+| 475 | 0.117 | mate | 0.044 | mate | T  27 B  29 timelines   2 |
+| 500 | 26.861 | cap boards | 0.067 | mate | T  11 B  20 timelines   6 |
+| 525 | 0.017 | mate | 0.004 | mate | T   7 B  19 timelines   4 |
+| 550 | 0.068 | mate | 0.433 | mate | T   9 B  51 timelines  17 |
+| 575 | 0.041 | stalemate | 0.021 | mate | T  10 B  29 timelines   8 |
+| 600 | 14.101 | cap boards | 14.657 | cap boards | T  35 B 403 timelines 100 |
+| 625 | 0.488 | mate | 0.259 | mate | T  12 B  36 timelines  10 |
+| 650 | 0.126 | mate | 0.224 | mate | T  18 B  81 timelines  12 |
+| 675 | 5.272 | mate | 7.995 | cap boards | T  35 B 418 timelines 102 |
+| 700 | 4.526 | cap boards | 1.459 | mate | T   5 B  54 timelines  15 |
+| 725 | 15.453 | cap boards | 1638.497 | mate | T  33 B 321 timelines  80 |
+| 750 | 0.031 | mate | 0.015 | mate | T   3 B  10 timelines   4 |
+| 775 | 0.033 | mate | 0.805 | mate | T  13 B  53 timelines  12 |
+| 800 | 5.671 | cap boards | 3.375 | cap boards | T  31 B 425 timelines  90 |
+| 825 | 0.318 | mate | 0.651 | mate | T  46 B 120 timelines  26 |
+| 850 | 0.267 | mate | 5.610 | mate | T  39 B 296 timelines  64 |
+| 875 | 2.591 | cap boards | 52.917 | mate | T  63 B 344 timelines  83 |
+| 900 | 1.510 | cap boards | 546.680 | cap boards | T  55 B 446 timelines 106 |
+| 925 | 0.226 | mate | 0.452 | mate | T  39 B  58 timelines   8 |
+| 950 | 2.926 | cap boards | 0.192 | mate | T  21 B  41 timelines   7 |
+| 975 | 4.740 | cap boards | 24.322 | cap boards | T  52 B 449 timelines  77 |
+
+Three games carry 93% of the cost with quiescence: 725, 900 and 300. Before it the dearest game, 500, took 26.9 s.
+
+**The bench.** `fractal bench`, 24 positions at 5,000 nodes each with its own budgets: without quiescence 120,000 nodes in 5.05 user s (signature 5910712389654120484), with it 117,377 nodes in 6.33 user s (signature 15630643317106850130), load average 2 to 6.
+
+## 22. Where the search spends its work in dear self-play searches, quiescence 2 and 0 (2026-12-06)
+
+The eighth delegate's condition 17 asks for a profile of where the search spends its work in the self-play slice's dearest searches. It is made on the quiescence commit, with `quiescence_turns` 2 and 0, before the heuristics piece merges. A scratch program outside the tree reaches each game's engine turn k through the self-play tool's own start and a replay of the game's record. It searches the position, and attributes every generator and detector call to the kind of node that built it, through the search's seams (`on_node`, `on_generator`, `detect_mate`). No file under `src/`, `include/`, `engine/` or `tools/bench/` changed, and no pin moved. The counts are the content of this entry. Under condition 19 the entry proposes nothing.
+
+- **Machine:** MacBook Air, Apple M4, 16 GB, fanless, macOS, Apple clang 15.0.0, the NEON path. Other agents' work shared the machine throughout. The long runs ran two at a time, each on one thread, at load averages of 5 to 14.
+- **Build:** Apple clang 15.0.0 with libc++, Release, warnings as errors, `build/engine` at `4dcaf1c`. The program links that build's libraries.
+- **Engine:** `4dcaf1c` (quiescence merged); no copied file changed.
+- **Games:** from the slice's run at ND13's cap (checksum 6520802781558933272), but for game 38, which is from its own run at `--nodes 20`:
+  - game 300, engine turns 3 and 4;
+  - game 725, turns 23 to 29;
+  - game 900, turns 18 to 21;
+  - game 38 at `--nodes 20`, its sixteen turns;
+  - game 0, turns 29 to 32, a wide game that is cheap.
+
+  33 positions in all, each taken before its submit. The last search of a game that ended in mate submits nothing and is not profiled (game 38's 17th search, game 725's 30th).
+- **Search:** as self-play sets it:
+  - Threads 1, Hash 64 MiB, the bootstrap net, root detector retries 4;
+  - the game's own node limit (19, 300, 276, 318 and 273), deepening to the greatest depth;
+  - budgets of 100,000 generator nodes plus the move count and 100,000 positions, and 100,000 detector nodes and positions;
+  - `quiescence_captures` 8, `quiescence_evasions` 4.
+
+  Each position is searched fresh (a new Search with an empty table) at `quiescence_turns` 2 and at 0. It is also searched as the game's own search at 2: one Search over every engine turn from the first, keeping its table. That reproduction's counters equal the self-play engine path's at all 52 searches of games 38, 0 and 300, and it chose the record's turn at all 102 searches it ran.
+- **Commands** (the program and its runner are outside the tree):
+
+  ```
+  profile --mode fresh --data <slice data> --game 300 --setting-nodes 300 --turns 3..4 --q 2     (and --q 0)
+  profile --mode game  --data <slice data> --game 300 --setting-nodes 300 --turns 3..4 --q 2 --engine-check
+  the same for game 725 (--turns 23..29), game 900 (--turns 18..21, with the t0database records, split and variants),
+  game 38 (--data <game 38's run> --setting-nodes 20 --turns 1..16) and game 0 (--turns 29..32);
+  the game-mode runs of games 725 and 900 without --engine-check; the fresh runs of games 38 and 0 and every
+  quiescence-0 run with --neutral-check
+  ```
+
+- **Every search reconciled.** For each of the 99 searches, the counts summed over the kinds equal the search's own counters on 21 checks (nodes, q-nodes, generators, generator nodes, stops, turns pulled, detector calls, stops and nodes). With every seam set, the 53 cheap searches gave the same counters, turn and result as with none.
+
+### By kind of node, quiescence 2 against 0
+
+Each game's profiled searches, summed. Seconds are the sum of single runs, for scale only:
+
+| game | q | source | searches | nodes | q-nodes | generators | gen. nodes: root | below | q not in check | q in check | all | detector calls | det. nodes: root | below | q in check | all | seconds (sum) |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 300 | 2 | fresh | 2 | 552 | 548 | 185 | 104,111 | 3,099 | 100,472 | 18,152,407 | 18,360,089 | 181 | 538 | 0 | 154,193 | 154,731 | 109.1 |
+| 300 | 0 | fresh | 2 | 552 | 0 | 3 | 104,111 | 3,987 | 0 | 0 | 108,098 | 1 | 538 | 0 | 0 | 538 | 0.1 |
+| 300 | 2 | game | 2 | 552 | 548 | 185 | 103,669 | 3,099 | 100,472 | 18,152,407 | 18,359,647 | 181 | 538 | 0 | 154,193 | 154,731 | 103.7 |
+| 725 | 2 | fresh | 7 | 2,226 | 1,931 | 1,406 | 1,281,372 | 113,386 | 570,390 | 64,305,903 | 66,271,051 | 609 | 9,428 | 0 | 34,864,726 | 34,874,154 | 2041.8 |
+| 725 | 0 | fresh | 7 | 2,226 | 0 | 65 | 1,292,022 | 145,288 | 0 | 0 | 1,437,310 | 1 | 9,428 | 0 | 0 | 9,428 | 3.7 |
+| 725 | 2 | game | 7 | 2,226 | 1,931 | 1,374 | 1,233,053 | 113,386 | 566,708 | 64,269,550 | 66,182,697 | 608 | 0 | 0 | 34,864,726 | 34,864,726 | 1854.1 |
+| 900 | 2 | fresh | 4 | 1,092 | 1,088 | 414 | 29,762 | 0 | 15,249,357 | 0 | 15,279,119 | 0 | 0 | 0 | 0 | 0 | 479.9 |
+| 900 | 0 | fresh | 4 | 1,092 | 0 | 4 | 34,150 | 0 | 0 | 0 | 34,150 | 0 | 0 | 0 | 0 | 0 | 0.3 |
+| 900 | 2 | game | 4 | 1,092 | 1,088 | 414 | 29,762 | 0 | 15,249,357 | 0 | 15,279,119 | 0 | 0 | 0 | 0 | 0 | 462.2 |
+| 38 | 2 | fresh | 16 | 304 | 281 | 135 | 200,043 | 210 | 7,090 | 4,511,422 | 4,718,765 | 47 | 5,100 | 0 | 56,503 | 61,603 | 2.7 |
+| 38 | 0 | fresh | 16 | 304 | 0 | 27 | 201,408 | 939 | 0 | 0 | 202,347 | 2 | 5,100 | 0 | 0 | 5,100 | 0.2 |
+| 38 | 2 | game | 16 | 304 | 282 | 126 | 110,051 | 210 | 7,456 | 3,692,649 | 3,810,366 | 37 | 0 | 0 | 52,983 | 52,983 | 2.9 |
+| 0 | 2 | fresh | 4 | 1,200 | 1,194 | 120 | 119,783 | 6,870 | 562,973 | 0 | 689,626 | 1 | 1,472 | 0 | 0 | 1,472 | 3.2 |
+| 0 | 0 | fresh | 4 | 1,200 | 0 | 5 | 122,640 | 9,376 | 0 | 0 | 132,016 | 1 | 1,472 | 0 | 0 | 1,472 | 1.2 |
+| 0 | 2 | game | 4 | 1,200 | 1,194 | 109 | 120,408 | 6,870 | 516,493 | 0 | 643,771 | 1 | 1,472 | 0 | 0 | 1,472 | 1.7 |
+
+### The dear searches, fresh
+
+| game | turn | boards | timelines | playable | in check | q2: generators | q2: gen. nodes | q2: in q in check | q2: in q not in check | q2: detector calls / nodes | q2: s | q0: generators | q0: gen. nodes | q0: detector calls | q0: s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 300 | 3 | 64 | 22 | 22 | 0 | 2 | 104,525 | 0 | 100,472 | 0 / 0 | 0.2 | 1 | 4,053 | 0 | 0.1 |
+| 300 | 4 | 94 | 32 | 30 | 0 | 183 | 18,255,564 | 18,152,407 | 0 | 181 / 154,731 | 109.0 | 2 | 104,045 | 1 | 0.1 |
+| 725 | 23 | 216 | 52 | 48 | 0 | 67 | 681,774 | 616,833 | 62,511 | 0 / 0 | 3.0 | 1 | 4,162 | 0 | 0.2 |
+| 725 | 24 | 248 | 60 | 36 | 1 | 163 | 8,210,273 | 8,079,764 | 110,001 | 60 / 2,885,820 | 210.3 | 1 | 27,371 | 0 | 0.2 |
+| 725 | 25 | 266 | 64 | 42 | 0 | 303 | 29,693,411 | 29,677,944 | 8,702 | 296 / 29,600,000 | 1803.5 | 1 | 6,765 | 0 | 0.2 |
+| 725 | 26 | 281 | 67 | 37 | 1 | 177 | 9,804,244 | 9,554,344 | 172,872 | 93 / 875,529 | 7.9 | 1 | 77,946 | 0 | 0.2 |
+| 725 | 27 | 301 | 75 | 50 | 0 | 317 | 16,145,449 | 15,926,593 | 214,934 | 159 / 1,503,377 | 13.7 | 1 | 5,218 | 0 | 0.2 |
+| 725 | 28 | 317 | 79 | 41 | 1 | 61 | 1,247,281 | 33,075 | 1,370 | 1 / 9,428 | 2.2 | 59 | 1,244,738 | 1 | 1.7 |
+| 725 | 29 | 320 | 80 | 41 | 0 | 318 | 488,619 | 417,350 | 0 | 0 / 0 | 1.3 | 1 | 71,110 | 0 | 1.0 |
+| 900 | 18 | 215 | 44 | 38 | 0 | 2 | 4,708 | 0 | 1,527 | 0 / 0 | 0.1 | 1 | 3,181 | 0 | 0.1 |
+| 900 | 19 | 261 | 57 | 52 | 0 | 85 | 175,189 | 0 | 173,652 | 0 / 0 | 0.2 | 1 | 2,820 | 0 | 0.1 |
+| 900 | 20 | 317 | 74 | 61 | 0 | 76 | 205,317 | 0 | 203,165 | 0 / 0 | 0.6 | 1 | 4,454 | 0 | 0.1 |
+| 900 | 21 | 386 | 93 | 82 | 0 | 251 | 14,893,905 | 0 | 14,871,013 | 0 / 0 | 478.9 | 1 | 23,695 | 0 | 0.1 |
+
+- **The work is at q-nodes.** At quiescence 2, 98.2% of the 33 positions' 105,318,650 generator nodes were spent at q-nodes, and 82.6% at q-nodes in check. At quiescence 0 the same positions spent 1,913,921, most of it at the root. Detector nodes were 35,091,960 against 16,538.
+- **Every generator its budget stopped had yielded no turn and held no position** (974 at quiescence 2 fresh). None was stopped by positions or by memory, none threw, and no detector call was stopped by positions or memory.
+- **Game 300's turn 4.** 180 generators at q-nodes in check stopped at about 100,000 nodes each with no turn. The detector then found a turn at every one, in 856.6 nodes a call.
+- **Game 725's turn 25.** All 296 such detector calls were stopped at their 100,000 nodes, giving 296 unproven evaluations.
+- **Game 900's turn 21** spent its work at q-nodes not in check: 250 capture generators spent 14,871,013 generator nodes, 124 of them stopped having yielded no turn (12,756,769 nodes in all), and no detector was called.
+- **Game 0's four wide searches** had no q-node in check, and one of 115 capture generators stopped.
+- **Fresh and the game's own** chose the same turn at 26 of 33 positions, and gave identical counts kind by kind at 16.
+- **Time does not follow the counts:** seconds a million generator and detector nodes ran from 0.62 to 32.16 across the searches of 1 s or more.
+
+### Times, for scale
+
+These figures are not comparable with entries 1 to 19: the machine and compiler are different, and the machine was shared. Each search ran once, so condition 5's spread of three runs is not given: the seconds are single runs, kept beside the counts for scale and stated as a departure from that condition. Three positions have two runs of identical counts, fresh and the game's own: 109.0 and 103.6 s; 478.9 and 461.2 s; 13.7 and 12.0 s. Two more differ only at the root (by 10,334 and 36,660 generator nodes): 210.3 and 153.4 s; 7.9 and 8.9 s. No time here carries a target or a verdict, and none is set beside a desktop figure.

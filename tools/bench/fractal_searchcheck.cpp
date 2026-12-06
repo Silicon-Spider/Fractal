@@ -9,13 +9,22 @@
 //   fractal-searchcheck --records DIR [--depth D] [--nodes N] [--stride S] [--net NAME]
 //                       [--limit on|off] [--path NAME] [--repeat K] [--json FILE]
 //                       [--driver full|plain] [--table ENTRIES] [--fresh on|off]
+//                       [--quiescence N] [--expect CHECKSUM]
 //
 // --driver full (the default) is the search with its table, hint, PVS and deepening to --depth;
 // --driver plain is SearchOptions::plain(), the first piece's search node for node, whose
 // checksums are the ones recorded before the driver existed. --table sets the table's entries
 // (default the search's own). --fresh on (the default) clears the table before each position, so
 // that every position's search is independent of the others and the checksum can be compared;
-// off, the table persists from position to position, and check 5 is not made.
+// off, the table persists from position to position, and check 5 is not made. --quiescence N
+// sets SearchOptions::quiescence_turns (default: the search's own, 2; plain() has 0, and
+// --driver plain with --quiescence N sets N on it): --quiescence 0 is the driver as it was
+// before quiescence, node for node. --depth may not pass the search's greatest depth
+// (Search::max_depth(): kMaxPly less the quiescence turns): a deeper one is refused (exit 2).
+// --expect CHECKSUM holds the run to a recorded checksum: when the run's differs, both numbers
+// are printed and the tool exits 1 (findings still decide the status too); a value that is not a
+// whole number from 0 to 2^64 - 1 is refused (exit 2). The reading of a number, the exit status
+// and check 6's three reasons are tools/bench/searchcheck_rules.hpp's, which the tests hold.
 //
 // POSITIONS: the *.5dpgn records of DIR in file-name order, each replayed in parse mode (the
 // check ruling off, as fractal-evalcost and fractal-legality read them) to its end, and every
@@ -47,13 +56,28 @@
 //     included) and every counter. (The generators' bytes by their own estimate are not a
 //     counter: they count tables the engine lends from earlier searches on the thread, so they
 //     are printed, never compared - SearchEstimates in include/fractal/search.hpp.)
-// It exits 1 on any finding (each printed, the first 30 in full), 2 on an error, 0 otherwise.
+//  6. With quiescence on (docs/SPEC.md 6.2; search.hpp, "The horizon"), at every position, read
+//     apart from the search: whether the mover has a capture by the facts (relation_facts under
+//     the search's scope: an attack of the mover's, read on the real multiverse) and by the move
+//     list (t5d::generate_moves: a move that captures), a table of the four cells, and every
+//     position where the two differ is a finding; and where the facts show a capture, whether
+//     the quiescence generator, made as a q-node makes it, yields a capture turn first (a sum
+//     of C or more) - the positions where it yields none are counted, not findings, and split
+//     three ways: those where the generator made with the exchange test off as well yields a
+//     capture turn first (every capture refused by the exchange test); of the rest, those where
+//     no capture is a legal single move (t5d::legal_moves: a move that begins a legal action);
+//     and those where some capture is legal and still no turn holds one. The last count is an
+//     UPPER BOUND on what the designated quiet move costs where it cannot be played
+//     (search.hpp, "What it costs"): a legal capture whose every action needs another board's
+//     move that is not designated is counted there too.
+// It exits 1 on any finding (each printed, the first 30 in full) or a checksum other than
+// --expect's, 2 on an error, 0 otherwise.
 //
 // PRINTED: positions and nodes, with the wall time and nodes a second by board count (under
 // 50, 50-99, 100-199, 200 and over) - a timing, not a check; every search counter summed (the
 // "_most" ones the largest); the generators' stops by what stopped them, the detector calls,
 // witnesses, unproven evaluations, candidate stops and widenings; per generator, the nodes it
-// spent, the most positions it held and its bytes by its own estimate, as percentiles and the
+// spent (the q-nodes' counters among them), the most positions it held and its bytes by its own estimate, as percentiles and the
 // most (what spec 5.4's budgets are to be sized from), and the same of the detector's run of
 // check 1 on every position; the root turns by where they came from; the table's deeper cuts
 // (with --fresh on, expected to be 0: the first position where one occurred is printed);
@@ -69,6 +93,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -80,12 +105,15 @@
 
 #include "fractal/kernels.hpp"
 #include "fractal/net.hpp"
+#include "fractal/relations.hpp"
 #include "fractal/search.hpp"
 #include "fractal/tt.hpp"
 #include "t5d/movegen.hpp"
 #include "t5d/pgn.hpp"
 #include "t5d/search.hpp"
 #include "t5d/state.hpp"
+#include "t5d/turngen.hpp"
+#include "searchcheck_rules.hpp"
 
 namespace {
 
@@ -114,6 +142,8 @@ struct Settings {
   bool plain = false;
   std::optional<std::size_t> table;
   bool fresh = true;
+  std::optional<int> quiescence;
+  std::optional<std::uint64_t> expect;
 };
 
 const char* const kUsage =
@@ -129,18 +159,11 @@ const char* const kUsage =
     "  --json FILE     write the figures as JSON\n"
     "  --driver full|plain  the full driver, or SearchOptions::plain() (default full)\n"
     "  --table ENTRIES the table's entries (default the search's; 0: none)\n"
-    "  --fresh on|off  clear the table before each position (default on)\n";
+    "  --fresh on|off  clear the table before each position (default on)\n"
+    "  --quiescence N  the q-nodes' turns, 0 to 8 (default the search's; 0: off)\n"
+    "  --expect C      exit 1 unless the checksum is C (both printed when they differ)\n";
 
-template <class T>
-T whole_number(std::string_view flag, std::string_view text, T least, T most) {
-  T v{};
-  const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
-  if (ec != std::errc{} || end != text.data() + text.size() || v < least || v > most) {
-    throw std::invalid_argument(std::string(flag) + " wants a whole number from " + std::to_string(least) + " to " + std::to_string(most) +
-                                ", not '" + std::string(text) + "'");
-  }
-  return v;
-}
+using fractal_searchcheck::whole_number;  // tools/bench/searchcheck_rules.hpp
 
 Settings read_settings(int argc, char** argv) {
   Settings st;
@@ -172,6 +195,10 @@ Settings read_settings(int argc, char** argv) {
       st.plain = value == "plain";
     } else if (flag == "--table") {
       st.table = whole_number<std::size_t>(flag, value, 0, std::size_t{1} << 32);
+    } else if (flag == "--quiescence") {
+      st.quiescence = whole_number<int>(flag, value, 0, fractal::kMaxQuiescence);
+    } else if (flag == "--expect") {
+      st.expect = fractal_searchcheck::read_expect(value);
     } else if (flag == "--fresh") {
       if (value != "on" && value != "off") throw std::invalid_argument("--fresh: on or off");
       st.fresh = value == "on";
@@ -382,6 +409,53 @@ struct Checker {
     tally.findings.push_back("position " + std::to_string(index) + ": " + what);
   }
 
+  // 6. Quiescence's facts, read apart from the search (header comment).
+  void quiescence_facts(std::size_t index, const GameState& s, const fractal::OrderingValues& ordering) {
+    const fractal::RelationScope scope = options.evaluator.scope;
+    if (scope == fractal::RelationScope::None) {
+      tally.counts["quiescence: no facts under the scope none (the move list decides)"] += 1;
+      return;
+    }
+    std::vector<fractal::RelationFact> facts;
+    fractal::RelationScratch scratch;
+    fractal::relation_facts(s, facts, scratch, scope);
+    const t5d::Colour mover = s.to_move();
+    const bool by_facts = std::any_of(facts.begin(), facts.end(), [&](const fractal::RelationFact& f) {
+      return f.attacker.colour() == mover && !f.defence() && !f.passed;
+    });
+    t5d::MoveList moves;
+    t5d::generate_moves(s, moves);
+    const bool by_moves = std::any_of(moves.begin(), moves.end(), [](const Move& m) { return m.capture(); });
+    tally.counts[std::string("quiescence: the facts show ") + (by_facts ? "a capture" : "no capture") + ", the move list " +
+                 (by_moves ? "a capture" : "no capture")] += 1;
+    if (by_facts != by_moves) finding(index, "the facts and the move list differ on whether the mover has a capture");
+    if (!by_facts) return;
+    const t5d::Colour opponent = mover == t5d::Colour::White ? t5d::Colour::Black : t5d::Colour::White;
+    const fractal::OptionScorer scorer(s, ordering, std::span<const Move>(moves), fractal::defended_squares(facts, opponent, scope),
+                                       options.exchange_test);
+    if (!scorer.fits()) {
+      tally.counts["quiescence: a capture in the facts, the layout unfit"] += 1;
+      return;
+    }
+    t5d::SearchBudget b = t5d::SearchBudget::nodes(options.generator_nodes + moves.size());
+    b.max_stored = options.generator_stored;
+    t5d::TurnGenerator gen(s, scorer, t5d::TurnUnit::Successors, b);
+    const std::optional<t5d::GeneratedTurn> t = gen.next();
+    const char* what = "quiescence: a capture in the facts, a capture turn yielded first";
+    if (!t) {
+      what = gen.exhausted() ? "quiescence: a capture in the facts, no legal turn at all"
+                             : "quiescence: a capture in the facts, the generator stopped before a turn";
+    } else {
+      const std::optional<std::int64_t> sum = fractal::exact_integer(t->score);
+      if (!sum) {
+        finding(index, "a quiescence turn's score is not an exact integer");
+      } else if (*sum < scorer.layout().capture) {
+        what = fractal_searchcheck::no_capture_turn_why(s, ordering, moves, facts, opponent, scope, b);  // searchcheck_rules.hpp
+      }
+    }
+    tally.counts[what] += 1;
+  }
+
   void check(std::size_t index, const Start& start, fractal::Search& search) {
     const GameState& s = start.state;
     // 0. The packing is injective on the turn start's moves.
@@ -497,6 +571,8 @@ struct Checker {
       finding(index, "a search that ended early without a proof");
     }
     if (out.counters.hints_unmatched != 0) finding(index, "a replayed hint not met again among its generator's turns");
+    // 6. Quiescence's facts.
+    if (options.quiescence_turns > 0) quiescence_facts(index, s, search.ordering());
     // 5. The same again, by a new search object.
     if (settings.fresh && index % settings.repeat == 0) {
       tally.counts["searched twice"] += 1;
@@ -509,13 +585,16 @@ struct Checker {
 
 // ---- printing -----------------------------------------------------------------------------------
 
-void print(const Settings& st, const Corpus& c, const Tally& t, double total_seconds, fractal::Path path, std::size_t table_entries) {
+void print(const Settings& st, const Corpus& c, const Tally& t, double total_seconds, fractal::Path path, std::size_t table_entries,
+           const fractal::SearchOptions& options, const fractal_searchcheck::Closing& closing) {
   const std::string net = st.bootstrap ? std::string("bootstrap") : "test:" + std::to_string(st.seed);
   std::printf("fractal-searchcheck: %s, depth %d, node limit %llu, candidate limit %s, net %s, path %s, stride %zu, searched twice every %zu\n",
               st.records.c_str(), st.depth, static_cast<unsigned long long>(st.nodes), st.limit ? "on" : "off", net.c_str(),
               fractal::path_name(path), st.stride, st.repeat);
   std::printf("driver %s, table %zu entries, fresh %s%s\n", st.plain ? "plain" : "full", table_entries, st.fresh ? "on" : "off",
               st.fresh ? "" : " (the table persists from position to position; nothing is searched twice)");
+  std::printf("quiescence %d turns, capture cap %d, evasion cap %d, exchange test %s\n", options.quiescence_turns, options.quiescence_captures,
+              options.quiescence_evasions, options.exchange_test ? "on" : "off");
   std::printf("records: %zu files, %zu replay to the end in parse mode, %zu distinct turn starts, %zu taken\n", c.files, c.replayed, c.distinct,
               c.starts.size());
   std::printf("timing (not a check): positions, nodes, search seconds, nodes a second, by boards on the position\n");
@@ -558,7 +637,7 @@ void print(const Settings& st, const Corpus& c, const Tally& t, double total_sec
   std::printf("counted:\n");
   for (const auto& [name, n] : t.counts) std::printf("  %-48s %zu\n", name.c_str(), n);
   std::printf("checksum over (value, bound, proven, nodes) of every position in order: %llu\n", static_cast<unsigned long long>(t.checksum));
-  std::printf("findings: %zu\n", t.findings.size());
+  std::printf("%s\n", closing.findings_line.c_str());
   for (std::size_t i = 0; i < t.findings.size() && i < kFindingsShown; ++i) std::printf("  %s\n", t.findings[i].c_str());
 }
 
@@ -571,13 +650,13 @@ std::string quoted(const std::string& s) {
   return q + "\"";
 }
 
-void write_json(const std::string& file, const Settings& st, const Corpus& c, const Tally& t, double total_seconds) {
+void write_json(const std::string& file, const Settings& st, const Corpus& c, const Tally& t, double total_seconds, int quiescence) {
   std::ofstream f(file);
   if (!f) throw std::runtime_error("cannot write " + file);
   f << "{\n  \"tool\": \"fractal-searchcheck\",\n  \"depth\": " << st.depth << ",\n  \"node_limit\": " << st.nodes << ",\n  \"candidate_limit\": "
     << (st.limit ? "true" : "false") << ",\n  \"net\": " << quoted(st.bootstrap ? "bootstrap" : "test:" + std::to_string(st.seed)) << ",\n  \"stride\": "
     << st.stride << ",\n  \"driver\": " << quoted(st.plain ? "plain" : "full") << ",\n  \"fresh\": " << (st.fresh ? "true" : "false")
-    << ",\n  \"distinct_turn_starts\": " << c.distinct << ",\n  \"positions\": " << c.starts.size() << ",\n  \"seconds\": " << total_seconds
+    << ",\n  \"quiescence\": " << quiescence << ",\n  \"distinct_turn_starts\": " << c.distinct << ",\n  \"positions\": " << c.starts.size() << ",\n  \"seconds\": " << total_seconds
     << ",\n  \"checksum\": " << t.checksum << ",\n  \"counters\": {";
   for (std::size_t i = 0; i < t.counters.size(); ++i) f << (i ? ", " : "") << quoted(t.counters[i].first) << ": " << t.counters[i].second;
   f << "},\n  \"counted\": {";
@@ -602,6 +681,7 @@ int run(int argc, char** argv) {
   Checker checker{st, net, st.plain ? fractal::SearchOptions::plain() : fractal::SearchOptions{}, {}};
   if (st.table) checker.options.table_entries = *st.table;
   checker.options.candidate_limit = st.limit;
+  if (st.quiescence) checker.options.quiescence_turns = *st.quiescence;
   checker.options.node_limit = st.nodes;
   checker.options.eval_cache = 16384;
   checker.options.evaluator.path = st.path;
@@ -615,14 +695,21 @@ int run(int argc, char** argv) {
     tally->gen_bytes.push_back(r.generator_bytes);
   };
   fractal::Search search(net, checker.options, seams);
+  if (st.depth > search.max_depth()) {
+    throw std::invalid_argument("--depth: the search's greatest depth is " + std::to_string(search.max_depth()) +
+                                " turns (kMaxPly less the quiescence turns), not " + std::to_string(st.depth));
+  }
   for (std::size_t i = 0; i < corpus.starts.size(); ++i) {
     checker.check(i, corpus.starts[i], search);
     if ((i + 1) % 1000 == 0) std::fprintf(stderr, "fractal-searchcheck: %zu positions\n", i + 1);
   }
   const double total = std::chrono::duration<double>(SteadyClock::now() - t0).count();
-  print(st, corpus, checker.tally, total, search.evaluator().path(), checker.options.table_entries);
-  if (!st.json.empty()) write_json(st.json, st, corpus, checker.tally, total);
-  return checker.tally.findings.empty() ? 0 : 1;
+  // The findings' count is read once, here: the line printed and the exit status come from it alone.
+  const fractal_searchcheck::Closing closing = fractal_searchcheck::closing(checker.tally.findings.size(), st.expect, checker.tally.checksum);
+  print(st, corpus, checker.tally, total, search.evaluator().path(), checker.options.table_entries, checker.options, closing);
+  if (!st.json.empty()) write_json(st.json, st, corpus, checker.tally, total, checker.options.quiescence_turns);
+  if (!closing.expect_line.empty()) std::printf("%s\n", closing.expect_line.c_str());
+  return closing.status;
 }
 
 }  // namespace
