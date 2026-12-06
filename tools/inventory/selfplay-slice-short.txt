@@ -1,0 +1,19 @@
+# The checksum of the short run, the 40 games with g mod 25 == 0 played to 60 boards
+# (`--cap-boards 60`), and the settings it was recorded under (tools/check_selfplay.py;
+# docs/gates/G1c-selfplay.md). CI's build jobs run it on every push:
+# `python tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --short`.
+# It is not NM16's slice: what a game does past 60 boards is not in it. NM16's slice is pinned in
+# tools/inventory/selfplay-slice.txt; the line `beside` is that pin's checksum from the same
+# recording. Recorded only by `--record`, which records the slice and this pin together. Never
+# edited by hand.
+setting net bootstrap (spec 8.1), FNV-1a 64 8786805536016560375 of its gen-1 net file as `fractal-net bootstrap` writes it
+setting seed 20261205
+setting cap 200 turns or 60 boards, whichever first (T >= or B >=), tested before the engine is asked
+setting nodes 300 a turn for games 0-15; N = 300 x (85 + r) / 100, r drawn in 0..30, for the rest
+setting openings k in 1..8 turns, each among the first 32 a generator yields (games 16-799)
+setting retries 4 (the root asks its detector at most 5 times)
+setting budgets generator 100000 nodes (plus the position's moves) and 100000 positions; detector 100000 nodes and 100000 positions
+setting engine Threads 1, Hash 64 MiB, `go nodes N`, no clock
+setting verdicts cross-checked by the detector under 1000000 nodes, at a start as in a game
+slice 18182643913587755519
+beside 7618870708595925310

@@ -1,0 +1,155 @@
+# selfplay-slice: NM16's self-play slice at ND13's cap, held to its pin on every CI target
+# (spec 12.1, NM16; 11, NE4). Every step is a plain command that runs the same way on the
+# desktop (AGENTS.md).
+#
+# The slice is the 40 self-play games with g mod 25 == 0, played to the rule's own cap
+# (tools/inventory/selfplay-slice.txt; `tools/check_selfplay.py` with no flag). It takes too long
+# for every push, so ci's build jobs run the short run instead (the same games to 60 boards,
+# `--short`), and this workflow runs the slice itself on the four targets of those jobs: linux
+# gcc, linux clang, Windows MSYS2 ucrt64 and linux arm64.
+#
+# It runs on every push that records the pins or changes the tool that checks them (the paths
+# below), and on every pull request into main. It is not started by hand and not scheduled.
+# A value of the slice's pin stands when all four jobs have printed it.
+#
+# Decided by a delegate on 6 December 2026, for Fergus to confirm or reverse, and recorded in
+# docs/gates/G1c-selfplay.md.
+
+name: selfplay-slice
+
+on:
+  push:
+    paths:
+      - tools/inventory/selfplay-slice.txt
+      - tools/inventory/selfplay-slice-short.txt
+      - tools/check_selfplay.py
+      - .github/workflows/selfplay-slice.yml
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selfplay-slice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cxx: g++
+          - compiler: clang
+            cxx: clang++
+    env:
+      PY: python3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          ${{ matrix.cxx }} --version
+          cmake --version
+          python3 --version
+      - name: Configure
+        run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DFRACTAL_WERROR=ON
+      - name: Build the self-play tool
+        run: cmake --build build/engine --target fractal-selfplay
+      - name: The t0database records
+        run: $PY -I data/t0database/to_5dpgn.py build/t0db
+      - name: The runner's CPU
+        run: lscpu
+      - name: NM16's self-play slice (every 25th game, 300 nodes a turn, ND13's cap) held to its pin
+        # The same checksum on every job, or a game depends on the target. Exit 1 on an undecided
+        # end or a fault too; exit 2 past the tool's limit of 12,600 s.
+        run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --timeout 12600
+
+  windows:
+    name: windows (msys2 ucrt64)
+    runs-on: windows-latest
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      PY: python
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      # The compiler, CMake and Ninja come from MSYS2 ucrt64 (NE6). Python and git are
+      # the native Windows ones, as on the desktop: MSYS2's own git glob-expands its
+      # arguments when a native program starts it (HEAD^{tree} arrives as HEAD^tree),
+      # and MSYS2's Python mixes path separators, which breaks the harness's tests.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+      - name: Tools
+        run: |
+          which g++ cmake ninja python git
+          g++ --version
+          cmake --version
+          python --version
+          git --version
+      - name: Configure
+        run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DFRACTAL_WERROR=ON
+      - name: Build the self-play tool
+        run: cmake --build build/engine --target fractal-selfplay
+      - name: The t0database records
+        run: $PY -I data/t0database/to_5dpgn.py build/t0db
+      - name: The runner's CPU
+        # MSYS2's runtime gives a /proc/cpuinfo in Linux's form, and grep is in its base system.
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          nproc
+      - name: NM16's self-play slice (every 25th game, 300 nodes a turn, ND13's cap) held to its pin
+        # As on Linux.
+        run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --timeout 12600
+
+  linux-arm:
+    name: linux arm64 (gcc)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    env:
+      PY: python3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          uname -m
+          g++ --version
+          cmake --version
+          python3 --version
+      - name: Configure
+        run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DFRACTAL_WERROR=ON
+      - name: Build the self-play tool
+        run: cmake --build build/engine --target fractal-selfplay
+      - name: The t0database records
+        run: $PY -I data/t0database/to_5dpgn.py build/t0db
+      - name: The runner's CPU
+        run: lscpu
+      - name: NM16's self-play slice (every 25th game, 300 nodes a turn, ND13's cap) held to its pin
+        # As on Linux.
+        run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --timeout 12600
