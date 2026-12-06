@@ -600,6 +600,13 @@ By the session, on 6 December 2026, on the eighth delegate's decision ("Delegate
 
 The slice's checksum with quiescence is 6520802781558933272 and the forty games to 60 boards gave 15889321310518509463; neither is pinned until that piece merges, when `--record` writes both.
 
+**Checks on the main tree before the push** (MacBook Air, Apple clang 15.0.0, Release, warnings as errors): `AGENTS.md`'s list whole, with "total 408 0 0" and the three inventories as recorded, `harness.py verify` (eight sections "ok") and `gate --tier commit` ("oracle layer [commit]: ok", "0 declined"); "Ran 127 tests", "OK"; the slice "as pinned (selfplay-slice.txt)", 147 s; "the short run's slice checksum is 18182643913587755519, as pinned (selfplay-slice-short.txt, beside the slice's 7618870708595925310 in selfplay-slice.txt)", 10 s; both workflow files parsed as YAML.
+
+**CI on the commit** (`b7beb9d`, pushed alone; nothing else was pushed until both runs had ended):
+
+- **`ci`, run 47615540410: all eleven jobs passed.** The short run's step printed the pinned checksum, 18182643913587755519, beside the slice's, on linux gcc (11 s), linux clang (6 s), Windows (9 s) and arm64 (10 s).
+- **`selfplay-slice`, run 47615540459: all four jobs passed,** its first run, started by the push because the commit changed the pin tool, the short pin and the workflow's own file. Each printed "the slice checksum is 7618870708595925310, as pinned (selfplay-slice.txt)": arm64 (Neoverse-V3) in 100 s, linux gcc (Intel Xeon 6975P-C) in 121 s, Windows (AMD EPYC 9V74, read from `/proc/cpuinfo` under MSYS2) in 123 s, linux clang (AMD EPYC 7763) in 142 s. Each job took under four minutes whole. With quiescence the same step is projected at 33 to 120 minutes.
+
 ## Delegate decisions
 
 Fergus's instruction of 4 December 2026 ("continue with using a fable agent to answer questions you would normally ask me and when updating the spec doc") puts to a delegated agent each question the session would have asked him; the first four delegates' decisions are in `G1c-driver.md` and `G1c-protocol.md`, "Delegate decisions". For this piece the fifth delegate decided four things on 5 December 2026, before the tool was built. It changed no file, built nothing, ran no test and opened no file or page of another engine. It did not open `docs/gates/ideas-2026-12-01.md`. Each decision is Fergus's to confirm or reverse; the delegate's four ruling texts are rulings 1 to 4, below.
