@@ -2801,7 +2801,9 @@ TEST(quiescence_counters_exchange_refusals_on_a_built_position_and_every_counter
   std::array<std::uint64_t, kFields> values{};
   for (std::size_t i = 0; i < kFields; ++i) values[i] = 1000 + i;
   fractal::SearchCounters c;
-  std::memcpy(&c, values.data(), sizeof c);
+  // Through void*: the struct is trivially copyable (asserted above), and its member initialisers
+  // make it a non-trivial class in g++'s -Wclass-memaccess, which names a typed pointer here.
+  std::memcpy(static_cast<void*>(&c), values.data(), sizeof c);
   const auto named = fractal::named_counters(c);
   std::set<std::string> names;
   std::set<std::uint64_t> seen;
