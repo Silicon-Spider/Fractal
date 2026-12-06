@@ -8,11 +8,11 @@
 #   linux-arm       the same build on AArch64, so that the NEON kernels are compiled and
 #                   held to the scalar path and the evaluation from scratch on real
 #                   hardware: Fractal's suite and the t0database cross-check.
-#   sanitisers      the same build with the sanitisers (NM17; spec 8.4), in four jobs:
+#   sanitisers      the same build with the sanitisers (NM17; spec 8.4), in five jobs:
 #                   address and undefined behaviour over both suites and the cross-check
 #                   on the widest kernel path, and over Fractal's suite again on the
-#                   scalar path; thread over the suites that run threads, and over the
-#                   copied suite.
+#                   scalar path; thread over Fractal's suites that start threads, over
+#                   its other suites, and over the copied suite.
 #   gate            the five pinned oracle checkouts as submodules: every static check
 #                   of the harness, the copy check among them, and the gate's commit
 #                   tier, which compares the engine with an independent implementation.
@@ -73,6 +73,11 @@ jobs:
         run: $PY tools/check_provenance.py
       - name: Spec and register agree
         run: $PY tools/check_docs.py
+      - name: The thread-sanitiser jobs' two inventories hold every suite of Fractal's exactly once
+        # Each of the two jobs leaves out the other's suites. Named here: the suites both leave
+        # out on purpose (docs/gates/G1c-driver.md, ruling 37). Any other suite that neither
+        # runs, or that both run, fails this step.
+        run: $PY tools/check_inventory_split.py --whole tools/inventory/fractal-tests.tsv --half tools/inventory/fractal-tests-thread-threads.tsv --half tools/inventory/fractal-tests-thread-rest.tsv --neither test_search_driver.cpp --neither test_tt.cpp
       - name: The search calls neither per-move exact legality nor the unbudgeted verdicts (spec 6.3, NF13)
         run: |
           $PY tools/check_search_calls.py
@@ -478,28 +483,35 @@ jobs:
           test "${#reports[@]}" -eq 0
 
   sanitise-thread:
-    # NM17: ThreadSanitizer over the tests that run threads - Fractal's suite, which holds the
-    # per-thread pools' cases (tests/test_pool.cpp) and the turn generators run on threads of
-    # their own (tests/test_legality.cpp): the run G1a left owed (docs/gates/G1a-item-1.md,
-    # "Tests deferred"); and the Lazy SMP suite, tests/test_threads.cpp, with the engine
-    # object's, tests/test_engine.cpp, whose searches run on threads of their own
-    # (docs/gates/G1c-engine.md); and 5DUCI's command loop, tests/test_protocol.cpp, whose loops'
-    # engines search on threads of their own, bench and eval included (docs/gates/G1c-protocol.md);
-    # and the self-play tool's, tests/test_selfplay.cpp, whose engine does the same
-    # (docs/gates/G1c-selfplay.md). None of the four is ever named below. tests/test_timeman.cpp
-    # starts no thread and takes milliseconds; it runs here too. The copied suite, which runs on
-    # one thread, runs under this sanitiser in the job below (a delegate's decision of
-    # 6 December 2026, docs/gates/G1c-driver.md: with it this job took 46 minutes of a cap of 60).
+    # NM17: ThreadSanitizer over Fractal's suite, in two jobs that divide it by suite (a
+    # delegate's decision of 6 December 2026, docs/gates/G1c-driver.md, ruling 44: as one job
+    # its line took 37 minutes of a cap of 60 on the slowest runner recorded, before the
+    # search's later pieces made every engine search deeper). This job runs the suites that
+    # start threads: the per-thread pools' cases (tests/test_pool.cpp, with
+    # tests/test_inline_vector.cpp) and the turn generators run on threads of their own
+    # (tests/test_legality.cpp), the run G1a left owed (docs/gates/G1a-item-1.md, "Tests
+    # deferred"); the Lazy SMP suite, tests/test_threads.cpp, with the engine object's,
+    # tests/test_engine.cpp, whose searches run on threads of their own
+    # (docs/gates/G1c-engine.md); 5DUCI's command loop, tests/test_protocol.cpp, whose loops'
+    # engines search on threads of their own, bench and eval included
+    # (docs/gates/G1c-protocol.md); and the self-play tool's, tests/test_selfplay.cpp, whose
+    # engine does the same (docs/gates/G1c-selfplay.md). The job below runs every other suite
+    # that ran under this sanitiser before the division. The copied suite runs in a third job.
     #
-    # Left out here: the single-thread search suites added after the base of the search,
-    # tests/test_search_driver.cpp and tests/test_tt.cpp (docs/gates/G1c-driver.md, a delegate's
-    # decision of 5 December 2026). They start no thread, so this sanitiser has no race to find
-    # in them, and they run under address and undefined behaviour on both kernel paths in the
-    # two jobs above. tools/run_tests.py --skip-suite leaves them out, held to an inventory of
-    # its own (tools/inventory/fractal-tests-thread.tsv), which records each as 0 passed and all
-    # skipped. A suite not named here runs here: every suite that ran under this sanitiser
-    # before still does, a new suite does until it is named, and the Lazy SMP suite is never
-    # named (NM17).
+    # Each of the two jobs names the other's suites with tools/run_tests.py --skip-suite and is
+    # held to an inventory of its own (tools/inventory/fractal-tests-thread-threads.tsv and
+    # fractal-tests-thread-rest.tsv), recorded by --write-inventory with the same options. A
+    # suite named in neither job runs in both. tools/check_inventory_split.py, a step of the
+    # linux job, holds the two inventories to the whole suite's: every suite's cases run in
+    # exactly one of the two jobs, but for the suites named there as left out of both.
+    #
+    # Left out of both: the single-thread search suites added after the base of the search,
+    # tests/test_search_driver.cpp and tests/test_tt.cpp (docs/gates/G1c-driver.md, ruling 37, a
+    # delegate's decision of 5 December 2026). They start no thread, so this sanitiser has no
+    # race to find in them, and they run under address and undefined behaviour on both kernel
+    # paths in the two jobs above. A suite that starts a thread is never left out of both, the
+    # Lazy SMP suite above all (NM17): the check's step names the suites that are, and no other
+    # suite may be.
     #
     # GCC, not Clang: GCC links its ThreadSanitizer runtime as a shared library, so the test
     # program's own operator new and delete (tests/test_net_file.cpp) take precedence over the
@@ -511,7 +523,7 @@ jobs:
     # exits 66 at the end); second_deadlock_stack=1 (both stacks of a lock-order report);
     # log_path as in the jobs above, with the same last step. GCC's runtime symbolises in
     # process (symbolize=1, the default).
-    name: linux sanitisers (gcc, thread)
+    name: linux sanitisers (gcc, thread, the suites that start threads)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -540,9 +552,61 @@ jobs:
       - name: The kernel paths this runner has
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: build/engine/fractal-tests kernels_report_the_paths
-      - name: Fractal's tests but the single-thread search suites added after the base, held to this job's inventory
+      - name: Fractal's suites that start threads, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --inventory tools/inventory/fractal-tests-thread.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
+      - name: Sanitiser reports
+        if: always()
+        run: |
+          shopt -s nullglob
+          reports=(build/sanitiser-reports/*)
+          for r in "${reports[@]}"; do
+            echo "==== $r"
+            cat "$r"
+          done
+          echo "${#reports[@]} sanitiser reports"
+          test "${#reports[@]}" -eq 0
+
+  sanitise-thread-rest:
+    # The second of the two jobs that divide Fractal's suite under ThreadSanitizer (the header
+    # of the job above says why there are two, how they are held together, and what the options
+    # are): the same compiler, build type, sanitiser and runtime options, and every suite that
+    # ran under this sanitiser before the division and starts no thread. tests/test_timeman.cpp
+    # is among them. Whether suites that start no thread are wanted under this sanitiser at all
+    # is ruling 37's alternative (b), which is Fergus's: until he rules, nothing that ran here
+    # is taken out.
+    name: linux sanitisers (gcc, thread, the other suites)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PY: python3
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:symbolize=1:log_path=${{ github.workspace }}/build/sanitiser-reports/report
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          g++ --version
+          cmake --version
+          python3 --version
+          lscpu
+          # As in the jobs above: 28 bits of mmap randomisation, and log_path's directory.
+          sudo sysctl -w vm.mmap_rnd_bits=28
+          mkdir -p build/sanitiser-reports
+      - name: Configure
+        run: cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=g++ -DFRACTAL_WERROR=ON -DFRACTAL_SANITIZE=thread
+      - name: Build
+        id: build
+        run: cmake --build build/engine --target fractal-tests
+      - name: The kernel paths this runner has
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: build/engine/fractal-tests kernels_report_the_paths
+      - name: Fractal's other suites but the single-thread search suites added after the base, held to this job's inventory
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_engine.cpp --skip-suite test_inline_vector.cpp --skip-suite test_legality.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_selfplay.cpp --skip-suite test_threads.cpp --inventory tools/inventory/fractal-tests-thread-rest.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -556,8 +620,9 @@ jobs:
           test "${#reports[@]}" -eq 0
 
   sanitise-thread-copied:
-    # The copied suite under ThreadSanitizer, in a job of its own (the header of the job above
-    # says why, and what the options are): the same compiler, build type, sanitiser and runtime
+    # The copied suite under ThreadSanitizer, in a job of its own (the header of the first
+    # thread job above says what the options are; a delegate's decision of 6 December 2026,
+    # docs/gates/G1c-driver.md, ruling 43): the same compiler, build type, sanitiser and runtime
     # options, and the step as it was. The copied suite runs on one thread, so this is for what
     # that is worth (docs/gates/G1b-sanitisers-symmetries.md, ruling 3); nothing that ran under
     # this sanitiser was taken out when the job was divided.
