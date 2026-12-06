@@ -9,8 +9,9 @@
 // implementation or engine.
 //
 // THE DRIVER under test is the search with its defaults - the table, the hint replayed, PVS,
-// iterative deepening and aspiration - with a smaller table (4,096 entries) and evaluator cache
-// (256) so that thousands of searches stay quick. Each search is made new unless a case says
+// iterative deepening and aspiration - with quiescence off (quiescence_turns 0, set in
+// driver_options and at the pins; tests/test_search_quiescence.cpp tests it on), and with a
+// smaller table (4,096 entries) and evaluator cache (256) so that thousands of searches stay quick. Each search is made new unless a case says
 // otherwise, so that the table holds only what that search stored.
 //
 // The cases, each isolated (numbers are the design brief's section 9):
@@ -114,6 +115,9 @@ constexpr std::size_t kSmallTable = std::size_t{1} << 12;
 
 SearchOptions driver_options(bool limit) {
   SearchOptions o;  // the full driver
+  // The driver without quiescence, as this suite has always tested it: quiescence on (the
+  // search's default since G1c's third piece) is tests/test_search_quiescence.cpp's.
+  o.quiescence_turns = 0;
   o.candidate_limit = limit;
   o.eval_cache = 256;
   o.table_entries = kSmallTable;
@@ -1813,6 +1817,7 @@ TEST(driver_pins_value_line_nodes_and_depth_at_depth_three) {
     REQUIRE(p != nullptr);
     SearchOptions o;
     o.eval_cache = 256;
+    o.quiescence_turns = 0;  // the driver's pins, without quiescence (driver_options)
     Search search(net1(), o);
     const SearchOutcome out = search.run(p->state, 3);
     const std::string line = line_text(out.line, p->state.multiverse().even());

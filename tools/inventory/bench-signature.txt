@@ -3,4 +3,4 @@
 # Every change to the search, the net, the bench's positions or its limits moves it: it is then
 # recorded again on purpose, by `python tools/check_bench.py --exe build/engine/fractal --record`,
 # with the reason in the gate report. Never edited by hand.
-signature 5910712389654120484
+signature 15630643317106850130

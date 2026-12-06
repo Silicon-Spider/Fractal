@@ -69,6 +69,13 @@
 //     no hint and no table, two root searches that each ask c times (the count starts again at
 //     each); note_root_search's arithmetic (two calls are asking again, one is not); the setter
 //     refused from a sink.
+// 22. The search's greatest depth (Search::max_depth(), kMaxPly less the quiescence turns): a go
+//     whose depth is above it, kMaxPly among them, searches to it, under the default quiescence
+//     and with the search-options seam setting 0 and 4 turns; the outcome is the Search's own at
+//     that depth and node limit.
+// 23. The depth a go searches to (go_depth, pure), at its edges: no depth asked, the protocol's
+//     low end (0) and below, 1, the greatest depth less one, the greatest, one above, kMaxPly and
+//     1,000, for the greatest depths of quiescence 0, 2 and 8.
 //
 // Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
 
@@ -295,7 +302,8 @@ TEST(engine_nodes_is_the_searchs_node_limit) {
       REQUIRE_EQ(run_go(e, c, nodes_limit(n)), std::size_t{1});
       fractal::Search s(e.net(), e.search_options());
       s.set_node_limit(n);
-      const fractal::SearchOutcome out = s.run(p.turn_start, fractal::kMaxPly);
+      // A go with no depth limit deepens to the search's greatest depth (engine.hpp, "The time").
+      const fractal::SearchOutcome out = s.run(p.turn_start, s.max_depth());
       std::lock_guard<std::mutex> lock(c.m);
       const EndRecord& r = c.ends.back();
       CHECK(r.turn == out.turn);
@@ -1217,6 +1225,94 @@ TEST(engine_no_turn_when_stopped_in_the_roots_retries) {
   std::printf("  generator and detector at 1 node, stopped before the search: `%s` (%llu node); not stopped: a turn from the "
               "detector's witness, legal\n",
               fractal::end_kind_name(r.kind), static_cast<unsigned long long>(r.nodes));
+}
+
+TEST(engine_a_depth_above_the_searchs_greatest_searches_to_it) {
+  const Watchdog dog("engine_a_depth_above_the_searchs_greatest_searches_to_it");
+  // Search::run refuses a depth above kMaxPly - quiescence_turns; the engine clamps a go's depth
+  // to Search::max_depth(). Without the clamp each go below ends Failed.
+  int gos = 0;
+  std::string deepest_seen;
+  for (const int q : {-1, 0, 4}) {  // -1: the search's default quiescence
+    fractal::EngineSeams seams;
+    if (q >= 0) seams.search_options = [q](fractal::SearchOptions& o) { o.quiescence_turns = q; };
+    Engine e(seams);
+    small(e);
+    const GamePosition p = position_of("Very Small");
+    REQUIRE(!e.set_position(p));
+    fractal::Search s(e.net(), e.search_options());
+    const int want_q = q >= 0 ? q : fractal::SearchOptions{}.quiescence_turns;
+    CHECK_EQ(s.max_depth(), fractal::kMaxPly - want_q);
+    s.set_node_limit(std::uint64_t{120});
+    const fractal::SearchOutcome out = s.run(p.turn_start, s.max_depth());
+    for (const int d : {s.max_depth() + 1, fractal::kMaxPly, 1000}) {
+      if (d <= s.max_depth()) continue;  // with quiescence off, kMaxPly is the bound itself
+      REQUIRE(!e.new_game());  // a fresh engine for each go (case 10): its table empty
+      Collector c;
+      GoLimits l = depth_limit(d);
+      l.nodes = std::uint64_t{120};
+      REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+      std::lock_guard<std::mutex> lock(c.m);
+      const EndRecord& r = c.ends.back();
+      CHECK_EQ(r.kind, EndKind::Turn);
+      CHECK(r.turn == out.turn);
+      CHECK_EQ(r.result, out.result);
+      CHECK_EQ(r.depth, out.depth);
+      CHECK_EQ(r.nodes, out.counters.nodes);
+      ++gos;
+    }
+    deepest_seen += (deepest_seen.empty() ? "" : ", ") + std::to_string(s.max_depth());
+  }
+  CHECK_EQ(gos, 8);  // three each with quiescence 2 and 4; two with it off (kMaxPly is then the bound)
+  std::printf("  greatest depths %s (quiescence 2, 0, 4): %d gos with a depth above it searched to it, the Search's own outcome\n",
+              deepest_seen.c_str(), gos);
+}
+
+TEST(engine_go_depth_at_its_edges) {
+  const Watchdog dog("engine_go_depth_at_its_edges");
+  int checked = 0;
+  for (const int q : {0, 2, 8}) {
+    const int deepest = fractal::kMaxPly - q;
+    const auto expect = [&](std::optional<int> asked, int want) {
+      CHECK_EQ(fractal::go_depth(asked, deepest), want);
+      ++checked;
+    };
+    expect(std::nullopt, deepest);
+    expect(-5, 1);
+    expect(0, 1);
+    expect(1, 1);
+    expect(2, 2);
+    expect(deepest - 1, deepest - 1);
+    expect(deepest, deepest);
+    expect(deepest + 1, deepest);
+    expect(fractal::kMaxPly, deepest);
+    expect(1000, deepest);
+  }
+  // The engine's own greatest depth is the Search's, under its default options.
+  Engine e;
+  small(e);
+  const fractal::Search s(e.net(), e.search_options());
+  CHECK_EQ(fractal::go_depth(std::nullopt, s.max_depth()), fractal::kMaxPly - e.search_options().quiescence_turns);
+  // The call: the end record's depth_asked, the depth the go gave its searches (the verifier's M01),
+  // under a node limit of 120: the greatest depth for none asked and for any above it, the depth
+  // asked below it.
+  REQUIRE(!e.set_position(position_of("Very Small")));
+  int asked = 0;
+  for (const std::optional<int> d : {std::optional<int>(), std::optional<int>(s.max_depth() + 1), std::optional<int>(s.max_depth()),
+                                     std::optional<int>(fractal::kMaxPly), std::optional<int>(1000), std::optional<int>(s.max_depth() - 1),
+                                     std::optional<int>(3), std::optional<int>(1)}) {
+    Collector c;
+    GoLimits l = d ? depth_limit(*d) : nodes_limit(120);
+    l.nodes = std::uint64_t{120};
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    std::lock_guard<std::mutex> lock(c.m);
+    CHECK_EQ(c.ends.back().depth_asked, d && *d < s.max_depth() ? *d : s.max_depth());
+    ++asked;
+  }
+  CHECK_EQ(asked, 8);
+  std::printf("  go_depth: %d depths asked (none, -5, 0, 1, 2, greatest - 1, greatest, greatest + 1, kMaxPly, 1000) for the greatest "
+              "depths %d, %d and %d: each the depth asked clamped to 1 .. the greatest; 8 gos' end records name the depth given\n",
+              checked, fractal::kMaxPly, fractal::kMaxPly - 2, fractal::kMaxPly - 8);
 }
 
 TEST(engine_root_detector_retries) {

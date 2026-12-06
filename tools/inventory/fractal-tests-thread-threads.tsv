@@ -1,5 +1,5 @@
 test_capi_game.cpp	0	11
-test_engine.cpp	22	0
+test_engine.cpp	24	0
 test_eval.cpp	0	24
 test_evaluator.cpp	0	26
 test_features.cpp	0	21
@@ -13,10 +13,11 @@ test_protocol.cpp	38	0
 test_relations.cpp	0	18
 test_search_base.cpp	0	27
 test_search_driver.cpp	0	37
+test_search_quiescence.cpp	0	33
 test_selfplay.cpp	28	0
 test_small_words.cpp	0	1
 test_symmetry.cpp	0	14
-test_threads.cpp	14	0
+test_threads.cpp	15	0
 test_timeman.cpp	0	9
 test_tt.cpp	0	15
 test_turn_state.cpp	0	2

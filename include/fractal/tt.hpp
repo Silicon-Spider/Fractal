@@ -78,7 +78,10 @@
 // kMaxPly) the entry gives no bound, and value_from_table says so with nullopt.
 //
 // WHO MAY SHARE A TABLE (6, NA2). A proven claim that is not a mate depends on the net and on
-// the options that shape the full-width tree and its evaluation. A table carries a TAG: the
+// the options that shape the full-width tree, its evaluation and its horizon: the net, the
+// candidate limit, the generator's and the detector's budgets, the relation scope, and
+// quiescence's turns, capture cap, evasion cap and exchange test (TableTag lists them; the
+// node limit, the windows and the cache shape no value and are not in it). A table carries a TAG: the
 // first search given the table binds it, and a table bound to another tag refuses the bind
 // (std::invalid_argument). clear() drops the entries and the tag, and is REQUIRED before a
 // table serves another net or other value-shaping options. A search that makes its own table
@@ -195,8 +198,10 @@ enum class StoreResult : std::uint8_t {
 /// The identity of the searches that may share a table (header comment, "Who may share a
 /// table"): the net's, and the options that change a value - the candidate limit, the four
 /// budgets of the generator and the detector, how often the root asks its detector again (it
-/// changes what a root stores), and the evaluator's relation scope. The search fills it from
-/// its own net and options.
+/// changes what a root stores), the evaluator's relation scope, and the four options of
+/// quiescence (the turns, the capture cap and the exchange test define the horizon's value;
+/// the evasion cap decides where a q-node skips, as the candidate limit does). The search
+/// fills it from its own net and options.
 struct TableTag {
   std::uint64_t net = 0;  // net_identity
   bool candidate_limit = true;
@@ -206,6 +211,10 @@ struct TableTag {
   std::uint64_t detector_stored = 0;
   std::uint8_t root_detector_retries = 0;
   std::uint8_t relation_scope = 0;  // RelationScope, as its integer
+  std::int32_t quiescence_turns = 0;
+  std::int32_t quiescence_captures = 0;
+  std::int32_t quiescence_evasions = 0;
+  bool exchange_test = true;
 
   friend bool operator==(const TableTag&, const TableTag&) noexcept = default;
 };
