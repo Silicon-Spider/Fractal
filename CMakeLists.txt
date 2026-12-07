@@ -8,10 +8,13 @@
 #   t5d              shared library: the C API (engine/include/t5d/capi.h)
 #   t5d-tests        the copied tests, in their own in-house runner
 #   t5d-gate         the differential harness's engine adapter
-#   fractal-tests    Fractal's tests of the copied code, on the same runner (tests/)
+#   fractal_core     static library: Fractal's own engine code (include/fractal, src/)
+#   fractal-tests    Fractal's tests of the copied code and of its own, on the same runner (tests/)
 #   fractal-bench    Phase 0 baseline speeds (docs/MEASUREMENTS.md)
 #   fractal-legality where the time of legality goes, and its answers by second routes
 #   fractal-relhist  attack-distance and placement histograms over t0database
+#   fractal-net      writes the bootstrap and test nets to net files, and inspects a net file
+#   fractal-evalcost what an evaluation costs by bucket, and the attack channel's share (NM6)
 #
 # Configure into build/engine: the harness runs ./build/engine/t5d-gate.
 #   cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -36,6 +39,42 @@ if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(FRACTAL_WERROR "Treat compiler warnings as errors" OFF)
+
+# Sanitisers (spec 12.1, NM17; 8.4: "CI builds the scalar path with the undefined-behaviour
+# sanitiser"). A list of -fsanitize= values - "address;undefined", or "thread" - compiled and
+# linked into every target. Empty, the default, adds nothing. The undefined-behaviour checks do
+# not recover (-fno-sanitize-recover=all): the first report ends the program. AddressSanitizer
+# ends at its first report already; ThreadSanitizer's reports are made fatal at run time, by
+# halt_on_error=1 in TSAN_OPTIONS (the CI jobs set every runtime option, .github/workflows/ci.yml).
+# Frame pointers are kept, for the stacks the reports print; a RelWithDebInfo build adds the
+# file and line to each frame. MinGW has no sanitiser runtime: there the undefined-behaviour
+# checks alone run, each as a trap, with
+#   -DFRACTAL_SANITIZE=undefined -DCMAKE_CXX_FLAGS=-fsanitize-undefined-trap-on-error
+set(FRACTAL_SANITIZE "" CACHE STRING
+    "Sanitisers for every target, compiled and linked: a list such as address;undefined, or thread (empty: none)")
+set(FRACTAL_SANITIZE_FLAGS "")
+if(FRACTAL_SANITIZE)
+  string(REPLACE "," ";" fractal_sanitizers "${FRACTAL_SANITIZE}")
+  if(MSVC)
+    message(FATAL_ERROR "FRACTAL_SANITIZE: GCC or Clang only")
+  endif()
+  foreach(s IN LISTS fractal_sanitizers)
+    if(NOT s MATCHES "^(address|undefined|thread|leak)$")
+      message(FATAL_ERROR "FRACTAL_SANITIZE: '${s}' is not address, undefined, thread or leak")
+    endif()
+  endforeach()
+  if("thread" IN_LIST fractal_sanitizers AND ("address" IN_LIST fractal_sanitizers OR "leak" IN_LIST fractal_sanitizers))
+    message(FATAL_ERROR "FRACTAL_SANITIZE: thread cannot be combined with address or leak")
+  endif()
+  list(JOIN fractal_sanitizers "," fractal_sanitizers)
+  set(FRACTAL_SANITIZE_FLAGS "-fsanitize=${fractal_sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer")
+  add_compile_options(-fsanitize=${fractal_sanitizers} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=${fractal_sanitizers})
+  # What a test must not do under a sanitiser, it can tell by this: tests/test_net_file.cpp
+  # leaves the global operator new and delete to the sanitiser's runtime.
+  add_compile_definitions(FRACTAL_SANITIZED=1)
+  message(STATUS "Fractal sanitisers, every target: ${fractal_sanitizers}")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -189,11 +228,69 @@ target_compile_definitions(t5d-tests PRIVATE
   "T5D_TEST_SCRATCH=\"${CMAKE_CURRENT_BINARY_DIR}/test-scratch\""
   "T5D_ENGINE_DIR=\"${T5D_ENGINE_DIR}\"")
 
-# ---- Fractal's own tests of the copied code (new code, not copied; spec 3.6) ---------
+# ---- Fractal's own engine code (new code, not copied) --------------------------------
+#
+# Written for Fractal, over the copied rules engine's public headers only (spec 3.3).
+#   relations  the relation-fact source of spec 3.3 item 4 and 7.3
+#   features   the feature index of spec 7: views, piece and relation rows, the live-row
+#              map, roles and placement
+#   net        the net in memory (spec 8, 8.1, 8.4): its weights, its validation, the
+#              bootstrap net and the seeded test nets
+#   eval       a position's inputs and the scalar integer evaluation from scratch (spec 8)
+#   evaluator  the same evaluation through per-board records built from the lineage parent
+#              and kept in a bounded content cache (spec 8.2, 8.3)
+#   net_file   the net file (spec 10, NL5): the format, its hashes, writing and reading
+#   kernels    the integer pipeline's kernels (spec 8.4, NM4): the scalar path, and the SIMD
+#              paths of the target - AVX2 and AVX-512 on x86-64, NEON on AArch64 - chosen at
+#              run time (include/fractal/kernels.hpp)
+#
+# Each SIMD path is a file of its own, and only that file is compiled with its instruction
+# set: kernels_avx2.cpp with -mavx2, kernels_avx512.cpp with -mavx512f -mavx512bw. Those
+# files export nothing but a table of kernels, which kernels.cpp hands out only on a machine
+# that runs them (src/kernels_avx2.cpp says why). NEON is part of every AArch64 processor and
+# needs no flag. Another architecture, or another compiler on x86-64, builds the scalar path
+# alone.
+
+set(FRACTAL_KERNEL_SOURCES src/kernels.cpp src/kernels_scalar.cpp)
+set(FRACTAL_KERNEL_PATHS "scalar")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64|X64)$" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  list(APPEND FRACTAL_KERNEL_SOURCES src/kernels_avx2.cpp src/kernels_avx512.cpp)
+  set_source_files_properties(src/kernels_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+  set_source_files_properties(src/kernels_avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512bw")
+  set(FRACTAL_KERNEL_DEFINE FRACTAL_KERNELS_X86)
+  string(APPEND FRACTAL_KERNEL_PATHS " avx2 avx512")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  list(APPEND FRACTAL_KERNEL_SOURCES src/kernels_neon.cpp)
+  set(FRACTAL_KERNEL_DEFINE FRACTAL_KERNELS_NEON)
+  string(APPEND FRACTAL_KERNEL_PATHS " neon")
+endif()
+message(STATUS "Fractal kernel paths compiled: ${FRACTAL_KERNEL_PATHS} (${CMAKE_SYSTEM_PROCESSOR})")
+
+add_library(fractal_core STATIC
+  src/eval.cpp
+  src/evaluator.cpp
+  src/features.cpp
+  ${FRACTAL_KERNEL_SOURCES}
+  src/net.cpp
+  src/net_file.cpp
+  src/relations.cpp)
+target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(fractal_core PUBLIC t5d_core)
+if(FRACTAL_KERNEL_DEFINE)
+  target_compile_definitions(fractal_core PRIVATE ${FRACTAL_KERNEL_DEFINE})
+endif()
+
+# ---- Fractal's own tests (new code, not copied; spec 3.6) ----------------------------
 #
 # The copied runner and framework (engine/tests/test_main.cpp, test_framework.hpp),
-# unchanged, with test sources written for Fractal in tests/. A second runner, so the
-# copied suite stays exactly the copied suite.
+# unchanged, with test sources written for Fractal in tests/: tests of the copied code,
+# and test_relations, test_features, test_eval, test_evaluator, test_kernels and
+# test_net_file of Fractal's own (which share the random games and the colour swap of
+# tests/relation_games.hpp, and the last three the hand-built positions of
+# tests/eval_positions.hpp). test_symmetry holds the copied rules engine to the colour swap
+# and the file mirror (spec 12.1, NM18). A second runner, so the copied suite stays exactly
+# the copied suite. test_net_file replaces the program's global operator new and delete with
+# malloc and free, to watch allocations (its header comment).
 #
 # test_capi_game and test_turn_state cover the copied-code cases of the two copied
 # test files of those names, which cannot be built (above). They need the C API's
@@ -202,34 +299,54 @@ target_compile_definitions(t5d-tests PRIVATE
 add_executable(fractal-tests
   engine/tests/test_main.cpp
   tests/test_capi_game.cpp
+  tests/test_eval.cpp
+  tests/test_evaluator.cpp
+  tests/test_features.cpp
   tests/test_inline_vector.cpp
+  tests/test_kernels.cpp
   tests/test_legality.cpp
+  tests/test_net_file.cpp
   tests/test_pool.cpp
+  tests/test_relations.cpp
   tests/test_small_words.cpp
+  tests/test_symmetry.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
 # test_legality runs generators on threads of their own (a search's tables are kept per thread).
 find_package(Threads REQUIRED)
-target_link_libraries(fractal-tests PRIVATE t5d_core t5d_tools Threads::Threads)
+target_link_libraries(fractal-tests PRIVATE fractal_core t5d_core t5d_tools Threads::Threads)
 
 # ---- Fractal's Phase 0 tools (new code, not copied) ---------------------------------
 
 add_executable(fractal-bench tools/bench/fractal_bench.cpp)
 target_link_libraries(fractal-bench PRIVATE t5d_tools)
 string(TOUPPER "${CMAKE_BUILD_TYPE}" FRACTAL_BUILD_TYPE_UPPER)
-string(STRIP "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${FRACTAL_BUILD_TYPE_UPPER}}" FRACTAL_FLAGS_TEXT)
+# A sanitised build says so in what the measurement tools print (FRACTAL_SANITIZE, above).
+string(STRIP "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${FRACTAL_BUILD_TYPE_UPPER}} ${FRACTAL_SANITIZE_FLAGS}" FRACTAL_FLAGS_TEXT)
 target_compile_definitions(fractal-bench PRIVATE
   "FRACTAL_BUILD_TYPE=\"${CMAKE_BUILD_TYPE}\""
   "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
   "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
 
 add_executable(fractal-relhist tools/relhist/fractal_relhist.cpp)
-target_link_libraries(fractal-relhist PRIVATE t5d_core)
+# --check-source holds its reading equal to the library's (fractal_core, relations).
+target_link_libraries(fractal-relhist PRIVATE fractal_core t5d_core)
+
+add_executable(fractal-net tools/net/fractal_net.cpp)
+target_link_libraries(fractal-net PRIVATE fractal_core t5d_core)
 
 add_executable(fractal-legality tools/bench/fractal_legality.cpp)
 target_link_libraries(fractal-legality PRIVATE t5d_core)
 target_compile_definitions(fractal-legality PRIVATE
+  "FRACTAL_BUILD_TYPE=\"${CMAKE_BUILD_TYPE}\""
+  "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
+  "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
+
+# NM6 (spec 8.5, 12.1): the evaluation's cost by bucket, under each relation scope.
+add_executable(fractal-evalcost tools/bench/fractal_evalcost.cpp)
+target_link_libraries(fractal-evalcost PRIVATE fractal_core t5d_core)
+target_compile_definitions(fractal-evalcost PRIVATE
   "FRACTAL_BUILD_TYPE=\"${CMAKE_BUILD_TYPE}\""
   "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
   "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
@@ -241,7 +358,7 @@ target_compile_definitions(fractal-legality PRIVATE
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-legality)
+  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
