@@ -50,10 +50,17 @@
 //    counted; the default case runs every row not long_only to a depth where its device can fire (2,
 //    over deep_positions(), for each device's rows and for every switch on: the first review's F1);
 //  - a table cut from an entry deeper than the node: of the entry's depth, searched and returned;
+//  - every switch on at depth three, the numbers far from and at their defaults: every node held, the
+//    main search's claims from ply 2;
 //  - determinism from a cleared Search: with and without a table, with every switch off, with history
 //    on alone and with every switch on, a Search that has run other searches and was cleared gives the
 //    same outcome, every
-//    counter and (with a table) the table's contents hash, as a new Search.
+//    counter and (with a table) the table's contents hash, as a new Search;
+//  - history (section 3): its arithmetic and its index exhaustively, the layout's limit, ranks and
+//    bands, its model at every node, NM15 (a) with it, and its chain digest;
+//  - killers (section 3): their slots by hand, their model at every node of every ply (recorded where
+//    history is updated, at the node's ply, cleared at each run), in the bands and NM15 (a) cases, and
+//    the chain digest of history and killers on together.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -1076,10 +1083,37 @@ std::vector<SweepConfig> sweep_configs() {
                    x.history_max = 1;
                  },
                  {{"quiet_cutoffs", quiet}}, 1000, 800});
+  // Killers on alone (killer_moves 1, far from its default), and with history (killer_moves 8 and
+  // history_max 1), each required to score a killer sub-move.
+  const auto hits = [](const fractal::SearchCounters& c) { return c.killer_hits; };
+  out.push_back({"killers on alone, killer_moves 1, quiescence 2", 2, true, false, 2,
+                 [](SearchOptions& x) {
+                   x.set_heuristics(false);
+                   x.killers = true;
+                   x.killer_moves = 1;
+                 },
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}}, 1000, 100});
+  out.push_back({"history and killers, killer_moves 8, history_max 1, quiescence 0, limit off", 0, false, false, 2,
+                 [](SearchOptions& x) {
+                   x.set_heuristics(false);
+                   x.history = true;
+                   x.killers = true;
+                   x.killer_moves = 8;
+                   x.history_max = 1;
+                 },
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}}, 1000, 800});
+  out.push_back({"history and killers, quiescence 4", 4, true, true, 2,
+                 [](SearchOptions& x) {
+                   x.set_heuristics(false);
+                   x.history = true;
+                   x.killers = true;
+                 },
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}}, 2000, 80});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
   out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
-                 {{"quiet_cutoffs", quiet}, {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }}}, 1000, 100});
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}, {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }}},
+                 1000, 100});
   return out;
 }
 
@@ -1313,8 +1347,20 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
 namespace {
 
 using fractal::HistoryTable;
+using fractal::KillerSlots;
 using fractal::OptionScorer;
 using fractal::QuietOrder;
+
+// The quiet moves of `s` on the mover's playable boards, in generate_moves' order (for killers made by hand).
+std::vector<Move> quiet_options(const GameState& s) {
+  MoveList moves;
+  generate_moves(s, moves);
+  std::vector<Move> out;
+  for (const Move& m : moves) {
+    if (s.playable_by_mover(m.from_timeline) && !m.capture() && !m.promotes()) out.push_back(m);
+  }
+  return out;
+}
 
 // The quiet turn of the design's section 6, written out again here: none of its sub-moves captures or
 // promotes.
@@ -1592,28 +1638,44 @@ TEST(heuristics_the_layouts_limit_with_killers_or_history_on) {
 }
 
 TEST(heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in_order) {
-  // On the sweep's positions, for history at its default bound and at 1, full of noise, the main
-  // scorer at the root's role and below it: every option of every playable board scores in its band -
-  // a capture or promotion C + key, a quiet move 1 + its rank on a mandatory board and -O + its rank
-  // on an optional one, its rank history_max + h; the generator's turns read back exactly (the hinted
-  // count 0, the quiet moves on optional boards, the capture), each sum the sum of its sub-moves'
-  // scores, in non-increasing order.
+  // On the sweep's positions, for history at its default bound and at 1, full of noise, and killers
+  // made from the position's own quiet moves (with history, and on alone), the main scorer at the root's
+  // role and below it: every option of every playable board scores in its band - a capture or promotion
+  // C + key, a quiet move 1 + its rank on a mandatory board and -O + its rank on an optional one, its rank
+  // 2 x history_max + 2 for a sub-move of the first killer, + 1 for the second's, else history_max + h
+  // (h 0 with history off); the generator's turns read back exactly (the hinted count 0, the quiet moves
+  // on optional boards, the capture), each sum the sum of its sub-moves' scores, in non-increasing order;
+  // and with killers a quiet move of the first killer's ranks above one of the second's, which ranks above
+  // every quiet move of history's.
   const fractal::OrderingValues ov = fractal::ordering_values(net1());
   std::size_t options = 0;
   std::size_t turns = 0;
   std::size_t positions_scored = 0;
   std::set<int> ranks;
+  std::uint64_t killer_options = 0;
   for (const Pos& p : sampled(h_positions(), "quiet ranks and bands")) {
     const GameState& s = p.state;
     MoveList moves;
     generate_moves(s, moves);
+    // Killers from the position's quiet moves: the first and third, then the second, fourth and first (a
+    // sub-move held by both ranks as the first's).
+    const std::vector<Move> quiet = quiet_options(s);
+    KillerSlots killers;
+    if (quiet.size() >= 4) {
+      killers.record(std::vector<Move>{quiet[0], quiet[2]}, 4);
+      killers.record(std::vector<Move>{quiet[1], quiet[3], quiet[0]}, 4);
+    }
     for (const int most : {16384, 1}) {
       const HistoryTable noise = noisy_history(moves, s.to_move(), most, mix(static_cast<std::uint64_t>(most) + moves.size()));
-      for (const fractal::ScoreRole role : {fractal::ScoreRole::Root, fractal::ScoreRole::Below}) {
+      for (int arm = 0; arm < 6; ++arm) {
+        const fractal::ScoreRole role = arm % 2 == 0 ? fractal::ScoreRole::Root : fractal::ScoreRole::Below;
+        const bool with_history = arm < 4;  // arms 0, 1: history; 2, 3: history and killers; 4, 5: killers alone
+        const bool with_killers = arm >= 2;
         QuietOrder order;
         order.levels = fractal::quiet_levels(true, most);
         order.history_max = most;
-        order.history = &noise;
+        order.history = with_history ? &noise : nullptr;
+        order.killers = with_killers ? &killers : nullptr;
         const OptionScorer scorer(s, ov, role, {}, order);
         if (!scorer.fits()) continue;
         const fractal::BandLayout& l = scorer.layout();
@@ -1624,7 +1686,9 @@ TEST(heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in
           if (m.capture() || m.promotes()) {
             want = l.capture + scorer.capture_key(m);
           } else {
-            const int rank = most + noise.value(s.to_move(), m);
+            const int k = with_killers ? killers.rank_of(m) : 0;
+            const int rank = k > 0 ? 2 * most + k : most + (with_history ? noise.value(s.to_move(), m) : 0);
+            if (k > 0) ++killer_options;
             CHECK_EQ(scorer.quiet_rank(m), rank);
             if (rank < 0 || rank >= l.quiet_levels) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": a quiet rank outside 0 .. L - 1");
             ranks.insert(rank);
@@ -1664,10 +1728,13 @@ TEST(heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in
     }
     ++positions_scored;
   }
-  std::printf("  %zu positions: %zu options in their bands, %zu distinct quiet ranks, %zu turns read back in non-increasing order\n", positions_scored,
-              options, ranks.size(), turns);
+  std::printf("  %zu positions: %zu options in their bands (%llu killer sub-moves), %zu distinct quiet ranks, %zu turns read back in "
+              "non-increasing order\n",
+              positions_scored, options, static_cast<unsigned long long>(killer_options), ranks.size(), turns);
   CHECK(positions_scored >= floor_of(83, 6));
   CHECK(ranks.size() > 2);
+  CHECK(killer_options > 0);
+  CHECK(ranks.count(2 * 16384 + 2) == 1 && ranks.count(2 * 16384 + 1) == 1 && ranks.count(16384) == 1 && ranks.count(2 + 2) == 1);
   CHECK(turns > 0);
 }
 
@@ -1800,25 +1867,27 @@ TEST(heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowher
 
 namespace {
 
-// NM15 (a) with history (the design's section 10): the candidate limit and the evasion cap off, every
-// other switch of the heuristics off, history off and on, on `where` at the depths h_depths() gives up to
-// `deepest` (history is updated only below the root, at depth 2 or more): the root's value is the
-// reference's, EXACT and proven, no deeper cut, and every node's claim true (check_h_nodes). Twice with
-// history on: each search from a new Search, and every position in turn by one Search with no table
-// whose history depth-2 searches of model_positions() and every position before it filled (history full).
-// And quiescence is unchanged by it: every q-root not in check that the new Search and the full-history
-// one both reached with the same window returned the same result.
+// NM15 (a) with killers and history (the design's section 10): the candidate limit and the evasion cap off,
+// every other switch of the heuristics off, history and killers both off, each on alone and both on, on
+// `where` at the depths h_depths() gives up to `deepest` (they act only below the root, at depth 2 or
+// more): the root's value is the reference's, EXACT and proven, no deeper cut, and every node's claim true
+// (check_h_nodes). Both on once more, every position in turn by one Search with no table whose history
+// depth-2 searches of model_positions() and every position before it filled (history full; the killers are
+// cleared at each run). And quiescence is unchanged by them: every q-root not in check that the new Search
+// with both on and the full-history one both reached with the same window returned the same result.
 struct Nm15History {
   std::size_t compared = 0;
   std::size_t passed_over = 0;
   std::size_t q_roots_compared = 0;
   std::uint64_t quiet_cutoffs = 0;
+  std::uint64_t killer_hits = 0;
   HTally all;
 };
 
 Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
   Nm15History out;
   SearchOptions warm_options = with_history(2, false, true);
+  warm_options.killers = true;
   warm_options.quiescence_evasions = 0;
   warm_options.table_entries = 0;
   // The warm Search logs its nodes into `logging` while it is set.
@@ -1845,12 +1914,14 @@ Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
         continue;
       }
       std::map<std::tuple<std::uint64_t, Value, Value>, SearchResult> fresh_q_roots;
-      for (int k = 0; k < 3; ++k) {
+      for (int k = 0; k < 5; ++k) {
         SearchOptions o = base;
-        o.history = k > 0;
-        const std::string where = p.name + ", depth " + std::to_string(depth) + (k == 0 ? ", history off" : k == 1 ? ", history on" : ", history full");
+        o.history = k == 1 || k >= 3;
+        o.killers = k >= 2;
+        const char* arm[] = {", both off", ", history on", ", killers on", ", both on", ", both on, history full"};
+        const std::string where = p.name + ", depth " + std::to_string(depth) + arm[k];
         Run run;
-        if (k < 2) {
+        if (k < 4) {
           run = run_search(net1(), p.state, depth, o);
         } else {
           logging = &run.nodes;
@@ -1859,6 +1930,7 @@ Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
         }
         ++out.compared;
         out.quiet_cutoffs += run.out.counters.quiet_cutoffs;
+        out.killer_hits += run.out.counters.killer_hits;
         if (run.out.result.value != want || run.out.result.bound != Bound::Exact || !run.out.result.proven) {
           t5d_test::record_failure(__FILE__, __LINE__,
                                    where + ": the root's " + fractal::bound_name(run.out.result.bound) + " " + std::to_string(run.out.result.value) +
@@ -1870,9 +1942,9 @@ Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
         for (const NodeLog& n : run.nodes) {
           if (n.rep.q != o.quiescence_turns || n.rep.in_check != 0 || n.rep.end == NodeEnd::Refused) continue;
           const auto key = std::make_tuple(n.state.zobrist(), n.rep.alpha, n.rep.beta);
-          if (k == 1) {
+          if (k == 3) {
             fresh_q_roots.emplace(key, n.rep.result);
-          } else if (k == 2) {
+          } else if (k == 4) {
             const auto it = fresh_q_roots.find(key);
             if (it == fresh_q_roots.end()) continue;
             ++out.q_roots_compared;
@@ -1887,10 +1959,11 @@ Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
 }
 
 void print_nm15_history(const char* what, const Nm15History& r) {
-  std::printf("  NM15 (a) %s, history off, on and full: %zu roots equal to the reference, exact and proven (%zu passed over); %zu nodes, %zu claims "
-              "held (%zu past the cap); %llu quiet cut-offs; %zu q-roots not in check equal with history full and empty\n",
+  std::printf("  NM15 (a) %s, killers and history both off, each on, both on and both with history full: %zu roots equal to the reference, "
+              "exact and proven (%zu passed over); %zu nodes, %zu claims held (%zu past the cap); %llu quiet cut-offs, %llu killer sub-moves "
+              "scored; %zu q-roots not in check equal with history full and empty\n",
               what, r.compared, r.passed_over, r.all.nodes, r.all.claims, r.all.too_big, static_cast<unsigned long long>(r.quiet_cutoffs),
-              r.q_roots_compared);
+              static_cast<unsigned long long>(r.killer_hits), r.q_roots_compared);
 }
 
 // The positions of NM15 (a)'s default case: model_positions() and four built ones, each at depth 2 (the
@@ -1901,12 +1974,13 @@ std::vector<Pos> nm15_history_positions() { return deep_positions(); }
 
 TEST(heuristics_nm15_a_history_on_and_off_the_root_equals_the_reference) {
   // On eleven positions at depth 2 (the long case below: every position). A short list each of whose
-  // elements is six searches: a sanitiser build takes every kSanitiserNe4Stride-th from the first (the
+  // elements is ten searches: a sanitiser build takes every kSanitiserNe4Stride-th from the first (the
   // seventh delegate's rule for short lists; 4 of 11).
   const Nm15History r = nm15_a_history(sampled(nm15_history_positions(), "NM15 (a), history", {}, kSanitiserNe4Stride), 2);
   print_nm15_history("on eleven positions", r);
-  CHECK(r.compared >= floor_of(30, 10));
+  CHECK(r.compared >= floor_of(50, 16));
   CHECK(r.quiet_cutoffs > 0);
+  CHECK(r.killer_hits > 0);
   CHECK(r.q_roots_compared > 0);
   CHECK(r.all.claims > 0);
 }
@@ -1914,8 +1988,9 @@ TEST(heuristics_nm15_a_history_on_and_off_the_root_equals_the_reference) {
 TEST(long_heuristics_nm15_a_history_on_and_off_on_every_position) {
   const Nm15History r = nm15_a_history(h_positions(), 2);
   print_nm15_history("on every position", r);
-  CHECK(r.compared >= 3 * 83);
+  CHECK(r.compared >= 5 * 83);
   CHECK(r.quiet_cutoffs > 0);
+  CHECK(r.killer_hits > 0);
   CHECK(r.q_roots_compared > 0);
 }
 
@@ -2050,4 +2125,340 @@ TEST(heuristics_history_alone_is_the_history_commits_search_node_for_node) {
               compared, static_cast<unsigned long long>(quiet_cutoffs));
   CHECK(compared >= floor_of(82, 6));
   CHECK(quiet_cutoffs > 0);
+}
+
+
+// ==== Killers (the design's section 3, "KILLERS") ==============================================================
+
+TEST(heuristics_killers_the_last_two_distinct_quiet_turns_each_its_first_killer_moves_sub_moves) {
+  // KillerSlots by hand, on moves of a real position: recorded, a new one equal to the first changes
+  // nothing, else the first becomes the second; each holds its turn's first `keep` sub-moves in the turn's
+  // order; a sub-move of the first ranks 2, of the second 1, else 0, the first's taken where both hold it.
+  const GameState s = start_of("Standard");
+  const std::vector<Move> q = quiet_options(s);
+  REQUIRE(q.size() >= 10);
+  const std::vector<Move> a{q[0], q[1], q[2]};
+  const std::vector<Move> b{q[3], q[4]};
+  const std::vector<Move> c{q[5], q[6], q[7], q[8], q[9]};
+  KillerSlots k;
+  CHECK_EQ(k.rank_of(q[0]), 0);
+  CHECK_EQ(k.first.held, 0);
+  k.record(a, 4);
+  CHECK_EQ(k.first.held, 3);
+  CHECK_EQ(k.second.held, 0);
+  CHECK_EQ(k.rank_of(q[0]), 2);
+  CHECK_EQ(k.rank_of(q[2]), 2);
+  CHECK_EQ(k.rank_of(q[3]), 0);
+  // The same turn again: nothing changes (the second stays empty).
+  const KillerSlots before = k;
+  k.record(a, 4);
+  CHECK(k == before);
+  CHECK_EQ(k.second.held, 0);
+  k.record(b, 4);
+  CHECK_EQ(k.rank_of(q[3]), 2);
+  CHECK_EQ(k.rank_of(q[0]), 1);
+  CHECK_EQ(k.second.held, 3);
+  // b again: nothing; then a again: a first, b second (a is not the first, so it is a new killer).
+  k.record(b, 4);
+  CHECK_EQ(k.rank_of(q[3]), 2);
+  CHECK_EQ(k.rank_of(q[0]), 1);
+  k.record(a, 4);
+  CHECK_EQ(k.rank_of(q[0]), 2);
+  CHECK_EQ(k.rank_of(q[3]), 1);
+  // A turn of five sub-moves keeps its first four, in its order; the second is the old first.
+  k.record(c, 4);
+  CHECK_EQ(k.first.held, 4);
+  for (int i = 0; i < 4; ++i) CHECK(k.first.moves[static_cast<std::size_t>(i)] == c[static_cast<std::size_t>(i)]);
+  CHECK_EQ(k.rank_of(q[9]), 0);  // its fifth sub-move is not held
+  CHECK_EQ(k.rank_of(q[8]), 2);
+  CHECK_EQ(k.rank_of(q[0]), 1);
+  CHECK_EQ(k.rank_of(q[3]), 0);  // b is gone: two killers a ply
+  // The same first four sub-moves with another fifth are the same killer: nothing changes.
+  const KillerSlots kept = k;
+  std::vector<Move> c2 = c;
+  c2[4] = q[1];
+  k.record(c2, 4);
+  CHECK(k == kept);
+  // keep 1 and keep 8 (the bounds); a sub-move held by both ranks as the first's.
+  KillerSlots one;
+  one.record(c, 1);
+  CHECK_EQ(one.first.held, 1);
+  CHECK_EQ(one.rank_of(q[5]), 2);
+  CHECK_EQ(one.rank_of(q[6]), 0);
+  KillerSlots eight;
+  eight.record(c, 8);
+  CHECK_EQ(eight.first.held, 5);
+  eight.record(std::vector<Move>{q[5], q[0]}, 8);
+  CHECK_EQ(eight.rank_of(q[5]), 2);
+  CHECK_EQ(eight.rank_of(q[9]), 1);
+  // An empty turn records nothing; clear() empties both.
+  KillerSlots none;
+  none.record(std::vector<Move>{}, 4);
+  CHECK(none == KillerSlots{});
+  eight.clear();
+  CHECK(eight == KillerSlots{});
+  std::printf("  killers by hand on %zu quiet moves of Standard's start: recorded, kept when equal to the first, the first moved to the second, "
+              "the first killer_moves sub-moves held in order, ranks 2, 1 and 0\n",
+              q.size());
+}
+
+namespace {
+
+// What the killers' hook saw.
+struct KillerTally {
+  std::size_t nodes = 0;
+  std::size_t records = 0;       // nodes whose generated quiet turn reached beta: a killer recorded
+  std::size_t hit_nodes = 0;     // nodes whose scorers scored a killer sub-move
+  std::uint64_t hits = 0;        // options scored as killer sub-moves
+  std::size_t could_hit = 0;     // nodes with a quiet move of the mover's equal to a sub-move of their ply's killers
+  std::size_t mismatched = 0;
+};
+
+// A hook that keeps its own KILLERS by the design's rule, from the reports alone (each node's quiet
+// cut-off, at its ply), cleared at each run's start, and holds the search's killers equal to it at every
+// node, every ply; no q-node records one; and a node whose scorers scored a killer sub-move has a quiet
+// move of the mover's equal to a sub-move held for its own ply (a killer read from another ply is the
+// opponent's, and never matches).
+std::function<void(const NodeReport&)> killer_model_hook(const Search*& self, std::vector<KillerSlots>& model, int keep, KillerTally& tally,
+                                                         const std::string& where) {
+  return [&self, &model, keep, &tally, where](const NodeReport& r) {
+    ++tally.nodes;
+    const auto fail = [&](const std::string& what) {
+      if (tally.mismatched++ < 5) t5d_test::record_failure(__FILE__, __LINE__, where + ", ply " + std::to_string(r.ply) + ": " + what);
+    };
+    const auto ply = static_cast<std::size_t>(r.ply);
+    REQUIRE(ply < model.size());
+    // Read before this node's own record: what its scorers read.
+    const KillerSlots& seen = model[ply];
+    if (seen.first.held > 0) {
+      bool can = false;
+      for (const Move& m : quiet_options(*r.state)) can = can || seen.rank_of(m) > 0;
+      if (can) ++tally.could_hit;
+      if (r.killer_hits > 0 && !can) fail("a killer sub-move scored that its ply's killers do not hold");
+    } else if (r.killer_hits > 0) {
+      fail("a killer sub-move scored at a ply with no killer");
+    }
+    tally.hits += r.killer_hits;
+    if (r.killer_hits > 0) ++tally.hit_nodes;
+    if (!r.quiet_cut.empty()) {
+      if (r.q >= 0) fail("a q-node recorded a killer");
+      if (r.end != NodeEnd::Cutoff) fail(std::string("a killer recorded at a node that ended ") + fractal::node_end_name(r.end));
+      if (!quiet_moves(r.quiet_cut)) fail("a killer that captures or promotes");
+      model[ply].record(r.quiet_cut, keep);
+      ++tally.records;
+    }
+    // The node's own ply's killers, the only ones it may change (every ply's at each run's end).
+    if (!(self->killers(r.ply) == model[ply])) fail("the search's killers of its ply are not the model's");
+  };
+}
+
+}  // namespace
+
+TEST(heuristics_killers_recorded_where_history_is_updated_at_their_ply_and_cleared_at_each_run) {
+  // One Search with killers on (history on and off), quiescence 2, depth 3, over several positions in turn:
+  // its killers held to a model the hook keeps from the reports by the design's rule and empties at each
+  // run's start - at every node its own ply's, and every ply's at each run's end; a killer sub-move scored
+  // only where its own ply's killers hold one. killer_moves at its default (4) and at its bounds (1 and 8).
+  // The seven positions of history's model (a sanitiser build: every kSanitiserNe4Stride-th, three; each
+  // element is seven searches).
+  const std::vector<Pos> sample = sampled(model_positions(), "the killers' model", {}, kSanitiserNe4Stride);
+  KillerTally all;
+  for (const int keep : {4, 1, 8}) {
+    for (const bool history : {true, false}) {
+      SearchOptions o = with_history(2, true, history);
+      o.killers = true;
+      o.killer_moves = keep;
+      std::vector<KillerSlots> model(static_cast<std::size_t>(fractal::kMaxPly) + 1);
+      const Search* self = nullptr;
+      KillerTally tally;
+      const std::string where = "killer_moves " + std::to_string(keep) + (history ? ", history on" : ", history off");
+      SearchSeams seams;
+      seams.on_node = killer_model_hook(self, model, keep, tally, where);
+      Search search(net1(), o, seams);
+      self = &search;
+      for (const Pos& p : sample) {
+        for (KillerSlots& k : model) k.clear();  // run() clears them
+        const std::uint64_t hits_before = tally.hits;
+        const SearchOutcome out = search.run(p.state, 3);
+        CHECK_EQ(out.counters.killer_hits, tally.hits - hits_before);  // the counter is the reports' sum
+        for (int q = 0; q <= fractal::kMaxPly; ++q) {
+          if (!(search.killers(q) == model[static_cast<std::size_t>(q)])) {
+            t5d_test::record_failure(__FILE__, __LINE__, where + ", " + p.name + ": the search's killers of ply " + std::to_string(q) + " at the run's end");
+            break;
+          }
+        }
+      }
+      std::printf("  %s: %zu nodes, %zu killers recorded, %llu options scored as killer sub-moves at %zu nodes (%zu nodes could), every "
+                  "node's killers the model's\n",
+                  where.c_str(), tally.nodes, tally.records, static_cast<unsigned long long>(tally.hits), tally.hit_nodes, tally.could_hit);
+      CHECK(tally.records > 0);
+      CHECK(tally.hits > 0);
+      CHECK_EQ(tally.mismatched, std::size_t{0});
+      search.clear();
+      for (int p = 0; p <= fractal::kMaxPly; ++p) {
+        if (!(search.killers(p) == KillerSlots{})) t5d_test::record_failure(__FILE__, __LINE__, where + ": clear() left a killer");
+      }
+      all.records += tally.records;
+      all.hits += tally.hits;
+    }
+  }
+  // Cleared at run, history off and no table: a Search that has run other searches gives the same search as
+  // a new one, though it was not cleared.
+  std::size_t compared = 0;
+  for (const Pos& p : sample) {
+    SearchOptions o = with_history(2, true, false);
+    o.killers = true;
+    o.table_entries = 0;
+    Search fresh(net1(), o);
+    const SearchOutcome a = fresh.run(p.state, 3);
+    Search used(net1(), o);
+    for (const Pos& other : sample) (void)used.run(other.state, 3);
+    const SearchOutcome b = used.run(p.state, 3);
+    if (!same(a, b)) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": killers kept from an earlier run");
+    ++compared;
+  }
+  // Killers off: none is recorded or scored.
+  {
+    const std::vector<Pos> list = model_positions();
+    const Run run = run_search(net1(), list.front().state, 3, with_history(2, true, false));
+    CHECK_EQ(run.out.counters.killer_hits, std::uint64_t{0});
+    for (const NodeLog& n : run.nodes) {
+      if (!n.rep.quiet_cut.empty() || n.rep.killer_hits != 0) t5d_test::record_failure(__FILE__, __LINE__, "killers off: a killer recorded or read");
+    }
+  }
+  std::printf("  %zu searches by a Search not cleared, history off and no table: each a new Search's; %zu killers recorded and %llu killer "
+              "sub-moves scored in all\n",
+              compared, all.records, static_cast<unsigned long long>(all.hits));
+  CHECK_EQ(compared, sample.size());
+}
+
+// ==== The chain digest: history and killers on (the amendment's item B.6) ======================================
+
+namespace {
+
+// The digest of every counter and the outcome (digest_all) of the search with HISTORY AND KILLERS ON and
+// every other switch of the heuristics off, test net 1, the options of kSwitchesOff, quiescence 2 and 0, on
+// each of positions() at h_depths()' deepest. Recorded on 8 December 2026 from the killers commit by running
+// this case and copying the `history and killers:` lines it prints. Each later commit's search with history
+// and killers on and its own switch off must reproduce them; they move only if killers or history change.
+// (History alone, killers off, is held to the history commit's digests by
+// heuristics_history_alone_is_the_history_commits_search_node_for_node.)
+const HistoryAlone kHistoryKillers[] = {
+    {"Very Small, start", 7868472026580027179ULL, 8436010538801614399ULL},
+    {"Very Small - Open, start", 16850442115100414715ULL, 17786484201950548380ULL},
+    {"Small, start", 11083762216426979860ULL, 17336031205279504413ULL},
+    {"Focused - Just Kings, start", 17321218203408376679ULL, 13538011773829955587ULL},
+    {"Focused - Just Pawns, start", 6016796437030832609ULL, 13606781132571285924ULL},
+    {"Focused - Just Brawns, start", 3641583164627476163ULL, 11369977186027745453ULL},
+    {"Very Small, seed 501, turn 1", 12806743531418403643ULL, 15054011251609763842ULL},
+    {"Very Small, seed 501, turn 2", 7130865882512698596ULL, 9009978197849981132ULL},
+    {"Very Small, seed 501, turn 3", 12125876887914857742ULL, 14793505018838903642ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 928555558319639134ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 1474374415935434409ULL, 7976402509774075737ULL},
+    {"Very Small, seed 502, turn 2", 4228344699495089552ULL, 4705974963215688244ULL},
+    {"Very Small, seed 502, turn 3", 15193640797058562436ULL, 8066551832492324981ULL},
+    {"Very Small, seed 502, turn 4", 7575775594679298942ULL, 15036001445878450048ULL},
+    {"Very Small, seed 502, turn 5", 17783038269482174602ULL, 14956400376054416906ULL},
+    {"Very Small, seed 502, turn 6", 1160405171692139300ULL, 6411434258343714846ULL},
+    {"Very Small - Open, seed 503, turn 1", 14262164676112081218ULL, 13518141569623321431ULL},
+    {"Very Small - Open, seed 503, turn 2", 14997141716622102210ULL, 7852846620335602718ULL},
+    {"Very Small - Open, seed 503, turn 3", 4405004655051649119ULL, 14681810829802642671ULL},
+    {"Very Small - Open, seed 503, turn 4", 14890943903836339601ULL, 17364344792385429985ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 9797795813831167091ULL, 13012471510801901191ULL},
+    {"Very Small - Open, seed 504, turn 2", 13298342256937296217ULL, 1231436870818889038ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 974234035745548796ULL},
+    {"Very Small - Open, seed 504, turn 4", 1159482886553394459ULL, 10953609770827574566ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 2814961026884606779ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 12219207073003927581ULL},
+    {"Small, seed 505, turn 1", 16428592843585742465ULL, 16919093639522330943ULL},
+    {"Small, seed 505, turn 2", 5250804614700689209ULL, 17315762003389275021ULL},
+    {"Small, seed 505, turn 3", 17915321495535022365ULL, 18203461234950774802ULL},
+    {"Small, seed 505, turn 4", 10662175401949580830ULL, 9455630104641253903ULL},
+    {"Small, seed 505, turn 5", 17358803191545078614ULL, 11896235851197245116ULL},
+    {"Small, seed 505, turn 6", 16837143639506895933ULL, 14566751723971358559ULL},
+    {"Small, seed 506, turn 1", 4329712267776311369ULL, 6238811437913490662ULL},
+    {"Small, seed 506, turn 2", 15898882386960735094ULL, 14816078695240272692ULL},
+    {"Small, seed 506, turn 3", 2305540386469830757ULL, 5311958333109295824ULL},
+    {"Small, seed 506, turn 4", 4531427506480705914ULL, 7849832705003397731ULL},
+    {"Small, seed 506, turn 5", 17297911092649524164ULL, 15219317460822155326ULL},
+    {"Small, seed 506, turn 6", 6677281779794273814ULL, 13263190177724272352ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 15376525360652376772ULL, 516244121454030916ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 15793861493958421396ULL, 8455478182664108780ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 15376525360652376772ULL, 516244121454030916ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 15793861493958421396ULL, 8455478182664108780ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 7019082685895508179ULL, 13499441982390130571ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 1179702501016029866ULL, 1693508285069727418ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 12189484665903546504ULL, 16319025013609903113ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 12650334297781779146ULL, 8512494643316206134ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 4902283317627247532ULL, 17098944563035882960ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 17446030055849662623ULL, 10701462758865435ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 12900021435061527734ULL, 1645185140069552009ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 12441312276443957233ULL, 16661991572977497053ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 14311844104081939229ULL, 14702524797786528983ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 12103510191184608617ULL, 11556741233454196141ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 16507684530399372401ULL, 9928767604643185186ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 16091205090036541421ULL, 12499340080850046691ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 14062613258941142102ULL, 6702610434188187827ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 5201674792103318323ULL, 4341350374797451417ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 7823792140185743560ULL, 1647974697346591047ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 11588703738765862387ULL, 12550269390340255695ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 14272530507819588234ULL, 13911852232199956527ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 3999437005801005332ULL, 15942246709883808694ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 1477665887932400582ULL, 10667312214997718576ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 16530726259367427992ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 2709554271747326727ULL},
+    {"tempting: no candidate", 14130710247957490643ULL, 16887587541837444456ULL},
+    {"tempting: mated candidates", 10001213519565457813ULL, 8480989679920603723ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+}  // namespace
+
+TEST(heuristics_history_and_killers_are_the_killers_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kHistoryKillers), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t killer_hits = 0;
+  for (const Pos& p : sampled(list, "history and killers, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kHistoryKillers[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      SearchOptions o = with_history(k == 0 ? 2 : 0, true, true);
+      o.killers = true;
+      Search search(net1(), o);
+      const SearchOutcome out = search.run(at.state, h_depths(at).back());
+      got[k] = digest_all(out, at.state.multiverse().even());
+      killer_hits += out.counters.killer_hits;
+    }
+    std::printf("  history and killers: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(), static_cast<unsigned long long>(got[0]),
+                static_cast<unsigned long long>(got[1]));
+    if (got[0] != kHistoryKillers[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the killers commit's search");
+    if (got[1] != kHistoryKillers[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the killers commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with history and killers on under quiescence 2 and 0: each the killers commit's search, node for "
+              "node, %llu killer sub-moves scored\n",
+              compared, static_cast<unsigned long long>(killer_hits));
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(killer_hits > 0);
 }
