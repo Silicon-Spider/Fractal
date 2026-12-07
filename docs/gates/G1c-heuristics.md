@@ -1,6 +1,6 @@
 # G1c: the heuristics
 
-The fourth piece of step 8 of spec §14.2: killers and history (§5.3 [NT4]), and §6.1 steps 3, 4, 6 and 8 [NA3, NA4] (reverse futility, the null move, internal iterative reduction, late-move caps, late-move reductions, board-rank pruning), held honest by the rules of §6.3. It is built on quiescence ([G1c-quiescence.md](G1c-quiescence.md)), on `phase-1c-search` at `9083146`, in nine commits of one switch each after a first commit that lays their ground (the design's section 9), under the conditions of `docs/gates/G1b.md` ruling 11, of the fourth delegate's decision on the starting values, and of the delegate decision of 4 December that part c may be built and tested on the session's MacBook Air (Apple M4) rather than the desktop. Every figure below was measured on that machine under Apple clang 15.0.0 unless it says otherwise. The design is the session's, after the three reviews of "The design review"; five builders build it, one after another, each extending this report.
+The fourth piece of step 8 of spec §14.2: killers and history (§5.3 [NT4]), and §6.1 steps 3, 4, 6 and 8 [NA3, NA4] (reverse futility, the null move, internal iterative reduction, late-move caps, late-move reductions, board-rank pruning), held honest by the rules of §6.3. It is built on quiescence ([G1c-quiescence.md](G1c-quiescence.md)), on `phase-1c-search` at `9083146`, in eight commits of one switch each after a first commit that lays their ground (the design's section 9), every switch committed OFF by default, and a tenth commit, of the session's arranging, that turns all eight on together and records the pins once (the ninth delegate's decision of 8 December 2026; "Delegate decisions"), under the conditions of `docs/gates/G1b.md` ruling 11, of the fourth delegate's decision on the starting values, and of the delegate decision of 4 December that part c may be built and tested on the session's MacBook Air (Apple M4) rather than the desktop. Every figure below was measured on that machine under Apple clang 15.0.0 unless it says otherwise. The design is the session's, after the three reviews of "The design review"; five builders build it, one after another, each extending this report.
 
 **Result.** To be written when the last switch is on.
 
@@ -114,7 +114,107 @@ The commit before the machinery ("tests: the sanitiser sample's helper in a head
 
 ## History
 
-To be written by its commit.
+**What it is** (§5.3 [NT4]): "one table per thread, indexed by colour, piece kind, destination square and whether the move leaves its board. When a quiet turn cuts off, each of its sub-moves gains depth², and each sub-move of the quiet turns tried before it loses as much. Gravity keeps values bounded: new = old + b − old × |b| / H." The second commit of the piece (the design's section 9, item 2) builds it behind its switch, `SearchOptions::history`, **off by default**, with the engine object's one edit. Every device of the piece is committed with its switch off; one last commit turns all eight on together and records the pins once (the ninth delegate's decision of 8 December 2026, "Delegate decisions" and ruling 1). This section corrects the one the history work first had, which was written for history on by default (see "With history on by default: figures, not pins", below).
+
+**As built** (the design's section 3; `include/fractal/search.hpp`, "KILLERS AND HISTORY"):
+
+- **The table.** `HistoryTable`: 3,072 `int16_t` cells, [2 colours][12 piece kinds][64 squares][2], one a `Search` and so one a thread (`Search::history_`). `HistoryTable::index(mover, m)` reads the mover's colour, `Move::piece`'s kind (the piece as it stood: a promoting pawn is a pawn), `Move::to_square` and `Move::jump()`; nothing else of the move. `HistoryTable::updated(h, delta, history_max)` is h + delta − h × |delta| / history_max in `int32_t`, with C++'s division, which truncates toward zero.
+- **The update.** At a node of the main search where a turn the generator yielded reaches beta and is QUIET (none of its sub-moves captures or promotes, read from its moves), `Search::quiet_cutoff` takes b = min(d × d, history_max), d the depth the node searches at, and updates each sub-move of the cutting turn by +b, then each sub-move of every quiet turn searched at the node before it, in the order searched, by −b. The node keeps those earlier quiet turns (only with history on), the replayed hint among them when it is quiet. A cut by the replayed hint, a table cut, the detector's witness and every q-node update nothing. Where a sub-move of the cutting turn is also a sub-move of an earlier quiet turn, its cell takes the bonus first and the malus after (the design does not say which comes first; the alternative is the other order).
+- **The quiet rank.** `QuietOrder` (L, history_max and the table) is given to the main scorer (roles Root and Below; a q-node in check uses it too) by `Search::quiet_order()`. With history or killers on, L = 2 × history_max + 3 (`quiet_levels`); a quiet move ranks history_max + h, h its cell's value for the turn start's mover (the killer ranks, 2 × history_max + 1 and + 2, are reserved for the next commit; nothing takes them in this one). With both off L = 1 and every rank 0, the quiescence piece's scorer. The quiescence scorer has no order at all: its constructor takes none, its layout keeps L = 1 (`kQuietLevels`) and its `quiet_rank` is 0 under `ScoreRole::Quiescence` whatever it is given. The scorer refuses an order whose L is neither 1 nor 2 × history_max + 3, or that reads history within one level (a rank past L − 1 would leave its band and a sum would no longer read back).
+- **Life.** `Search::clear()` empties history before its "no table" return, then the table; `Search::clear_heuristics()` empties history alone. History is kept across runs and iterations of one `Search`, as the table is.
+- **The engine object's one edit** (`src/engine.cpp`, `Engine::new_game`): every search of the engine is given `clear_heuristics()` beside its evaluator's clear, after the first search's `clear()` empties the shared table. Nothing else of the engine object or the protocol changed (`include/fractal/engine.hpp`'s comment on `new_game`, "the next search is a fresh engine's", stays true and was not edited).
+- **Reports and counters.** `NodeReport::quiet_cut` (the cutting turn, when history was updated) and `quiet_before` (the turns lowered); `quiet_cutoffs` and `quiet_cutoffs_over_killer_size` count where history is updated.
+- **Threads** (from the code): `Search::history_` is a member of each `Search`; the engine builds one `Search` a thread (`Engine::build`), each with its own `HistoryTable`, evaluator, scratch and counters, and shares only the transposition table (`table_`, a `shared_ptr` given to every `Search`). No history cell is read or written by another thread: nothing of this commit is shared.
+- **What the engine gets:** `Engine::search_options()` starts from `SearchOptions{}`, so history is OFF for 5DUCI's searches, every Lazy SMP thread, the bench and self-play until the piece's last commit. The cases that hold history at the engine's level set it through the existing test seam `EngineSeams::search_options` (the threads case directly, the self-play case through the tool's `Seams::engine`); no setter, 5DUCI option or flag of `fractal` or `fractal-selfplay` was added.
+- **`fractal-searchcheck --switches NAMES`** (the one flag the amendment allows): sets the named switches of the heuristics on (a comma-separated list of `SearchOptions`' field names: `history`, `killers`, `reverse_futility`, `null_move`, `iir`, `late_move_caps`, `lmr`, `rank_pruning`), after `--heuristics` and `--driver plain`, every other switch left as they left it; an unknown, repeated or empty name is refused (exit 2). The settings' line names the switches it set ("heuristics the search's own, on by --switches history: history on, ..."), and the JSON a `"switches"` list. `--heuristics on` and `off` keep their meaning, and CI's lines in `.github/workflows/ci.yml` are as `f05be36` left them. Its tests are two new cases of `tools/tests/test_searchcheck_expect.py` (the switches set, after `--heuristics off` and after `--driver plain`, the line without the flag; six malformed lists refused).
+
+**The layout's limit.** With L = 32,771 the bands hold sums exactly up to 4,095 playable boards (`BandLayout::make(4095, 32771)` fits, 4,096 does not); with L = 1 it was 131,019. A position beyond the limit builds no scorer that fits: its node counts `layouts_unfit` and goes to the detector, the budget rule's path for an unfit layout (the quiescence and base suites hold that path). No position of 4,096 playable boards was built to search: the limit is held at the layout, which is where the search reads it. The widest position the spec names has 66 playable boards.
+
+**The tests** (`tests/test_search_heuristics.cpp`, 8 new default cases and 1 long one; `tests/test_threads.cpp` and `tests/test_selfplay.cpp`, 1 new case each; the design's section 10). Every case that holds history sets its switch itself (in `SearchOptions`, or through `EngineSeams::search_options` at the engine's level): none rests on a default.
+
+| Case | What it holds |
+| --- | --- |
+| `heuristics_history_arithmetic_every_value_and_every_bonus_within_its_bound` | The update at every h in −H .. H and every bonus and malus: for H = 1, 2, 3, 4, 5, 7, 8, 16, 31, 100, 255 and 1,000 every b in 1 .. H, and at the default 16,384 every b = min(d², 16,384) for d = 1 .. 255 (128 values): 12,697,368 results, each the rule's (written out again in 64 bits, the quotient truncated toward zero), within −H .. H, never below h after a bonus nor above it after a malus; 13 hand-worked results (truncation toward zero on both signs among them) |
+| `heuristics_history_index_the_colour_the_kind_as_it_stood_the_destination_square_and_the_jump` | Every one of the 3,072 cells reached once, at ((colour × 12 + kind) × 64 + square) × 2 + jump; 24,576 variants that differ only in what the index does not read (the source square, a promotion's kind with its flag, a captured piece, the branching flag, the timelines and half-turns beyond whether the move leaves its board, the piece's own colour and unmoved flag), each at the same cell; a promoting pawn at the pawn's cell; a move with no destination square has no cell |
+| `heuristics_the_layouts_limit_with_killers_or_history_on` | L = 32,771 at the default bound, 5 at 1, 1 with both off; the largest number of playable boards a layout holds, by `BandLayout::make` and by the formula worked again, for five values of L (131,019 at L = 1, 4,095 at L = 32,771); the scorer refuses an order whose L is neither 1 nor 2 × H + 3, and one that reads history within one level |
+| `heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in_order` | On the sweep's 83 positions (6 in a sanitiser build), history full of noise at H = 16,384 and 1, the main scorer as the root's and below it: every option of every playable board in its band (a capture or promotion C + key, a quiet move 1 + rank or −O + rank, its rank H + h); the generator's first 64 turns each the sum of its sub-moves' scores, read back exactly, in non-increasing order |
+| `heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowhere_else` | One `Search` with history on alone, quiescence 2, depth 3, over seven positions in turn (H = 16,384 and 1, a table and none): its table held at every node to a model the hook keeps from the reports by the rule (b from the depth the node searched at); no q-node updates it; neither the bonus nor the malus touches a turn that captures or promotes; a quiet replayed hint is the first turn lowered; history kept across the runs, emptied by `clear()` with a table and without; with history off nothing is written |
+| `heuristics_nm15_a_history_on_and_off_the_root_equals_the_reference` | NM15 (a): the candidate limit and the evasion cap off, every other switch off, history off, on, and on in one `Search` whose history earlier searches filled; the root's value the reference's, EXACT and proven, at depth 2, on eleven positions (4 in a sanitiser build); every node's claim held; every q-root not in check that the fresh search and the full-history one both reached with one window returned the same result |
+| `heuristics_history_every_node_held_at_depth_two` | NM15 (b) at depth 2, where history acts: history on alone with the limit on and quiescence 2, and with the limit off, quiescence 0 and H = 1; every node held by `check_h_nodes` |
+| `heuristics_history_alone_is_the_history_commits_search_node_for_node` | The chain digest (below) |
+| `long_heuristics_nm15_a_history_on_and_off_on_every_position` | NM15 (a) as above on all 83 positions |
+| `threads_a_new_game_clears_every_threads_history_and_killers` | Below |
+| `selfplay_game_alone_equals_game_in_run_with_history_and_killers_on` | Below |
+
+The honesty sweep's long case gains two rows: history on alone with quiescence 2, and with quiescence 0, the limit off and H = 1, each required to reach a quiet cut-off. The options case holds history's default OFF (with every other switch's), and the tag case reads it back from the tag.
+
+**Each switch off reproduces the piece before it, node for node; the chain digest.** `heuristics_every_switch_off_is_the_quiescence_pieces_search_node_for_node` passes unchanged: with every switch off the 164 digests are the quiescence piece's. `heuristics_history_alone_is_the_history_commits_search_node_for_node` is this commit's chain digest: the digest of the outcome and of every counter by name of the search with history set on (and every other switch off), on each of `positions()`' 82 under quiescence 2 and 0 (6 in a sanitiser build), recorded from this commit. The next commit's search with killers off must reproduce it, and each later commit's chain digest has its device and every earlier one on.
+
+**Determinism.** `heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_without_a_table` runs with every switch off, with history set on alone, and with every switch on: a `Search` that ran other searches and was cleared gives the outcome, every counter and the table's contents hash of a new one, with a table and without (24 comparisons).
+
+**A game does not depend on the game before it, with history on.** `selfplay_game_alone_equals_game_in_run_with_history_and_killers_on` is the self-play case of the amendment's item B.4 (the fifth delegate's condition 7, met through the seams until the last commit): through the tool's `Seams` (`engine.search_options` setting history and killers on; killers are reserved ranks in this commit), games 7, 23 and 39 of Very Small at 400 nodes are played each alone in a new engine, in two orders through one engine's `new_game`, and game 7 again after them: all 7 records equal to the game alone. It is not vacuous: 2 of the 3 games' records differ from the same game with every switch off (at 40 nodes none did, so the case plays 400). A game is compared by its record and by every search's end record (result, depth, line and every counter, through the tool's end-record seam), since a history carried into the next game can leave the turns chosen as they were and change the searches (fault K07s, below); the searches made 11 quiet cut-offs in the three games alone, and none with every switch off. The suite's own `selfplay_game_alone_equals_game_in_run` and `selfplay_game_streams_independent` pass as before, by the defaults (every switch off).
+
+**The engine's new game, on every thread.** `threads_a_new_game_clears_every_threads_history_and_killers` (the case the design asks for with the engine's edit) sets history and killers on for every thread's `Search` through `EngineSeams::search_options`, and makes a helper's search deterministic: with 2 threads and a go of depth 4 under a movetime the fake clock never reaches, the clock holds the main thread, at its first read after the helper was started, until the helper's search has ended, so the helper searches alone. After gos on Very Small and on Focused - Just Pawns and a new game, a go on Focused - Just Pawns gives the records (every info and end record and both threads' counts) a new engine's first go gives. It shows helpers searching with history on: the helper searched 929 nodes in the first go, and 694 after the new game, as a new engine's helper did. With the engine's edit taken out (fault K17) the helper keeps its history and searches 707 nodes where a new engine's helper searches 694, and the case fails.
+
+**Faults planted for history** (each alone in the builders' worktree on the committed form, every switch off by default, Release, the named cases run, every file restored byte for byte, its SHA-256 compared), every one caught by a case that is not a pin:
+
+| Fault | What was planted | Caught by |
+| --- | --- | --- |
+| K01 | The malus given to captures (every turn searched before the cut-off lowered) | `heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowhere_else` |
+| K02 | Gravity's sign (h + delta + h × \|delta\| / H) | `heuristics_history_arithmetic_every_value_and_every_bonus_within_its_bound` |
+| K03 | History updated in quiescence (a quiet evasion that cuts off), reported | the history model case |
+| K04 | The same, not reported | the history model case |
+| K05 | Indexed by the promoted kind | `heuristics_history_index_the_colour_the_kind_as_it_stood_the_destination_square_and_the_jump` |
+| K06 | Indexed by the source square | the index case |
+| K07 | `clear()` leaving history | `heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_without_a_table` |
+| K07s | `clear()` leaving history and the new game's `clear_heuristics()` taken out, run against the self-play case alone (one thread: the first search's `clear()` is what clears it there) | `selfplay_game_alone_equals_game_in_run_with_history_and_killers_on` (4 of 7 games' traces equal to the game alone). First planted, the case compared records only and MISSED it: the turns chosen stayed the same while the searches' counters did not; the case now compares every search's end record too |
+| K08 | `clear()` clearing history only behind the table test | the cleared-search case (its searches without a table) |
+| K09 | The quiescence scorer taking the new L | `quiescence_scorer_the_three_shapes` |
+| K10 | The quiescence scorer taking a quiet rank (given the order, the role test dropped) | `heuristics_nm15_a_history_on_and_off_the_root_equals_the_reference` |
+| K11 | b from the depth, not its square | the history model case |
+| K12 | History updated by the replayed hint's cut-off | the history model case |
+| K13 | History updated with its switch off | `heuristics_every_switch_off_is_the_quiescence_pieces_search_node_for_node` |
+| K14 | A quiet rank of h alone (history_max not added) | `heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in_order` |
+| K15 | History read under the opponent's colour | the bands case |
+| K16 | A quiet replayed hint not lowered before a quiet cut-off | the history model case |
+| K17 | The engine's new game clearing the first search's history only | `threads_a_new_game_clears_every_threads_history_and_killers` (the helper searched 707 nodes after the new game, a new engine's helper 694) |
+| K18 | L left at 1 with history on | NM15 (a)'s history case (the scorer refuses an order that reads history within one level, so every search with history on fails) |
+| K19 | **The default left on** (`history = true`) | `heuristics_options_every_switch_off_and_every_number_its_default_and_range` |
+| K21 | `history_max` left out of the tag | `heuristics_the_tag_holds_every_switch_and_every_number_by_name` |
+| K22 | `--switches killers` setting history | `tools/tests/test_searchcheck_expect.py`, `test_switches_set_the_named_switches_on` |
+| K23 | `--switches` applied before `--heuristics off` (which then turns them off again) | the same |
+| K24 | A name repeated in `--switches` accepted | `test_switches_with_a_name_that_is_no_switch_refused` |
+
+Builder 2's K01 to K21 were planted again on this form (every switch off by default), but K20: **`plain()` leaving history on** (the machinery's C14) cannot be seen while every default is off, since `plain()` is then the same search with or without `set_heuristics(false)`; it is left for the last commit, which turns the defaults on (with the earlier fault "history's default left off", whose form is now K19's opposite).
+
+**The search check with history on.** `fractal-searchcheck --switches history` on CI's parameters (`--records <t0db> --depth 2 --nodes 1000 --stride 50 --net test:1`) printed "findings: 0", checksum **974511772856051999** (a figure, not a pin: the number the default line printed when history was on by default, so the flag sets the same search); at 10,000 nodes (the same records, depth and stride) "findings: 0", checksum **13870111675222487268** (467 positions, 2,768,708 nodes, 185.7 s at load averages near 7; Apple clang 15.0.0, Release).
+
+**Figures for scale** (the design's section 9 and the amendment's item B.7; nothing was tuned from them). The bench's 24 positions, the bootstrap net, the search's defaults (a table of 2^18 entries, quiescence 2) with every switch off but, in one arm, history; one thread; Apple clang 15.0.0, Release, the MacBook Air, load averages near 7 to 18 (seconds for scale only). Each position is searched three times an arm: to depth 4 and to depth 6, each capped at 200,000 nodes (the design's 10^7 was not affordable for two arms here; a search the cap stopped is "not complete"), and to the bench's depth under its 5,000 nodes. The four counts are the search's own counters (`generators_built`, `generators_stopped_by_nodes`, `detector_calls`, `detector_stopped_by_nodes`), summed over the three searches of every position. (The program is the builder's, outside the tree; the node counts are the ones builder 2 measured with history on by default, node for node.)
+
+| | History on | History off |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 14 | 14 |
+| Nodes to depth 4, the 14 complete in both | 73,621 | 71,726 |
+| Thread CPU seconds for them | 2.03 | 1.92 |
+| Positions complete at depth 6 (of 24) | 12 | 12 |
+| Nodes to depth 6, the 12 complete in both | 596,858 | 614,520 |
+| Thread CPU seconds for them | 35.98 | 32.90 |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 80 | 81 |
+| First-turn cut-off share at depth 4 (main nodes cut off by their first turn searched / main nodes cut off), every position | 29,394 / 34,990 = 0.840 | 31,628 / 38,032 = 0.832 |
+| Quiet cut-offs that updated history at depth 4 (of them, with more than 4 sub-moves) | 11,314 (0) | - |
+| Same root turn at depth 4, of the 14 complete in both | 14 | |
+| Mean absolute difference of exact root values at depth 4 (13 roots) | 0.0 | |
+| Proven wins or losses at depth 4 | 1 (the same position) | 1 |
+| `generators_built` | 1,041,944 | 1,107,220 |
+| `generators_stopped_by_nodes` | **366** | 260 |
+| `detector_calls` | 293 | 206 |
+| `detector_stopped_by_nodes` | 13 | 19 |
+
+**For Fergus: with history on, generators stopped by their node budget rise** (260 to 366 summed over the 24 positions), and the detector calls with them (206 to 293); detector calls stopped by their budget fall (19 to 13). The rise is almost all one position, Misc - Timeline Battleground (110 to 206 stopped generators, each followed by a detector call, none of which its node budget stopped), whose searches to depth 4 and 6 both arms leave at the 200,000-node cap, so the two arms there are trees of one size, not one tree; Misc - Timeline Formations (0 to 10), Standard - Two Timelines from t0database game 344 (20 to 26), Misc - Timeline Strategos (1 to 6) and Standard - Turn Zero (0 to 1) rise too, and Very Small - Open (40 to 33, its stopped detector calls 16 to 13) and Misc - Timeline Tactician (5 to 0, 3 to 0) fall. Nothing was tuned and no default was decided by it.
+
+At depth 4 history changes little here: on the six set-up starts of 8 x 8 boards the root's tree is decided by the bootstrap net's equal values (0 at each root), and on the tiny set-ups it moves the node count by a few percent either way (Focused - Just Pawns 694 for 748, Misc - Timeline Strategos 35,875 for 30,890); at depth 6 Focused - Just Pawns and Brawns take about half the nodes (19,872 for 37,256; 10,822 for 23,232) and Standard - Turn Zero 21% more (142,577 for 117,347).
+
+**With history on by default: figures, not pins.** Before the ninth delegate's decision the history work was built with history on by default, and its pins were recorded in the worktree and not committed. What history alone then gave stands here as figures, none of them a pin: the bench's signature **3054941862574728927** (`check_bench.py --record`, the same on the NEON and the scalar paths; no CI target printed it); the search check's default line on CI's parameters **974511772856051999** ("findings: 0"); and the self-play slice **6440511451888719879**, "nm16: 40 of 1000 games: 29 verdicts, 10 at the cap, 1 undecided, 0 faults: NOT MET" (`check_selfplay.py --record`, 4,320 s wall and 2,859 s user at load averages from 15 to 250, the machine shared), which `--record` refused, writing neither pin. The undecided end is game 600 (set-up Small, 333 nodes a turn). Played alone (`fractal-selfplay --games 600..600`, 95 s) it ends after 34 engine turns at T 35, 287 boards and 71 timelines: its last root's generator yielded no turn, its detector was asked five times (the first call and its four retries, each with the budgets doubled) and each call was stopped by its budget, and the recheck under 102,400,000 nodes "stopped too, by its budget". (The tool's "roots asked 2 again 1" counts the game's root searches that asked the detector, not the calls: table 3 of the run gives "call-1 1" and "never 1", so the last root's retries ran out. The first version of this section said the root "asked its detector twice"; that was wrong.) Under the quiescence piece's defaults the slice ended 30 verdicts and 10 at the cap. The session then found that the quiescence engine, taken along the history engine's 34 turns of game 600, also finds no turn at the last position, so that end belongs to the position; and that the branch's own default search has an undecided end outside its slice (game 46). The delegate's decision and its comparison are for the session to write at the merge ("Delegate decisions").
 
 ## Killers
 
@@ -166,6 +266,29 @@ The suite follows the sixth delegate's conditions 1 to 12 and the seventh's 8 an
 | **The suite** | **9.86** | **118.3** | **30.98** | **286.1** |
 
 Against the guide of the common brief (about 75 user seconds on the widest path and 150 on the scalar path, about 1,900 and 3,500 x 10^9 instructions), the machinery's suite takes about a sixteenth on the widest path and a twelfth on the scalar one, in instructions (the last case was measured apart, at load averages above 70). The later commits add their devices' configurations and built positions to it.
+
+**Its cost, the history commit** (the same build and method, each case alone, the committed sample; load averages 6 to 24, the machine shared; seconds for scale only):
+
+| Case | Widest path: user s | x 10^9 instructions | `FRACTAL_SIMD=scalar`: user s | x 10^9 instructions |
+| --- | ---: | ---: | ---: | ---: |
+| options | 0.14 | 1.6 | 0.13 | 1.6 |
+| the tag | 3.58 | 22.1 | 3.43 | 22.1 |
+| as_shallower and the take rule | 0.00 | 0.2 | 0.00 | 0.2 |
+| every switch off, node for node (6 of 82) | 1.00 | 14.2 | 1.70 | 23.5 |
+| the honesty sweep (6 of 83) | 3.09 | 44.4 | 8.04 | 113.6 |
+| a table cut from a deeper entry | 0.78 | 11.2 | 2.49 | 32.9 |
+| a cleared Search (24 comparisons) | 2.27 | 31.4 | 10.16 | 134.0 |
+| history's arithmetic | 0.31 | 4.8 | 0.32 | 4.9 |
+| history's index | 0.01 | 0.3 | 0.01 | 0.3 |
+| the layout's limit | 0.15 | 1.7 | 0.14 | 1.7 |
+| quiet ranks and bands (6 of 83) | 0.15 | 1.8 | 0.15 | 1.8 |
+| history's model | 17.98 | 220.7 | 41.38 | 561.4 |
+| NM15 (a) with history (4 of 11) | 51.64 | 711.6 | 122.20 | 1,645.4 |
+| history at depth two (4 of 11) | 4.64 | 64.0 | 12.58 | 161.1 |
+| history alone, node for node (6 of 82) | 0.99 | 14.2 | 1.89 | 23.7 |
+| **The suite** | **86.73** | **1,144.2** | **204.62** | **2,728.2** |
+
+The layout's case failed under address sanitising at first ("stack-use-after-scope": a check read the layout of a temporary scorer after it died); its scorers are now named, and it passes. In instructions the suite is within the common brief's guide (about 1,900 and 3,500 x 10^9), at three fifths and four fifths of it; in seconds, at these loads, past it (86.7 against about 75 on the widest path, 204.6 against about 150 on the scalar one). NM15 (a) with history is three fifths of it. The two engine-level cases added outside the suite: `selfplay_game_alone_equals_game_in_run_with_history_and_killers_on` 8.24 user s and 136.3 x 10^9 instructions on the widest path, 18.25 and 292.2 on the scalar one; `threads_a_new_game_clears_every_threads_history_and_killers` 0.63 and 8.1, 1.47 and 20.0.
 
 ## Faults planted
 
@@ -223,7 +346,7 @@ The helper's first run in the machinery's commit failed on its own: the heuristi
 **Missed, and why** (no case of this commit can see them; each is named for the commit whose case will):
 
 - **C07, the take rule bypassed** (`take` uses the child's result as it is) and **C20, a restored node reporting the reduced depth**: with every switch off no child's result is of less depth than needed and no child is asked to restore, so the search is the same with or without them. Built positions (e) to (i) of the design's section 10, with the IIR and LMR commits, must fail on them.
-- **C14, `plain()` leaving the heuristics as they are**: every switch is off by default, so `plain()` is the same search. The options case checks `plain()` switch by switch and fails on it from the first commit that turns a default on.
+- **C14, `plain()` leaving the heuristics as they are**: every switch is off by default, so `plain()` is the same search. The options case checks `plain()` switch by switch and fails on it from the last commit, which turns the defaults on (every device is committed with its switch off: the ninth delegate's decision; corrected in the history commit, which first said "the first commit that turns a default on").
 - **C19, a node's entry carrying no static evaluation**: no node evaluates at step 3 with every switch off. `check_h_nodes` requires the evaluation in exactly the entries of nodes that evaluated, and fails on it from the reverse-futility commit's sweep.
 - **C22, the q-node leaving `result_depth_` as it was**: equivalent, not only in this commit. Every user of a q-node's result needs depth 0, and the member never holds less than 0, so a stale value is never less than what is needed. The q-node writes it all the same, so that the rule "the callee's last act on every return" has no exception.
 
@@ -244,10 +367,26 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 - The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: every switch is off), "findings: 0" each. The workflow file parses as YAML (`ruby -ryaml`).
 - `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned". The slice itself (`--record`) was not recorded again: no default moved.
 
+**The history commit:**
+
+- `t5d-tests`: "total 366 0 3", "inventory: 29 suites as recorded (t5d-tests.tsv)".
+- Fractal's suites: "total 461 0 0 (461 selected, 679.6 s)" at load averages near 7, the inventory recorded on purpose by its own command (`--write-inventory`) for the cases added: "24 suites, 461 passed, 0 skipped" (the heuristics suite's 15 default cases, the threads suite's 16, the self-play suite's 29). The two thread inventories, recorded by CI's two lines with `--write-inventory`: "24 suites, 147 passed, 314 skipped" and "24 suites, 214 passed, 247 skipped". The split check as CI words it: "24 suites and 461 cases of fractal-tests.tsv, each in exactly one half or named as left out (461 cases held)".
+- `check_provenance` "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing"; `check_docs` "0 problem(s)"; `copy_check` "225 files of this repository", "0 match(es) to settle, 3 waived"; `check_search_calls` "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", "OK" (the two new cases of `--switches`). `shadow_check` "shadow warnings: 0" over the nine sources changed. The workflow file parses as YAML, and it and `tools/inventory/bench-signature.txt` are `f05be36`'s byte for byte.
+- The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults), "findings: 0" and "checksum as expected" each; with `--switches history` 974511772856051999 and at 10,000 nodes 13870111675222487268, "findings: 0" each (figures).
+- `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
+
 ## Pins
 
-No pin moved in the machinery's commit, or in the helper's: see "The machinery", "What did not move".
+**No pin moved** in the helper's commit, the machinery's or history's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
+
+**Figures, not pins.** What history alone gave when it was on by default (the bench's signature 3054941862574728927; the default line 974511772856051999; the refused slice 6440511451888719879, 29 verdicts, 10 at the cap, 1 undecided) is in the History section, "With history on by default: figures, not pins". `tools/inventory/bench-signature.txt` and `.github/workflows/ci.yml` were restored from `f05be36` by `git checkout`, not typed. The driver's pins and the quiescence piece's pins take `set_heuristics(false)` (each the earlier piece's search, as the quiescence piece set `quiescence_turns = 0` at the driver's pins); none of their numbers changed.
+
+## Delegate decisions
+
+(The session writes the ninth delegate's item here at the merge, with the comparison's tables.)
 
 ## Rulings needed
 
 To be written as the switches go on; each ruling with what was built, the alternative and a recommendation.
+
+1. (Ruling 1's place: the session writes it at the merge, from the ninth delegate's decision of 8 December 2026.)

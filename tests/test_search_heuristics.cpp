@@ -41,8 +41,9 @@
 //    to be above 0 summed over the positions (none in the first commit: every switch off), at least N
 //    claims held (N printed), and the claims the reference passed over as too big counted;
 //  - a table cut from an entry deeper than the node: of the entry's depth, searched and returned;
-//  - determinism from a cleared Search: with and without a table, under the defaults and under every
-//    switch on, a Search that has run other searches and was cleared gives the same outcome, every
+//  - determinism from a cleared Search: with and without a table, with every switch off, with history
+//    on alone and with every switch on, a Search that has run other searches and was cleared gives the
+//    same outcome, every
 //    counter and (with a table) the table's contents hash, as a new Search.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
@@ -59,8 +60,10 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -71,6 +74,7 @@
 #include "search_reference.hpp"
 #include "t5d/check.hpp"
 #include "t5d/move.hpp"
+#include "t5d/movegen.hpp"
 #include "t5d/state.hpp"
 #include "t5d/turngen.hpp"
 #include "test_framework.hpp"
@@ -393,7 +397,8 @@ std::uint64_t digest(const SearchOutcome& out, bool even) {
 // ==== The options and the tag (the design's sections 7 and 8) =============================================
 
 TEST(heuristics_options_every_switch_off_and_every_number_its_default_and_range) {
-  // The switches: every one off by default in this piece's first commit, and in plain().
+  // The switches: every one off by default (each is built behind its switch; the piece's last commit
+  // turns all eight on together), and in plain().
   const SearchOptions d;
   const SearchOptions p = SearchOptions::plain();
   struct Switch {
@@ -404,7 +409,7 @@ TEST(heuristics_options_every_switch_off_and_every_number_its_default_and_range)
                              {"reverse_futility", &SearchOptions::reverse_futility}, {"null_move", &SearchOptions::null_move},
                              {"iir", &SearchOptions::iir},               {"late_move_caps", &SearchOptions::late_move_caps},
                              {"lmr", &SearchOptions::lmr},               {"rank_pruning", &SearchOptions::rank_pruning}};
-  // The defaults of the switches as this commit leaves them (each later commit turns its own on).
+  // The defaults of the switches as this commit leaves them: every one off (the last commit turns them on).
   const std::map<std::string, bool> default_on{{"history", false}, {"killers", false}, {"reverse_futility", false}, {"null_move", false},
                                                {"iir", false},     {"late_move_caps", false}, {"lmr", false}, {"rank_pruning", false}};
   for (const Switch& s : switches) {
@@ -620,6 +625,7 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
   CHECK(table->tag() == std::optional<TableTag>(bound));
   // The defaults, read back from the tag.
   const TableTag::HeuristicsTag& defaults = bound.heuristics;
+  // The defaults as this commit leaves them: every switch off.
   CHECK(!defaults.history && !defaults.killers && !defaults.reverse_futility && !defaults.null_move && !defaults.iir && !defaults.late_move_caps &&
         !defaults.lmr && !defaults.rank_pruning);
   CHECK_EQ(defaults.history_max, 16384);
@@ -904,6 +910,23 @@ std::vector<SweepConfig> sweep_configs() {
   out.push_back({"every switch off, quiescence 2", 2, true, false, [](SearchOptions& x) { x.set_heuristics(false); }, {}, 2000});
   out.push_back({"every switch off, quiescence 0, limit off", 0, false, false, [](SearchOptions& x) { x.set_heuristics(false); }, {}, 2000});
   out.push_back({"every switch off, quiescence 4", 4, true, true, [](SearchOptions& x) { x.set_heuristics(false); }, {}, 2000});
+  // History on alone, at its default bound and far from it (1); it is updated only below the root, so
+  // these rows are the long case's (depth 2), and the default case holds them on a short list at depth 2
+  // (heuristics_history_every_node_held_at_depth_two).
+  const auto quiet = [](const fractal::SearchCounters& c) { return c.quiet_cutoffs; };
+  out.push_back({"history on alone, quiescence 2", 2, true, true,
+                 [](SearchOptions& x) {
+                   x.set_heuristics(false);
+                   x.history = true;
+                 },
+                 {{"quiet_cutoffs", quiet}}, 2000});
+  out.push_back({"history on alone, history_max 1, quiescence 0, limit off", 0, false, true,
+                 [](SearchOptions& x) {
+                   x.set_heuristics(false);
+                   x.history = true;
+                   x.history_max = 1;
+                 },
+                 {{"quiet_cutoffs", quiet}}, 2000});
   return out;
 }
 
@@ -1023,9 +1046,10 @@ TEST(heuristics_a_table_cut_from_a_deeper_entry_is_of_the_entrys_depth) {
 
 TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_without_a_table) {
   // A Search that has searched other positions and was cleared gives, for the same search, the
-  // outcome, every counter and (with a table) the table's contents hash of a new Search: under the
-  // defaults and under every switch of the heuristics on, with a table and without one. (With a
-  // switch's tables - history and killers - this is what clear() must empty.)
+  // outcome, every counter and (with a table) the table's contents hash of a new Search: with every
+  // switch of the heuristics off, with history on alone (set here, not by a default) and with every
+  // switch on, with a table and without one. (With a switch's tables - history and killers - this is
+  // what clear() must empty.)
   const std::vector<Pos> cases = {{"Very Small, start", start_of("Very Small")},
                                   {"Small, start", start_of("Small")},
                                   {"mate in one", mate_in_one()},
@@ -1033,11 +1057,12 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
   std::size_t compared = 0;
   std::uint64_t nodes = 0;
   for (const Pos& p : cases) {
-    for (const bool all_on : {false, true}) {
+    for (const int switches : {0, 1, 2}) {
       for (const std::size_t entries : {std::size_t{0}, std::size_t{1} << 12}) {
         SearchOptions o = h_options(2, true);
         o.table_entries = entries;
-        if (all_on) o.set_heuristics(true);
+        o.set_heuristics(switches == 2);
+        if (switches == 1) o.history = true;
         Search fresh(net1(), o);
         const SearchOutcome a = fresh.run(p.state, 2);
         nodes += a.counters.nodes;
@@ -1046,7 +1071,8 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
         (void)used.run(p.state, 1);
         used.clear();
         const SearchOutcome b = used.run(p.state, 2);
-        const std::string where = p.name + (all_on ? ", every switch on" : ", the defaults") + (entries ? ", a table" : ", no table");
+        const std::string where = p.name + (switches == 2 ? ", every switch on" : switches == 1 ? ", history on alone" : ", every switch off") +
+                                  (entries ? ", a table" : ", no table");
         if (!same(a, b)) t5d_test::record_failure(__FILE__, __LINE__, where + ": a cleared search differs from a new one");
         if (entries > 0 && fresh.table()->contents_hash() != used.table()->contents_hash()) {
           t5d_test::record_failure(__FILE__, __LINE__, where + ": the table's contents differ");
@@ -1062,5 +1088,787 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
   }
   std::printf("  %zu searches from a cleared Search, each equal to a new Search's (%llu nodes), outcome, every counter and the table's contents\n",
               compared, static_cast<unsigned long long>(nodes));
-  CHECK_EQ(compared, cases.size() * 4);
+  CHECK_EQ(compared, cases.size() * 6);
+}
+
+// ==== Killers and history: the quiet rank (the design's section 3) ============================================
+
+namespace {
+
+using fractal::HistoryTable;
+using fractal::OptionScorer;
+using fractal::QuietOrder;
+
+// The quiet turn of the design's section 6, written out again here: none of its sub-moves captures or
+// promotes.
+bool quiet_moves(const std::vector<Move>& moves) {
+  return std::none_of(moves.begin(), moves.end(), [](const Move& m) { return m.capture() || m.promotes(); });
+}
+
+// The rule of history's update, written out again here in 64 bits: h + delta - h x |delta| / most, the
+// quotient truncated toward zero.
+std::int64_t history_rule(std::int64_t h, std::int64_t delta, std::int64_t most) {
+  const std::int64_t magnitude = delta < 0 ? -delta : delta;
+  const std::int64_t product = h * magnitude;
+  const std::int64_t quotient = product >= 0 ? product / most : -((-product) / most);
+  return h + delta - quotient;
+}
+
+// A history table filled with noise in -most .. most from `seed`: every move of `moves` of `mover`'s
+// given a few updates by random amounts.
+HistoryTable noisy_history(const MoveList& moves, Colour mover, int most, std::uint64_t seed) {
+  HistoryTable h;
+  std::uint64_t x = seed;
+  for (int round = 0; round < 3; ++round) {
+    for (const Move& m : moves) {
+      x = mix(x + 0x9E3779B97F4A7C15ull);
+      const int size = 1 + static_cast<int>(x % static_cast<std::uint64_t>(most));
+      h.update(mover, m, (x >> 32) % 2 == 0 ? size : -size, most);
+    }
+  }
+  return h;
+}
+
+// The search's options with every switch of the heuristics off but `history`.
+SearchOptions with_history(int turns, bool limit, bool history) {
+  SearchOptions o = h_options(turns, limit);
+  o.set_heuristics(false);
+  o.history = history;
+  return o;
+}
+
+// Every counter of an outcome by name and value, with the outcome as digest() takes it.
+std::uint64_t digest_all(const SearchOutcome& out, bool even) {
+  std::uint64_t h = digest(out, even);
+  for (const auto& [name, value] : fractal::named_counters(out.counters)) {
+    h = fnv(h, std::string(name));
+    h = fnv(h, value);
+  }
+  return h;
+}
+
+}  // namespace
+
+TEST(heuristics_history_arithmetic_every_value_and_every_bonus_within_its_bound) {
+  // The update of the design's section 3, at every h in -most .. most and every bonus and malus: for
+  // small bounds every b in 1 .. most, and at the default 16,384 every b = min(d x d, 16,384) for d = 1
+  // .. kMaxPly. Each result is the rule's (written out again above, in 64 bits), within -most .. most,
+  // never below h after a bonus nor above it after a malus.
+  std::size_t checked = 0;
+  std::size_t at_bound = 0;
+  std::size_t wrong = 0;
+  const auto one = [&](int h, int delta, int most) {
+    const int got = HistoryTable::updated(h, delta, most);
+    ++checked;
+    if (got == most || got == -most) ++at_bound;
+    const bool bad = got != history_rule(h, delta, most) || got < -most || got > most || (delta > 0 && got < h) || (delta < 0 && got > h);
+    if (bad && wrong++ < 5) {
+      t5d_test::record_failure(__FILE__, __LINE__,
+                               "history: h " + std::to_string(h) + " by " + std::to_string(delta) + " under " + std::to_string(most) + " gave " +
+                                   std::to_string(got) + ", the rule " + std::to_string(history_rule(h, delta, most)));
+    }
+  };
+  for (const int most : {1, 2, 3, 4, 5, 7, 8, 16, 31, 100, 255, 1000}) {
+    for (int h = -most; h <= most; ++h) {
+      for (int b = 1; b <= most; ++b) {
+        one(h, b, most);
+        one(h, -b, most);
+      }
+    }
+  }
+  std::set<int> bonuses;
+  for (int d = 1; d <= fractal::kMaxPly; ++d) bonuses.insert(std::min(d * d, 16384));
+  for (int h = -16384; h <= 16384; ++h) {
+    for (const int b : bonuses) {
+      one(h, b, 16384);
+      one(h, -b, 16384);
+    }
+  }
+  // Hand-worked: from 0 a bonus is itself; the bound holds; the share of the way left is taken off,
+  // truncated toward zero on both sides.
+  CHECK_EQ(HistoryTable::updated(0, 9, 16384), 9);
+  CHECK_EQ(HistoryTable::updated(0, -9, 16384), -9);
+  CHECK_EQ(HistoryTable::updated(16384, 16384, 16384), 16384);
+  CHECK_EQ(HistoryTable::updated(-16384, -16384, 16384), -16384);
+  CHECK_EQ(HistoryTable::updated(16384, -16384, 16384), -16384);
+  CHECK_EQ(HistoryTable::updated(100, 9, 16384), 109);    // 900 / 16,384 is 0
+  CHECK_EQ(HistoryTable::updated(-100, 9, 16384), -91);   // -900 / 16,384 is 0, not -1
+  CHECK_EQ(HistoryTable::updated(8192, 4, 16384), 8194);  // 32,768 / 16,384 is 2
+  CHECK_EQ(HistoryTable::updated(-8192, 4, 16384), -8186);
+  CHECK_EQ(HistoryTable::updated(-8192, -4, 16384), -8194);
+  CHECK_EQ(HistoryTable::updated(8191, 1, 16384), 8192);
+  CHECK_EQ(HistoryTable::updated(16383, 16384, 16384), 16384);
+  CHECK_EQ(HistoryTable::updated(1, 1, 1), 1);
+  CHECK_EQ(HistoryTable::updated(-1, 1, 1), 1);
+  std::printf("  history's update at every h and every bonus and malus: %zu results (bounds 1 to 1,000 whole; 16,384 at %zu values of b), "
+              "each the rule's and within its bound, %zu at the bound\n",
+              checked, bonuses.size(), at_bound);
+  CHECK_EQ(wrong, std::size_t{0});
+  CHECK_EQ(bonuses.size(), std::size_t{128});
+  CHECK(at_bound > 0);
+}
+
+TEST(heuristics_history_index_the_colour_the_kind_as_it_stood_the_destination_square_and_the_jump) {
+  // Every cell: each colour, kind, destination square and jump bit has its own, at the index the
+  // design's order gives; and none of what the index does not read moves it - the source square, a
+  // promotion's kind (the moving piece is the pawn as it stood), a captured piece, the branching flag,
+  // which timelines and half-turns beyond whether the move leaves its board, the piece's own colour
+  // (the mover's is read) and its unmoved flag.
+  std::vector<int> seen(HistoryTable::kCells, 0);
+  std::size_t variants = 0;
+  for (int colour = 0; colour < 2; ++colour) {
+    for (int kind = 0; kind < t5d::kPieceKindCount; ++kind) {
+      for (int square = 0; square < 64; ++square) {
+        for (int jump = 0; jump < 2; ++jump) {
+          const auto c = static_cast<Colour>(colour);
+          const auto k = static_cast<PieceKind>(kind);
+          Move m;
+          m.piece = Piece(k, c);
+          m.from_timeline = 0;
+          m.from_half_turn = 6;
+          m.to_timeline = jump == 1 ? 1 : 0;
+          m.to_half_turn = 6;
+          m.from_square = static_cast<std::int8_t>((square + 9) % 64);
+          m.to_square = static_cast<std::int8_t>(square);
+          const std::size_t want = ((static_cast<std::size_t>(colour) * 12 + static_cast<std::size_t>(kind)) * 64 + static_cast<std::size_t>(square)) * 2 +
+                                   static_cast<std::size_t>(jump);
+          REQUIRE(want < HistoryTable::kCells);
+          CHECK_EQ(HistoryTable::index(c, m), want);
+          ++seen[want];
+          std::vector<Move> same;
+          Move v = m;
+          v.from_square = static_cast<std::int8_t>((square + 17) % 64);
+          same.push_back(v);
+          v = m;
+          v.flags = static_cast<std::uint8_t>(v.flags | Move::kPromotion);
+          v.promotion = PieceKind::Knight;
+          same.push_back(v);
+          v.promotion = PieceKind::Queen;
+          same.push_back(v);
+          v = m;
+          v.flags = static_cast<std::uint8_t>(v.flags | Move::kCapture);
+          v.captured = Piece(PieceKind::Rook, colour == 0 ? B : W);
+          same.push_back(v);
+          v = m;
+          if (jump == 1) {
+            v.flags = static_cast<std::uint8_t>(v.flags | Move::kBranching);
+            same.push_back(v);
+            v = m;
+            v.to_timeline = -1;
+            v.to_half_turn = 2;
+            same.push_back(v);
+            v = m;
+            v.to_timeline = 0;
+            v.to_half_turn = 4;  // a jump in time alone on one timeline
+            same.push_back(v);
+          } else {
+            v.from_timeline = 3;
+            v.to_timeline = 3;
+            v.from_half_turn = 9;
+            v.to_half_turn = 9;
+            same.push_back(v);
+          }
+          v = m;
+          v.piece = Piece(k, colour == 0 ? B : W);  // the piece's own colour is not read
+          same.push_back(v);
+          v = m;
+          v.piece = Piece(k, c, true);
+          same.push_back(v);
+          for (const Move& x : same) {
+            CHECK_EQ(HistoryTable::index(c, x), want);
+            ++variants;
+          }
+        }
+      }
+    }
+  }
+  CHECK(std::all_of(seen.begin(), seen.end(), [](int n) { return n == 1; }));
+  // A promoting pawn indexes as the pawn, by its destination.
+  Move promote;
+  promote.piece = Piece(PieceKind::Pawn, W);
+  promote.to_square = 61;
+  promote.from_square = 53;
+  promote.flags = Move::kPromotion;
+  promote.promotion = PieceKind::Queen;
+  CHECK_EQ(HistoryTable::index(W, promote), ((0 * 12 + static_cast<std::size_t>(t5d::index_of(PieceKind::Pawn))) * 64 + 61) * 2 + 0);
+  // No destination square: no cell, value 0, and an update changes nothing.
+  Move none;
+  none.piece = Piece(PieceKind::Knight, W);
+  CHECK_EQ(HistoryTable::index(W, none), HistoryTable::kCells);
+  HistoryTable t;
+  t.update(W, none, 100, 16384);
+  CHECK(t == HistoryTable{});
+  CHECK_EQ(t.value(W, none), 0);
+  // An update reaches its cell alone.
+  t.update(W, promote, 500, 16384);
+  CHECK_EQ(t.value(W, promote), 500);
+  CHECK_EQ(std::count_if(t.cells().begin(), t.cells().end(), [](std::int16_t x) { return x != 0; }), 1);
+  CHECK_EQ(t.value(B, promote), 0);
+  t.clear();
+  CHECK(t == HistoryTable{});
+  std::printf("  history's %zu cells each reached once, at the design's index; %zu variants that differ only in what it does not read, each "
+              "at the same cell\n",
+              HistoryTable::kCells, variants);
+  CHECK_EQ(HistoryTable::kCells, std::size_t{3072});
+}
+
+TEST(heuristics_the_layouts_limit_with_killers_or_history_on) {
+  using fractal::BandLayout;
+  const int levels = fractal::quiet_levels(true, 16384);
+  CHECK_EQ(levels, 32771);
+  CHECK_EQ(fractal::quiet_levels(false, 16384), 1);
+  CHECK_EQ(fractal::quiet_levels(true, 1), 5);
+  // The largest number of playable boards whose sums a double holds, for a set of L: the layout's
+  // own answer, and the formula (min(n, 3) + 1) x H <= 2^53 worked again here.
+  const auto fits = [](std::int64_t n, std::int64_t l) {
+    const std::int64_t c = n * l + 1;
+    const std::int64_t o = n * (c + fractal::kMaxCaptureKey) + 1;
+    const std::int64_t h = (n + 1) * o;
+    return (std::min<std::int64_t>(n, 3) + 1) * h <= fractal::kExactLimit;
+  };
+  const auto largest = [](int l) {
+    int lo = 1;
+    int hi = 1 << 20;
+    while (lo < hi) {
+      const int mid = lo + (hi - lo + 1) / 2;
+      if (BandLayout::make(mid, l)) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  };
+  std::size_t checked = 0;
+  for (const int l : {1, 5, 7, 2 * 128 + 3, 32771}) {
+    const int n = largest(l);
+    CHECK(fits(n, l));
+    CHECK(!fits(n + 1, l));
+    CHECK(BandLayout::make(n, l).has_value());
+    CHECK(!BandLayout::make(n + 1, l).has_value());
+    std::printf("  L = %d: up to %d playable boards\n", l, n);
+    ++checked;
+  }
+  CHECK_EQ(largest(1), 131019);
+  CHECK_EQ(largest(levels), 4095);
+  CHECK(BandLayout::make(4095, levels).has_value());
+  CHECK(!BandLayout::make(4096, levels).has_value());
+  // A scorer refuses an order whose levels are neither 1 nor 2 x history_max + 3.
+  const GameState s = start_of("Very Small");
+  const fractal::OrderingValues ov = fractal::ordering_values(net1());
+  QuietOrder bad;
+  bad.levels = 17;
+  bad.history_max = 16384;
+  CHECK_THROWS_AS(OptionScorer(s, ov, fractal::ScoreRole::Below, {}, bad), std::invalid_argument);
+  // ... and one that reads history within one level (its ranks would leave their band).
+  const HistoryTable empty;
+  QuietOrder one_level;
+  one_level.history_max = 16384;
+  one_level.history = &empty;
+  CHECK_THROWS_AS(OptionScorer(s, ov, fractal::ScoreRole::Below, {}, one_level), std::invalid_argument);
+  QuietOrder good;
+  good.levels = fractal::quiet_levels(true, 7);
+  good.history_max = 7;
+  CHECK_NOTHROW(OptionScorer(s, ov, fractal::ScoreRole::Below, {}, good));
+  // Named scorers: a temporary's layout would not outlive the check's reading of it.
+  const OptionScorer with_order(s, ov, fractal::ScoreRole::Below, {}, good);
+  const OptionScorer without(s, ov, fractal::ScoreRole::Below);
+  CHECK_EQ(with_order.layout().quiet_levels, 17);
+  CHECK_EQ(without.layout().quiet_levels, 1);
+  CHECK_EQ(checked, std::size_t{5});
+}
+
+TEST(heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in_order) {
+  // On the sweep's positions, for history at its default bound and at 1, full of noise, the main
+  // scorer at the root's role and below it: every option of every playable board scores in its band -
+  // a capture or promotion C + key, a quiet move 1 + its rank on a mandatory board and -O + its rank
+  // on an optional one, its rank history_max + h; the generator's turns read back exactly (the hinted
+  // count 0, the quiet moves on optional boards, the capture), each sum the sum of its sub-moves'
+  // scores, in non-increasing order.
+  const fractal::OrderingValues ov = fractal::ordering_values(net1());
+  std::size_t options = 0;
+  std::size_t turns = 0;
+  std::size_t positions_scored = 0;
+  std::set<int> ranks;
+  for (const Pos& p : sampled(h_positions(), "quiet ranks and bands")) {
+    const GameState& s = p.state;
+    MoveList moves;
+    generate_moves(s, moves);
+    for (const int most : {16384, 1}) {
+      const HistoryTable noise = noisy_history(moves, s.to_move(), most, mix(static_cast<std::uint64_t>(most) + moves.size()));
+      for (const fractal::ScoreRole role : {fractal::ScoreRole::Root, fractal::ScoreRole::Below}) {
+        QuietOrder order;
+        order.levels = fractal::quiet_levels(true, most);
+        order.history_max = most;
+        order.history = &noise;
+        const OptionScorer scorer(s, ov, role, {}, order);
+        if (!scorer.fits()) continue;
+        const fractal::BandLayout& l = scorer.layout();
+        for (const Move& m : moves) {
+          if (!s.playable_by_mover(m.from_timeline)) continue;
+          const std::int64_t score = scorer.move_score(m, m.from_timeline);
+          std::int64_t want = 0;
+          if (m.capture() || m.promotes()) {
+            want = l.capture + scorer.capture_key(m);
+          } else {
+            const int rank = most + noise.value(s.to_move(), m);
+            CHECK_EQ(scorer.quiet_rank(m), rank);
+            if (rank < 0 || rank >= l.quiet_levels) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": a quiet rank outside 0 .. L - 1");
+            ranks.insert(rank);
+            want = s.mandatory(m.from_timeline) ? 1 + rank : -l.optional + rank;
+          }
+          if (score != want) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": an option outside its band");
+          ++options;
+        }
+        // The generator's turns: read back, each the sum of its sub-moves' scores, non-increasing.
+        SearchBudget b = SearchBudget::nodes(100000 + moves.size());
+        b.max_stored = 100000;
+        TurnGenerator gen(s, scorer, TurnUnit::Successors, b);
+        std::optional<std::int64_t> last;
+        for (int k = 0; k < 64; ++k) {
+          const std::optional<GeneratedTurn> t = gen.next();
+          if (!t) break;
+          const std::optional<std::int64_t> sum = fractal::exact_integer(t->score);
+          REQUIRE(sum.has_value());
+          std::int64_t parts = 0;
+          int optional_quiet = 0;
+          bool capture = false;
+          for (const Move& m : t->moves) {
+            parts += scorer.move_score(m, m.from_timeline);
+            if (m.capture() || m.promotes()) capture = true;
+            else if (s.playable_by_mover(m.from_timeline) && !s.mandatory(m.from_timeline)) ++optional_quiet;
+          }
+          if (*sum != parts) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": a turn's sum is not its sub-moves' scores");
+          const fractal::SumReading r = l.read(*sum);
+          if (r.hinted != 0 || r.optional_quiet != optional_quiet || r.capture != capture) {
+            t5d_test::record_failure(__FILE__, __LINE__, p.name + ": a sum that does not read back");
+          }
+          if (last && *sum > *last) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": the turns out of order");
+          last = *sum;
+          ++turns;
+        }
+      }
+    }
+    ++positions_scored;
+  }
+  std::printf("  %zu positions: %zu options in their bands, %zu distinct quiet ranks, %zu turns read back in non-increasing order\n", positions_scored,
+              options, ranks.size(), turns);
+  CHECK(positions_scored >= floor_of(83, 6));
+  CHECK(ranks.size() > 2);
+  CHECK(turns > 0);
+}
+
+namespace {
+
+// The positions searched to depth 3 for history's model: small enough at depth 3, with quiet cut-offs.
+std::vector<Pos> model_positions() {
+  std::vector<Pos> out;
+  for (const char* name : {"Very Small, start", "Small, start", "Focused - Just Pawns, start", "Very Small, seed 501, turn 4", "Small, seed 505, turn 3",
+                           "Focused - Just Brawns, seed 511, turn 2", "tempting: no candidate"}) {
+    for (const Pos& p : positions()) {
+      if (p.name == name) out.push_back(p);
+    }
+  }
+  return out;
+}
+
+// What the hook below saw.
+struct ModelTally {
+  std::size_t nodes = 0;
+  std::size_t updates = 0;   // nodes whose generated quiet turn reached beta
+  std::size_t maluses = 0;   // quiet turns lowered before it
+  std::size_t hints_lowered = 0;  // ... of them a replayed hint, the node's first turn
+  std::size_t compared = 0;  // the search's table held equal to the model's
+  std::size_t mismatched = 0;
+};
+
+// A hook that keeps its own HISTORY by the design's rule, from the reports alone (each node's quiet
+// cut-off, the quiet turns before it, the depth it searched at), and holds the search's table equal to it
+// at every node: so that history is updated where a generated quiet turn reaches beta at a node of the
+// main search, by the cut-off's sub-moves up and every earlier quiet turn's down, and nowhere else.
+std::function<void(const NodeReport&)> history_model_hook(const Search*& self, HistoryTable& model, int most, ModelTally& tally,
+                                                          const std::string& where) {
+  return [&self, &model, most, &tally, where](const NodeReport& r) {
+    ++tally.nodes;
+    const auto fail = [&](const std::string& what) {
+      if (tally.mismatched++ < 5) t5d_test::record_failure(__FILE__, __LINE__, where + ", ply " + std::to_string(r.ply) + ": " + what);
+    };
+    if (r.q >= 0 && (!r.quiet_cut.empty() || !r.quiet_before.empty())) fail("a q-node updated history");
+    if (!r.quiet_cut.empty()) {
+      if (r.end != NodeEnd::Cutoff) fail(std::string("history updated at a node that ended ") + fractal::node_end_name(r.end));
+      if (!quiet_moves(r.quiet_cut)) fail("history's bonus to a turn that captures or promotes");
+      if (r.searched_depth < 1) fail("history updated at depth 0");
+      const int b = static_cast<int>(std::min<std::int64_t>(std::int64_t{r.searched_depth} * r.searched_depth, most));
+      const Colour mover = r.state->to_move();
+      for (const Move& m : r.quiet_cut) model.update(mover, m, b, most);
+      for (const std::vector<Move>& t : r.quiet_before) {
+        if (!quiet_moves(t)) fail("history's malus to a turn that captures or promotes");
+        for (const Move& m : t) model.update(mover, m, -b, most);
+        ++tally.maluses;
+      }
+      if (r.quiet_before.size() + 1 > r.searched) fail("more quiet turns lowered than searched before the cut-off");
+      // A replayed hint is the node's first turn searched: when it is quiet, the first lowered.
+      if (r.hint == fractal::HintUse::Replayed && quiet_moves(r.hint_moves)) {
+        if (r.quiet_before.empty() || r.quiet_before.front() != r.hint_moves) fail("a quiet replayed hint not lowered before a quiet cut-off");
+        else ++tally.hints_lowered;
+      }
+      ++tally.updates;
+    } else if (!r.quiet_before.empty()) {
+      fail("turns lowered with no cut-off");
+    }
+    ++tally.compared;
+    if (!(self->history() == model)) fail("the search's history is not the model's");
+  };
+}
+
+}  // namespace
+
+TEST(heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowhere_else) {
+  // One Search with history on alone (and one with it at a bound of 1), quiescence 2, depth 3, over
+  // several positions in turn: its history is kept across the runs and held at every node to a model
+  // the hook keeps from the reports by the design's rule; no q-node updates it, no turn that captures or
+  // promotes gains or loses by it; clear() empties it (a table or none), and with history off it stays
+  // empty.
+  ModelTally all;
+  std::size_t nonzero_most = 0;
+  for (const int most : {16384, 1}) {
+    for (const std::size_t entries : {std::size_t{1} << 12, std::size_t{0}}) {
+      SearchOptions o = with_history(2, true, true);
+      o.history_max = most;
+      o.table_entries = entries;
+      HistoryTable model;
+      const Search* self = nullptr;
+      ModelTally tally;
+      const std::string where = "history_max " + std::to_string(most) + (entries ? ", a table" : ", no table");
+      SearchSeams seams;
+      seams.on_node = history_model_hook(self, model, most, tally, where);
+      Search search(net1(), o, seams);
+      self = &search;
+      for (const Pos& p : model_positions()) {
+        (void)search.run(p.state, 3);
+        if (!(search.history() == model)) t5d_test::record_failure(__FILE__, __LINE__, where + ", " + p.name + ": history after the run");
+      }
+      const auto nonzero = static_cast<std::size_t>(
+          std::count_if(search.history().cells().begin(), search.history().cells().end(), [](std::int16_t x) { return x != 0; }));
+      nonzero_most = std::max(nonzero_most, nonzero);
+      std::printf("  %s: %zu nodes, %zu quiet cut-offs updated history, %zu quiet turns lowered before them (%zu replayed hints), the table "
+                  "held to the model at every node; %zu cells not 0 after %zu runs\n",
+                  where.c_str(), tally.nodes, tally.updates, tally.maluses, tally.hints_lowered, nonzero, model_positions().size());
+      if (entries > 0) CHECK(tally.hints_lowered > 0);
+      CHECK(tally.updates > 0);
+      CHECK(tally.maluses > 0);
+      CHECK(nonzero > 0);
+      CHECK_EQ(tally.mismatched, std::size_t{0});
+      // clear() empties it, with a table and without.
+      search.clear();
+      CHECK(search.history() == HistoryTable{});
+      all.updates += tally.updates;
+      all.hints_lowered += tally.hints_lowered;
+      all.maluses += tally.maluses;
+    }
+  }
+  // History off: nothing is written, and the reports carry no cut-off of history's.
+  {
+    const SearchOptions o = with_history(2, true, false);
+    const std::vector<Pos> list = model_positions();
+    const Pos& p = list.front();
+    const Run run = run_search(net1(), p.state, 3, o);
+    for (const NodeLog& n : run.nodes) {
+      if (!n.rep.quiet_cut.empty() || !n.rep.quiet_before.empty()) t5d_test::record_failure(__FILE__, __LINE__, "history off: a node updated it");
+    }
+    CHECK_EQ(run.out.counters.quiet_cutoffs, std::uint64_t{0});
+    Search off(net1(), o);
+    (void)off.run(p.state, 3);
+    CHECK(off.history() == HistoryTable{});
+  }
+  CHECK(nonzero_most > 0);
+  CHECK(all.updates > 0);
+}
+
+namespace {
+
+// NM15 (a) with history (the design's section 10): the candidate limit and the evasion cap off, every
+// other switch of the heuristics off, history off and on, on `where` at the depths h_depths() gives up to
+// `deepest` (history is updated only below the root, at depth 2 or more): the root's value is the
+// reference's, EXACT and proven, no deeper cut, and every node's claim true (check_h_nodes). Twice with
+// history on: each search from a new Search, and every position in turn by one Search with no table
+// whose history depth-2 searches of model_positions() and every position before it filled (history full).
+// And quiescence is unchanged by it: every q-root not in check that the new Search and the full-history
+// one both reached with the same window returned the same result.
+struct Nm15History {
+  std::size_t compared = 0;
+  std::size_t passed_over = 0;
+  std::size_t q_roots_compared = 0;
+  std::uint64_t quiet_cutoffs = 0;
+  HTally all;
+};
+
+Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
+  Nm15History out;
+  SearchOptions warm_options = with_history(2, false, true);
+  warm_options.quiescence_evasions = 0;
+  warm_options.table_entries = 0;
+  // The warm Search logs its nodes into `logging` while it is set.
+  std::vector<NodeLog>* logging = nullptr;
+  SearchSeams warm_seams;
+  warm_seams.on_node = [&logging](const NodeReport& r) {
+    if (logging == nullptr) return;
+    logging->push_back({*r.state, r});
+    logging->back().rep.state = nullptr;
+  };
+  Search warm(net1(), warm_options, warm_seams);
+  for (const Pos& p : model_positions()) (void)warm.run(p.state, 2);
+  for (const Pos& p : where_from) {
+    for (const int depth : h_depths(p, deepest)) {
+      SearchOptions base = with_history(2, false, false);
+      base.quiescence_evasions = 0;
+      int want = 0;
+      try {
+        QReference& ref = qreference(1, ref_of(base));
+        ref.limit(4 * kHRefCap);
+        want = ref.value(p.state, depth, 0);
+      } catch (const RefTooBig&) {
+        ++out.passed_over;
+        continue;
+      }
+      std::map<std::tuple<std::uint64_t, Value, Value>, SearchResult> fresh_q_roots;
+      for (int k = 0; k < 3; ++k) {
+        SearchOptions o = base;
+        o.history = k > 0;
+        const std::string where = p.name + ", depth " + std::to_string(depth) + (k == 0 ? ", history off" : k == 1 ? ", history on" : ", history full");
+        Run run;
+        if (k < 2) {
+          run = run_search(net1(), p.state, depth, o);
+        } else {
+          logging = &run.nodes;
+          run.out = warm.run(p.state, depth);
+          logging = nullptr;
+        }
+        ++out.compared;
+        out.quiet_cutoffs += run.out.counters.quiet_cutoffs;
+        if (run.out.result.value != want || run.out.result.bound != Bound::Exact || !run.out.result.proven) {
+          t5d_test::record_failure(__FILE__, __LINE__,
+                                   where + ": the root's " + fractal::bound_name(run.out.result.bound) + " " + std::to_string(run.out.result.value) +
+                                       (run.out.result.proven ? " proven" : " unproven") + ", the reference " + std::to_string(want));
+        }
+        if (run.out.counters.table_cuts_deeper != 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": a deeper cut");
+        check_outcome(run.out, p.state, where);
+        out.all.add(check_h_nodes(run.nodes, 1, o, where));
+        for (const NodeLog& n : run.nodes) {
+          if (n.rep.q != o.quiescence_turns || n.rep.in_check != 0 || n.rep.end == NodeEnd::Refused) continue;
+          const auto key = std::make_tuple(n.state.zobrist(), n.rep.alpha, n.rep.beta);
+          if (k == 1) {
+            fresh_q_roots.emplace(key, n.rep.result);
+          } else if (k == 2) {
+            const auto it = fresh_q_roots.find(key);
+            if (it == fresh_q_roots.end()) continue;
+            ++out.q_roots_compared;
+            if (!(it->second == n.rep.result)) t5d_test::record_failure(__FILE__, __LINE__, where + ": a q-root's result differs with history full");
+          }
+        }
+      }
+    }
+  }
+  drop_qreferences();
+  return out;
+}
+
+void print_nm15_history(const char* what, const Nm15History& r) {
+  std::printf("  NM15 (a) %s, history off, on and full: %zu roots equal to the reference, exact and proven (%zu passed over); %zu nodes, %zu claims "
+              "held (%zu past the cap); %llu quiet cut-offs; %zu q-roots not in check equal with history full and empty\n",
+              what, r.compared, r.passed_over, r.all.nodes, r.all.claims, r.all.too_big, static_cast<unsigned long long>(r.quiet_cutoffs),
+              r.q_roots_compared);
+}
+
+// The positions of NM15 (a)'s default case: model_positions() and four built ones, each at depth 2.
+std::vector<Pos> nm15_history_positions() {
+  std::vector<Pos> out = model_positions();
+  for (const char* name : {"mate in one", "tempting: mated candidates", "an optional board for each side", "a mate in one beside optional boards"}) {
+    for (const Pos& p : h_positions()) {
+      if (p.name == name) out.push_back(p);
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST(heuristics_nm15_a_history_on_and_off_the_root_equals_the_reference) {
+  // On eleven positions at depth 2 (the long case below: every position). A short list each of whose
+  // elements is six searches: a sanitiser build takes every kSanitiserNe4Stride-th from the first (the
+  // seventh delegate's rule for short lists; 4 of 11).
+  const Nm15History r = nm15_a_history(sampled(nm15_history_positions(), "NM15 (a), history", {}, kSanitiserNe4Stride), 2);
+  print_nm15_history("on eleven positions", r);
+  CHECK(r.compared >= floor_of(30, 10));
+  CHECK(r.quiet_cutoffs > 0);
+  CHECK(r.q_roots_compared > 0);
+  CHECK(r.all.claims > 0);
+}
+
+TEST(long_heuristics_nm15_a_history_on_and_off_on_every_position) {
+  const Nm15History r = nm15_a_history(h_positions(), 2);
+  print_nm15_history("on every position", r);
+  CHECK(r.compared >= 3 * 83);
+  CHECK(r.quiet_cutoffs > 0);
+  CHECK(r.q_roots_compared > 0);
+}
+
+TEST(heuristics_history_every_node_held_at_depth_two) {
+  // NM15 (b) for history on alone at depth 2, where it acts: the limit on with quiescence 2, and off
+  // with quiescence 0 and history_max 1 (far from its default); every node of every search held by
+  // check_h_nodes, quiet cut-offs reached. On the eleven positions of NM15 (a)'s default case; a
+  // sanitiser build takes every kSanitiserNe4Stride-th (each element is four searches).
+  HTally all;
+  std::uint64_t quiet_cutoffs = 0;
+  std::size_t searches = 0;
+  for (const Pos& p : sampled(nm15_history_positions(), "history at depth two", {}, kSanitiserNe4Stride)) {
+    for (const int depth : h_depths(p, 2)) {
+      for (const int most : {16384, 1}) {
+        SearchOptions o = most == 1 ? with_history(0, false, true) : with_history(2, true, true);
+        o.history_max = most;
+        const std::string where = p.name + ", depth " + std::to_string(depth) + ", history_max " + std::to_string(most);
+        const Run run = run_search(net1(), p.state, depth, o);
+        check_outcome(run.out, p.state, where);
+        all.add(check_h_nodes(run.nodes, 1, o, where));
+        quiet_cutoffs += run.out.counters.quiet_cutoffs;
+        ++searches;
+      }
+    }
+  }
+  drop_qreferences();
+  std::printf("  %zu searches with history on alone: %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held to the reference, %zu passed "
+              "over; %llu quiet cut-offs\n",
+              searches, all.nodes, all.q_nodes, all.claims, all.stored_claims, all.too_big, static_cast<unsigned long long>(quiet_cutoffs));
+  CHECK(quiet_cutoffs > 0);
+  CHECK(all.claims > 0);
+  CHECK(all.stored_claims > 0);
+}
+
+// ==== Each switch off: the search before it, node for node ===================================================
+
+namespace {
+
+// The digest of every counter and the outcome (digest_all) of the search with HISTORY ON and every other
+// switch of the heuristics off, test net 1, the options of kSwitchesOff, quiescence 2 and 0, on each of
+// positions() at h_depths()' deepest. Recorded on 7 December 2026 from the history commit by running
+// this case and copying the `history alone:` lines it prints. With killers off, every later commit's
+// search with history on alone must reproduce them; they move only if history itself changes.
+struct HistoryAlone {
+  const char* name;
+  std::uint64_t q2;
+  std::uint64_t q0;
+};
+const HistoryAlone kHistoryAlone[] = {
+    {"Very Small, start", 7868472026580027179ULL, 8436010538801614399ULL},
+    {"Very Small - Open, start", 2030313754740035843ULL, 6397499731939593509ULL},
+    {"Small, start", 11083762216426979860ULL, 2800498946827347914ULL},
+    {"Focused - Just Kings, start", 17321218203408376679ULL, 13538011773829955587ULL},
+    {"Focused - Just Pawns, start", 9954282010842510560ULL, 17025021075043126581ULL},
+    {"Focused - Just Brawns, start", 2054918062562204331ULL, 6008242993320668808ULL},
+    {"Very Small, seed 501, turn 1", 12806743531418403643ULL, 15054011251609763842ULL},
+    {"Very Small, seed 501, turn 2", 7130865882512698596ULL, 9009978197849981132ULL},
+    {"Very Small, seed 501, turn 3", 12125876887914857742ULL, 14793505018838903642ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 928555558319639134ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 1474374415935434409ULL, 7976402509774075737ULL},
+    {"Very Small, seed 502, turn 2", 4228344699495089552ULL, 4705974963215688244ULL},
+    {"Very Small, seed 502, turn 3", 15193640797058562436ULL, 8066551832492324981ULL},
+    {"Very Small, seed 502, turn 4", 7575775594679298942ULL, 15036001445878450048ULL},
+    {"Very Small, seed 502, turn 5", 17783038269482174602ULL, 14956400376054416906ULL},
+    {"Very Small, seed 502, turn 6", 1160405171692139300ULL, 6411434258343714846ULL},
+    {"Very Small - Open, seed 503, turn 1", 6881156685109756173ULL, 13518141569623321431ULL},
+    {"Very Small - Open, seed 503, turn 2", 8103535234247448467ULL, 12607658032682126161ULL},
+    {"Very Small - Open, seed 503, turn 3", 7643318703660191881ULL, 18429598197505075955ULL},
+    {"Very Small - Open, seed 503, turn 4", 14890943903836339601ULL, 10914958017472387181ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 9797795813831167091ULL, 14144955593805248950ULL},
+    {"Very Small - Open, seed 504, turn 2", 17699209180641917116ULL, 5506222188359514899ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 974234035745548796ULL},
+    {"Very Small - Open, seed 504, turn 4", 7226319485159412689ULL, 12541450921952861877ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 5073487868834250640ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 12219207073003927581ULL},
+    {"Small, seed 505, turn 1", 7707603878885579368ULL, 9600853427801015410ULL},
+    {"Small, seed 505, turn 2", 11630886727336315813ULL, 97429548314342803ULL},
+    {"Small, seed 505, turn 3", 17915321495535022365ULL, 6428567239715040095ULL},
+    {"Small, seed 505, turn 4", 15648554107147725720ULL, 446146781895336392ULL},
+    {"Small, seed 505, turn 5", 9088181011129611075ULL, 13086615935031143578ULL},
+    {"Small, seed 505, turn 6", 16837143639506895933ULL, 12016044533989515119ULL},
+    {"Small, seed 506, turn 1", 17139846517816695910ULL, 10132687170644859915ULL},
+    {"Small, seed 506, turn 2", 5118771019884085454ULL, 4626858340145620958ULL},
+    {"Small, seed 506, turn 3", 2305540386469830757ULL, 5311958333109295824ULL},
+    {"Small, seed 506, turn 4", 4531427506480705914ULL, 7849832705003397731ULL},
+    {"Small, seed 506, turn 5", 7103413912151938220ULL, 18319889400967838900ULL},
+    {"Small, seed 506, turn 6", 6677281779794273814ULL, 14452406174866558352ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 15376525360652376772ULL, 516244121454030916ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 2097305936023848845ULL, 14742028867732298309ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 15376525360652376772ULL, 516244121454030916ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 2097305936023848845ULL, 14742028867732298309ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 14238178969061259820ULL, 17386754607060497828ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 1179702501016029866ULL, 1693508285069727418ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 12855661529540422814ULL, 12117436690282405768ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 14283908650614866382ULL, 15808036521100986066ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 4902283317627247532ULL, 17098944563035882960ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 1890964150380755865ULL, 10360163663564953066ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 6653439492824678513ULL, 10812755919670220248ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 16981486592500268445ULL, 967455411008628375ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 18141933945842595488ULL, 6859528980499827663ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 4239737254601977841ULL, 11132874258636236179ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 15513283561019217268ULL, 1367521399457106926ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 16780469914028465236ULL, 12298966583073847961ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 3480266806684424016ULL, 13860851483645009084ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 5201674792103318323ULL, 11993475387322901534ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 5430212695569658734ULL, 2762427452924732579ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 11588703738765862387ULL, 12263827528023915108ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 17069142041318045321ULL, 15999047840120550632ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 3053133108802912913ULL, 11460197229490247947ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 13109651256332036425ULL, 1726958580454232366ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 16530726259367427992ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 6166039916945997742ULL},
+    {"tempting: no candidate", 2764523237320357918ULL, 8041349785024218641ULL},
+    {"tempting: mated candidates", 10566082204137924025ULL, 17216193831969602507ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+}  // namespace
+
+TEST(heuristics_history_alone_is_the_history_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kHistoryAlone), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t quiet_cutoffs = 0;
+  for (const Pos& p : sampled(list, "history alone, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kHistoryAlone[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      const SearchOptions o = with_history(k == 0 ? 2 : 0, true, true);
+      Search search(net1(), o);
+      const SearchOutcome out = search.run(at.state, h_depths(at).back());
+      got[k] = digest_all(out, at.state.multiverse().even());
+      quiet_cutoffs += out.counters.quiet_cutoffs;
+    }
+    std::printf("  history alone: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(), static_cast<unsigned long long>(got[0]),
+                static_cast<unsigned long long>(got[1]));
+    if (got[0] != kHistoryAlone[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the history commit's search");
+    if (got[1] != kHistoryAlone[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the history commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with history on alone under quiescence 2 and 0: each the history commit's search, node for node, "
+              "%llu quiet cut-offs\n",
+              compared, static_cast<unsigned long long>(quiet_cutoffs));
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(quiet_cutoffs > 0);
 }

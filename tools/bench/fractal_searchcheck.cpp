@@ -9,7 +9,8 @@
 //   fractal-searchcheck --records DIR [--depth D] [--nodes N] [--stride S] [--net NAME]
 //                       [--limit on|off] [--path NAME] [--repeat K] [--json FILE]
 //                       [--driver full|plain] [--table ENTRIES] [--fresh on|off]
-//                       [--quiescence N] [--heuristics on|off] [--expect CHECKSUM]
+//                       [--quiescence N] [--heuristics on|off] [--switches NAMES]
+//                       [--expect CHECKSUM]
 //
 // --driver full (the default) is the search with its table, hint, PVS and deepening to --depth;
 // --driver plain is SearchOptions::plain(), the first piece's search node for node, whose
@@ -24,6 +25,12 @@
 // internal iterative reduction, late-move caps, late-move reductions and board-rank pruning), so
 // that a line that held the quiescence piece's search keeps its checksum as switches go on; on (the
 // default) keeps the search's own switches (plain() has every one off, whatever this says).
+// --switches NAMES sets the named switches of the heuristics ON, after --heuristics and after
+// --driver plain: NAMES is a comma-separated list of history, killers, reverse_futility,
+// null_move, iir, late_move_caps, lmr and rank_pruning (SearchOptions' field names), each at most
+// once; an unknown or repeated name, or an empty one, is refused (exit 2). It leaves every other
+// switch as --heuristics and --driver left it, so that a device can be checked with the devices
+// before it on while every switch is off by default.
 // --depth may not pass the search's greatest depth
 // (Search::max_depth(): kMaxPly less the quiescence turns): a deeper one is refused (exit 2).
 // --expect CHECKSUM holds the run to a recorded checksum: when the run's differs, both numbers
@@ -154,6 +161,7 @@ struct Settings {
   bool fresh = true;
   std::optional<int> quiescence;
   bool heuristics = true;
+  std::vector<std::string> switches;  // --switches: the switches set on, in the order named
   std::optional<std::uint64_t> expect;
 };
 
@@ -174,9 +182,42 @@ const char* const kUsage =
     "  --fresh on|off  clear the table before each position (default on)\n"
     "  --quiescence N  the q-nodes' turns, 0 to 8 (default the search's; 0: off)\n"
     "  --heuristics on|off  off: every switch of the heuristics off; on: the search's own (default on)\n"
+    "  --switches NAMES  set these switches of the heuristics on (comma-separated: history, killers,\n"
+    "                  reverse_futility, null_move, iir, late_move_caps, lmr, rank_pruning)\n"
     "  --expect C      exit 1 unless the checksum is C (both printed when they differ)\n";
 
 using fractal_searchcheck::whole_number;  // tools/bench/searchcheck_rules.hpp
+
+// The switch of the heuristics called `name` in `o` (SearchOptions' field names), or null.
+bool* switch_named(fractal::SearchOptions& o, std::string_view name) {
+  if (name == "history") return &o.history;
+  if (name == "killers") return &o.killers;
+  if (name == "reverse_futility") return &o.reverse_futility;
+  if (name == "null_move") return &o.null_move;
+  if (name == "iir") return &o.iir;
+  if (name == "late_move_caps") return &o.late_move_caps;
+  if (name == "lmr") return &o.lmr;
+  if (name == "rank_pruning") return &o.rank_pruning;
+  return nullptr;
+}
+
+// --switches' list: comma-separated names of switches, each known and named once.
+std::vector<std::string> switch_list(std::string_view value) {
+  std::vector<std::string> names;
+  fractal::SearchOptions probe;
+  std::size_t from = 0;
+  while (true) {
+    const std::size_t comma = value.find(',', from);
+    const std::string_view name = value.substr(from, comma == std::string_view::npos ? std::string_view::npos : comma - from);
+    if (name.empty()) throw std::invalid_argument("--switches: an empty name (comma-separated switch names)");
+    if (switch_named(probe, name) == nullptr) throw std::invalid_argument("--switches: no switch of the heuristics is called " + std::string(name));
+    if (std::find(names.begin(), names.end(), name) != names.end()) throw std::invalid_argument("--switches: " + std::string(name) + " named twice");
+    names.emplace_back(name);
+    if (comma == std::string_view::npos) break;
+    from = comma + 1;
+  }
+  return names;
+}
 
 Settings read_settings(int argc, char** argv) {
   Settings st;
@@ -213,6 +254,8 @@ Settings read_settings(int argc, char** argv) {
     } else if (flag == "--heuristics") {
       if (value != "on" && value != "off") throw std::invalid_argument("--heuristics: on or off");
       st.heuristics = value == "on";
+    } else if (flag == "--switches") {
+      st.switches = switch_list(value);
     } else if (flag == "--expect") {
       st.expect = fractal_searchcheck::read_expect(value);
     } else if (flag == "--fresh") {
@@ -612,8 +655,10 @@ void print(const Settings& st, const Corpus& c, const Tally& t, double total_sec
   std::printf("quiescence %d turns, capture cap %d, evasion cap %d, exchange test %s\n", options.quiescence_turns, options.quiescence_captures,
               options.quiescence_evasions, options.exchange_test ? "on" : "off");
   const auto on = [](bool b) { return b ? "on" : "off"; };
-  std::printf("heuristics %s: history %s, killers %s, reverse futility %s, null move %s, iir %s, late-move caps %s, lmr %s, rank pruning %s\n",
-              st.heuristics ? "the search's own" : "off", on(options.history), on(options.killers), on(options.reverse_futility),
+  std::string set_on;
+  for (const std::string& name : st.switches) set_on += (set_on.empty() ? "" : ",") + name;
+  std::printf("heuristics %s%s%s: history %s, killers %s, reverse futility %s, null move %s, iir %s, late-move caps %s, lmr %s, rank pruning %s\n",
+              st.heuristics ? "the search's own" : "off", set_on.empty() ? "" : ", on by --switches ", set_on.c_str(), on(options.history), on(options.killers), on(options.reverse_futility),
               on(options.null_move), on(options.iir), on(options.late_move_caps), on(options.lmr), on(options.rank_pruning));
   std::printf("records: %zu files, %zu replay to the end in parse mode, %zu distinct turn starts, %zu taken\n", c.files, c.replayed, c.distinct,
               c.starts.size());
@@ -676,7 +721,9 @@ void write_json(const std::string& file, const Settings& st, const Corpus& c, co
   f << "{\n  \"tool\": \"fractal-searchcheck\",\n  \"depth\": " << st.depth << ",\n  \"node_limit\": " << st.nodes << ",\n  \"candidate_limit\": "
     << (st.limit ? "true" : "false") << ",\n  \"net\": " << quoted(st.bootstrap ? "bootstrap" : "test:" + std::to_string(st.seed)) << ",\n  \"stride\": "
     << st.stride << ",\n  \"driver\": " << quoted(st.plain ? "plain" : "full") << ",\n  \"fresh\": " << (st.fresh ? "true" : "false")
-    << ",\n  \"quiescence\": " << quiescence << ",\n  \"heuristics\": " << quoted(st.heuristics ? "on" : "off")
+    << ",\n  \"quiescence\": " << quiescence << ",\n  \"heuristics\": " << quoted(st.heuristics ? "on" : "off") << ",\n  \"switches\": [";
+  for (std::size_t i = 0; i < st.switches.size(); ++i) f << (i ? ", " : "") << quoted(st.switches[i]);
+  f << "]"
     << ",\n  \"distinct_turn_starts\": " << c.distinct << ",\n  \"positions\": " << c.starts.size() << ",\n  \"seconds\": " << total_seconds
     << ",\n  \"checksum\": " << t.checksum << ",\n  \"counters\": {";
   for (std::size_t i = 0; i < t.counters.size(); ++i) f << (i ? ", " : "") << quoted(t.counters[i].first) << ": " << t.counters[i].second;
@@ -714,6 +761,7 @@ int run(int argc, char** argv) {
   checker.options.candidate_limit = st.limit;
   if (st.quiescence) checker.options.quiescence_turns = *st.quiescence;
   if (!st.heuristics) checker.options.set_heuristics(false);
+  for (const std::string& name : st.switches) *switch_named(checker.options, name) = true;
   checker.options.node_limit = st.nodes;
   checker.options.eval_cache = 16384;
   checker.options.evaluator.path = st.path;
