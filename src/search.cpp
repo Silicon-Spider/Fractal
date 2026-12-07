@@ -1094,15 +1094,19 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   rep.searched_depth = depth;
   rep.result_depth = depth;
   rep.asked_reduced = ask.restore_depth > depth;
+  rep.restore_depth = ask.restore_depth;
   rep.null_child = ask.null_child;
   rep.alpha = alpha;
   rep.beta = beta;
   rep.best = -kInfinity;
   rep.pv = beta - alpha > 1;
   // Every return: the report to the hook, then, as the last act, the depth the result holds at
-  // (header comment, "The depth a claim is of"), which the caller reads at once.
+  // (header comment, "The depth a claim is of"), which the caller reads at once. `typed`: the node's
+  // tally once it has one, for the count of results the take rule typed.
+  const Tally* typed = nullptr;
   const auto done = [&](const SearchResult& r) {
     if (ply == 0) root_best_ = rep.best;
+    if (typed != nullptr) rep.shallower_taken = typed->shallower;
     if (seams_.on_node) {
       rep.result = r;
       seams_.on_node(rep);
@@ -1208,6 +1212,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   const bool limited = options_.candidate_limit && ply > 0;
   rep.candidate_limited = limited;
   Tally tally;  // the best, its proof bits and the turns searched (Search::take)
+  typed = &tally;
   Value& best = tally.best;
   const std::uint64_t& searched = tally.searched;
   bool skipped = false;
@@ -1566,6 +1571,7 @@ bool Search::take(Tally& t, const SearchResult& child, int result_depth, int nee
   // The take rule (header comment, "The depth a claim is of"): a result of less depth than needed
   // is typed as a shallower one.
   const SearchResult r = taken_result(child, result_depth, needed);
+  if (result_depth < needed) ++t.shallower;
   const Value worth = -r.value;
   if (!proves_at_most(r)) t.upper_ok = false;
   if (worth > t.best) {
@@ -1610,7 +1616,9 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
   rep.best = -kInfinity;
   rep.pv = beta - alpha > 1;
   // As at a node: the report to the hook, then the depth the result holds at, the last act.
+  const Tally* typed = nullptr;  // the node's tally once it has one (NodeReport::shallower_taken)
   const auto done = [&](const SearchResult& r) {
+    if (typed != nullptr) rep.shallower_taken = typed->shallower;
     if (seams_.on_node) {
       rep.result = r;
       seams_.on_node(rep);
@@ -1723,6 +1731,7 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
   };
 
   Tally tally;
+  typed = &tally;
   bool skipped = false;
   std::uint64_t yielded = 0;
   NodeEnd end = NodeEnd::Exhausted;

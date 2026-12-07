@@ -20,8 +20,15 @@
 // switch that is on, or its parent's request to restore, reads it, and its check status is
 // t5d::in_check's; and every proven claim to the reference with Q at its horizon (QReference): the
 // returned result at the depth it is of (result_depth), and every proven entry the node stored,
-// re-based as a probe re-bases it at the node's ply, at the depth it was stored at. HTally counts
-// what was held, by kind, so that a case can assert that what it is about was reached.
+// re-based as a probe re-bases it at the node's ply, at the depth it was stored at. After the first
+// review of the machinery (docs/gates/G1c-heuristics.md, "The first review closed"): a claim of the main
+// search is always tried (only a search's q-node claims are passed over after three too big); the
+// results a node typed by as_shallower (NodeReport::shallower_taken) equal what its children's reports
+// show it took of less depth than it searched them for, and its turns taken equal the turns it
+// searched; an IIR node returns as_shallower of what it stored; a node evaluates at step 3 only where
+// a switch that is on reads it at its depth, never at a PV node or with a mate score in its window; a
+// restored node's result is of exactly the depth its parent asked it to restore. HTally counts what
+// was held, by kind, so that a case can assert that what it is about was reached.
 //
 // THE CASES (the design's numbers are its section 10's):
 //  - the options: every switch off by default and in plain(); every number's default and range (the
@@ -38,8 +45,10 @@
 //    position by position, to the same digest of the quiescence piece's search (9083146);
 //  - the honesty sweep, the frame later commits add their configurations to (NM15 (b)): for each
 //    configuration, every node of every search held by check_h_nodes, its device's counter required
-//    to be above 0 summed over the positions (none in the first commit: every switch off), at least N
-//    claims held (N printed), and the claims the reference passed over as too big counted;
+//    to be above 0 summed over the positions, at least N claims held and at least M of them claims of
+//    nodes of the main search (both printed), and the claims the reference passed over as too big
+//    counted; the default case runs every row not long_only to a depth where its device can fire (2,
+//    over deep_positions(), for each device's rows and for every switch on: the first review's F1);
 //  - a table cut from an entry deeper than the node: of the entry's depth, searched and returned;
 //  - determinism from a cleared Search: with and without a table, with every switch off, with history
 //    on alone and with every switch on, a Search that has run other searches and was cleared gives the
@@ -118,7 +127,11 @@ struct HTally {
   std::size_t q_nodes = 0;
   std::size_t claims = 0;         // returned results held to the reference
   std::size_t stored_claims = 0;  // proven entries stored, held to the reference at their depth
+  std::size_t main_claims = 0;    // of both, those of nodes of the main search (q < 0)
+  std::size_t root_claims = 0;    // ... and of the root
   std::size_t too_big = 0;        // claims the reference's cap passed over
+  std::size_t q_too_big = 0;      // ... of them, q-nodes' (after three, a search's q-node claims are passed over)
+  std::size_t shallower = 0;      // results the take rule typed by as_shallower (NodeReport::shallower_taken)
   std::size_t stores = 0;
   std::size_t evaluated = 0;      // nodes of depth >= 1 that evaluated at step 3
   std::size_t rfp_ends = 0;
@@ -135,7 +148,11 @@ struct HTally {
     q_nodes += t.q_nodes;
     claims += t.claims;
     stored_claims += t.stored_claims;
+    main_claims += t.main_claims;
+    root_claims += t.root_claims;
     too_big += t.too_big;
+    q_too_big += t.q_too_big;
+    shallower += t.shallower;
     stores += t.stores;
     evaluated += t.evaluated;
     rfp_ends += t.rfp_ends;
@@ -166,11 +183,14 @@ int reference_at(QReference& ref, const NodeLog& n, int depth) {
 }
 
 // Every node report of a search, held to the rules (header comment). `claims_from`: the ply from
-// which claims are held to the reference.
-HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOptions& o, const std::string& where, int claims_from = 0) {
+// which claims are held to the reference; `q_claims`: whether q-nodes' claims are (the sweeps hold
+// them; a deeper search may hold its main search's alone).
+HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOptions& o, const std::string& where, int claims_from = 0,
+                     bool q_claims = true) {
   HTally tally;
   QReference& ref = qreference(net, ref_of(o));
-  for (const NodeLog& n : nodes) {
+  for (std::size_t at = 0; at < nodes.size(); ++at) {
+    const NodeLog& n = nodes[at];
     const NodeReport& r = n.rep;
     const SearchResult& res = r.result;
     ++tally.nodes;
@@ -219,7 +239,10 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       const int want = r.table_cut ? r.claim_depth : 0;
       if (r.searched_depth != want || r.result_depth != want) fail("a q-node's searched or result depth is not 0 (or its entry's at a table cut)");
       if (r.iir || r.asked_reduced || r.restored || r.null_child || r.mate_threat || r.evaluated) fail("a q-node marked by a heuristic of the main search");
+      if (r.restore_depth != -1) fail("a q-node asked to restore a depth");
+      if (r.shallower_taken != 0) fail("a q-node typed a child's result as shallower");
     } else if (r.end != NodeEnd::Refused) {
+      if (r.asked_reduced != (r.restore_depth > r.depth)) fail("asked to restore, and the depth asked, disagree");
       if (r.table_cut) {
         if (r.searched_depth != r.claim_depth || r.result_depth != r.claim_depth) fail("a table cut whose depths are not its entry's");
         if (r.claim_depth < r.depth) fail("a table cut from an entry shallower than the node");
@@ -228,6 +251,10 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         if (r.restored) {
           if (!r.asked_reduced || r.in_check != 1) fail("a restored node that was not asked, or not in check");
           if (r.result_depth <= r.depth) fail("a restored node whose result is not of more than the reduced depth");
+          // The review's F5: of exactly the depth its parent asked it to restore.
+          if (r.result_depth != r.restore_depth) {
+            fail("a restored node whose result is of " + std::to_string(r.result_depth) + ", not the " + std::to_string(r.restore_depth) + " asked");
+          }
         } else if (r.result_depth != r.depth) {
           fail("a result of " + std::to_string(r.result_depth) + " at a node asked for " + std::to_string(r.depth));
         }
@@ -238,8 +265,17 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       // check status only where evaluated, and t5d::in_check's.
       if (r.evaluated) {
         ++tally.evaluated;
-        if (!o.reverse_futility && !o.null_move && !r.asked_reduced) fail("evaluated at step 3 with no switch that reads it");
         if (r.ply == 0) fail("the root evaluated at step 3");
+        // The review's F4: a node not asked to restore evaluates only where reverse futility or the null
+        // move could apply (6.1 step 4): not a PV node, no mate score in its window, and a switch that is on
+        // at a depth it reads (the depth asked: steps 1 to 4 read it).
+        if (!r.asked_reduced) {
+          const bool rfp = o.reverse_futility && r.depth <= o.rfp_depth;
+          const bool null_move = o.null_move && r.depth >= o.null_min_depth && !r.null_child;
+          if (!rfp && !null_move) fail("evaluated at step 3 where no switch that is on reads it");
+          if (r.pv) fail("evaluated at step 3 at a PV node");
+          if (fractal::is_mate_score(r.alpha) || fractal::is_mate_score(r.beta)) fail("evaluated at step 3 with a mate score in its window");
+        }
       }
       if (r.in_check != -1) {
         if (!r.evaluated) fail("a check status asked at a node that did not evaluate");
@@ -247,6 +283,54 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         if (r.check_spared && !fractal::flag_covers_check(n.state, o.evaluator.scope)) fail("the flag spared a call where it does not cover check");
       } else if (r.check_spared) {
         fail("a spared check status with none recorded");
+      }
+    }
+    // ---- the results the take rule typed (the review's F3) ----
+    tally.shallower += r.shallower_taken;
+    if (r.q < 0 && !r.table_cut && r.end != NodeEnd::Refused) {
+      // The node's children are the reports at ply + 1 since the last report at its ply or above (the
+      // hook sees nodes in post-order), the null move's child apart; consecutive reports of one position
+      // are one turn searched again (PVS's re-search), of which the last is taken - the first when the
+      // re-search was cut short, none when the node was cut short in that turn's search.
+      std::vector<std::size_t> kids;
+      for (std::size_t j = at; j-- > 0;) {
+        if (nodes[j].rep.ply <= r.ply) break;
+        if (nodes[j].rep.ply == r.ply + 1 && !nodes[j].rep.null_child) kids.push_back(j);
+      }
+      std::reverse(kids.begin(), kids.end());
+      std::uint64_t taken = 0;
+      std::uint64_t typed = 0;
+      for (std::size_t k = 0; k < kids.size();) {
+        std::size_t last = k;
+        while (last + 1 < kids.size() && nodes[kids[last + 1]].state.zobrist() == nodes[kids[k]].state.zobrist()) ++last;
+        const bool final_turn = last + 1 == kids.size();
+        std::optional<std::size_t> took = kids[last];
+        if (final_turn && r.research_cut) {
+          took = kids[k];
+        } else if (final_turn && r.end == NodeEnd::Aborted) {
+          took.reset();
+        }
+        if (took) {
+          ++taken;
+          if (nodes[*took].rep.result_depth < r.searched_depth - 1) ++typed;
+        }
+        k = last + 1;
+      }
+      if (r.searched > 0 && taken != r.searched) {
+        fail("its children's reports show " + std::to_string(taken) + " turns taken, the node " + std::to_string(r.searched));
+      }
+      if (r.searched > 0 && r.shallower_taken != typed) {
+        fail(std::to_string(r.shallower_taken) + " results typed as shallower, its children's reports show " + std::to_string(typed));
+      }
+    }
+    if (r.iir && r.end != NodeEnd::Refused && !r.table_cut) {
+      // An IIR node returns as_shallower of what it found, and stores what it found at the depth it searched.
+      if (res.proven && !fractal::proves_win(res) && !fractal::proves_loss(res)) fail("an IIR node returned a proven result that is no win or loss");
+      if (r.stored && r.stored->depth != fractal::kMaxPly) {
+        const std::optional<Value> v = fractal::value_from_table(r.stored->value, r.ply);
+        if (v && !(res == fractal::as_shallower(SearchResult{*v, r.stored->bound, r.stored->proven}))) {
+          fail("an IIR node's result is not as_shallower of what it stored");
+        }
       }
     }
     if (r.stored) {
@@ -264,12 +348,15 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     }
 
     // ---- the claims, held to the reference ----
-    if (r.ply < claims_from) continue;
+    if (r.ply < claims_from || (!q_claims && r.q >= 0)) continue;
     const bool entry_proven = r.stored && r.stored->proven;
     if (!res.proven && !entry_proven) continue;
-    // The reference's tree has proved too large for this search three times: the rest are counted.
-    if (tally.too_big >= 3) {
+    // The reference's tree has proved too large for three of this search's q-node claims: its later
+    // q-node claims are counted as passed over (the review's F2: a claim of the main search is always
+    // tried, each bounded by kHRefCap).
+    if (r.q >= 0 && tally.q_too_big >= 3) {
       ++tally.too_big;
+      ++tally.q_too_big;
       continue;
     }
     try {
@@ -277,6 +364,8 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       if (res.proven) {
         const std::string bad = claim_failure(res, reference_at(ref, n, r.result_depth));
         ++tally.claims;
+        if (r.q < 0) ++tally.main_claims;
+        if (r.ply == 0) ++tally.root_claims;
         if (!bad.empty()) fail("a false claim at the depth of its result: " + bad);
       }
       if (entry_proven) {
@@ -287,11 +376,14 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
           const SearchResult as_stored{*v, r.stored->bound, true};
           const std::string bad = claim_failure(as_stored, reference_at(ref, n, r.stored->depth));
           ++tally.stored_claims;
+          if (r.q < 0) ++tally.main_claims;
+          if (r.ply == 0) ++tally.root_claims;
           if (!bad.empty()) fail("a false stored claim at its depth " + std::to_string(r.stored->depth) + ": " + bad);
         }
       }
     } catch (const RefTooBig&) {
       ++tally.too_big;
+      if (r.q >= 0) ++tally.q_too_big;
     }
   }
   return tally;
@@ -339,6 +431,37 @@ const std::vector<Pos>& h_positions() {
     return out;
   }();
   return all;
+}
+
+// The positions the honesty sweep's default case searches at depth 2, where a device of the main search
+// can fire (the first review's F1): eleven of h_positions(), small enough at depth 2 for the reference,
+// with quiet cut-offs below the root.
+const std::vector<Pos>& deep_positions() {
+  static const std::vector<Pos> all = [] {
+    std::vector<Pos> out;
+    for (const char* name : {"Very Small, start", "Small, start", "Focused - Just Pawns, start", "Very Small, seed 501, turn 4", "Small, seed 505, turn 3",
+                             "Focused - Just Brawns, seed 511, turn 2", "tempting: no candidate", "mate in one", "tempting: mated candidates",
+                             "an optional board for each side", "a mate in one beside optional boards"}) {
+      for (const Pos& p : h_positions()) {
+        if (p.name == name) out.push_back(p);
+      }
+    }
+    return out;
+  }();
+  return all;
+}
+
+// The positions of the depth-three case: five of history's model's (model_positions() below). Left out:
+// "Small, seed 505, turn 3", whose claims cost the reference about 16 s a search, and "Focused - Just
+// Brawns, seed 511, turn 2", about 2 s, against under 0.4 s for each other; neither has a PV node below
+// the root with a finite window at depth 3. "Small, start" and "Focused - Just Pawns, start" have them.
+std::vector<Pos> depth_three_positions() {
+  std::vector<Pos> out;
+  for (std::size_t i = 0; i < 7; ++i) {
+    const std::string& name = deep_positions()[i].name;
+    if (name != "Small, seed 505, turn 3" && name != "Focused - Just Brawns, seed 511, turn 2") out.push_back(deep_positions()[i]);
+  }
+  return out;
 }
 
 // ---- a digest of a search, for "node for node" ---------------------------------------------------------
@@ -890,43 +1013,73 @@ TEST(heuristics_every_switch_off_is_the_quiescence_pieces_search_node_for_node) 
 namespace {
 
 // One configuration of the sweep: its name, the options it sets on h_options(turns, limit), whether it
-// runs in the default case or only in the long one (quiescence 4 costs the reference most), the
-// devices it switches on (each must fire: its counter above 0 summed over the positions), and the
-// least number of claims it must hold where every position is taken.
+// runs in the default case or only in the long one (quiescence 4 costs the reference most), the depth
+// the default case searches it to (1 over h_positions(); 2 over deep_positions(), where a device of the
+// main search can fire: the first review's F1), the devices it switches on (each must fire: its counter
+// above 0 summed over the positions), and the least numbers of claims it must hold where every position
+// is taken: claims of every kind, and claims of nodes of the main search (q < 0), counted apart.
 struct SweepConfig {
   const char* name;
   int turns;
   bool limit;
   bool long_only;
+  int depth;
   std::function<void(SearchOptions&)> set;
   std::vector<std::pair<const char*, std::function<std::uint64_t(const fractal::SearchCounters&)>>> fired;
   std::size_t least_claims;
+  std::size_t least_main_claims;
 };
 
+// Every switch on, every number far from its default (the design's section 10): the sweep's "all on" row.
+void all_on_far(SearchOptions& x) {
+  x.set_heuristics(true);
+  x.history_max = 1;
+  x.killer_moves = 1;
+  x.rfp_depth = fractal::kMaxPly;
+  x.rfp_margin = 0;
+  x.null_min_depth = 1;
+  x.null_base = 0;
+  x.iir_min_depth = 2;
+  x.lmr_min_depth = 3;
+  x.lmr_after = 1;
+  x.lmr_deep_depth = 3;
+  x.lmr_deep_after = 2;
+  x.lmr_r = 1;
+  x.lmr_deep_r = 1;
+  x.late_move_cap = {1, 1, 1, 1};
+  x.rank_after = 0;
+  x.rank_base = 0;
+}
+
 // Later commits add their rows here (each device on alone, and all on, with the numbers far from their
-// defaults: the design's section 10).
+// defaults: the design's section 10), each at a depth where its device can fire in the default case.
 std::vector<SweepConfig> sweep_configs() {
   std::vector<SweepConfig> out;
-  out.push_back({"every switch off, quiescence 2", 2, true, false, [](SearchOptions& x) { x.set_heuristics(false); }, {}, 2000});
-  out.push_back({"every switch off, quiescence 0, limit off", 0, false, false, [](SearchOptions& x) { x.set_heuristics(false); }, {}, 2000});
-  out.push_back({"every switch off, quiescence 4", 4, true, true, [](SearchOptions& x) { x.set_heuristics(false); }, {}, 2000});
-  // History on alone, at its default bound and far from it (1); it is updated only below the root, so
-  // these rows are the long case's (depth 2), and the default case holds them on a short list at depth 2
-  // (heuristics_history_every_node_held_at_depth_two).
+  const auto off = [](SearchOptions& x) { x.set_heuristics(false); };
+  // The floors on claims of the main search: at depth 1 its one node is the root.
+  out.push_back({"every switch off, quiescence 2", 2, true, false, 1, off, {}, 2000, 80});
+  out.push_back({"every switch off, quiescence 0, limit off", 0, false, false, 1, off, {}, 2000, 2000});
+  out.push_back({"every switch off, quiescence 4", 4, true, true, 1, off, {}, 2000, 80});
+  // History on alone, at its default bound and far from it (1); it is updated only below the root, so the
+  // default case searches these rows to depth 2.
   const auto quiet = [](const fractal::SearchCounters& c) { return c.quiet_cutoffs; };
-  out.push_back({"history on alone, quiescence 2", 2, true, true,
+  out.push_back({"history on alone, quiescence 2", 2, true, false, 2,
                  [](SearchOptions& x) {
                    x.set_heuristics(false);
                    x.history = true;
                  },
-                 {{"quiet_cutoffs", quiet}}, 2000});
-  out.push_back({"history on alone, history_max 1, quiescence 0, limit off", 0, false, true,
+                 {{"quiet_cutoffs", quiet}}, 1000, 100});
+  out.push_back({"history on alone, history_max 1, quiescence 0, limit off", 0, false, false, 2,
                  [](SearchOptions& x) {
                    x.set_heuristics(false);
                    x.history = true;
                    x.history_max = 1;
                  },
-                 {{"quiet_cutoffs", quiet}}, 2000});
+                 {{"quiet_cutoffs", quiet}}, 1000, 800});
+  // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
+  // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
+  out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
+                 {{"quiet_cutoffs", quiet}, {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }}}, 1000, 100});
   return out;
 }
 
@@ -934,12 +1087,18 @@ std::vector<SweepConfig> sweep_configs() {
 
 namespace {
 
-// The sweep over `sample` at depths up to `deepest`, every configuration of sweep_configs() (with
-// `long_case`, the long-only ones too).
-void honesty_sweep(const std::vector<Pos>& sample, int deepest, bool long_case) {
+// The sweep: in the default case every row not long_only, a row of depth 1 over h_positions() (a
+// sanitiser build's sample) at depth 1, a row of depth 2 over deep_positions() (every
+// kSanitiserNe4Stride-th in a sanitiser build: each element is two searches a row) at depths 1 and 2; in
+// the long case every row over every position of h_positions() at depths 1 and 2.
+void honesty_sweep(bool long_case) {
   std::size_t searches = 0;
+  const std::vector<Pos> shallow = long_case ? h_positions() : sampled(h_positions(), "the honesty sweep");
+  const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {}, kSanitiserNe4Stride);
   for (const SweepConfig& c : sweep_configs()) {
     if (c.long_only && !long_case) continue;
+    const int deepest = long_case ? 2 : c.depth;
+    const std::vector<Pos>& sample = deepest >= 2 ? deep : shallow;
     HTally all;
     fractal::SearchCounters summed;
     std::vector<std::uint64_t> fired(c.fired.size(), 0);
@@ -958,17 +1117,24 @@ void honesty_sweep(const std::vector<Pos>& sample, int deepest, bool long_case) 
       }
     }
     drop_qreferences();  // one configuration's memo at a time
-    std::printf("  %s: %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held to the reference, %zu passed over as too big; "
-                "%zu stores, %zu nodes evaluated at step 3, %zu first-turn cut-offs",
-                c.name, all.nodes, all.q_nodes, all.claims, all.stored_claims, all.too_big, all.stores, all.evaluated, all.first_turn_cutoffs);
+    std::printf("  %s (to depth %d, %zu positions): %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held to the reference (%zu of "
+                "the main search's nodes, %zu of the root's), %zu passed over as too big (%zu q-nodes'); %zu stores, %zu nodes evaluated at "
+                "step 3, %zu first-turn cut-offs, %zu results typed as shallower",
+                c.name, deepest, sample.size(), all.nodes, all.q_nodes, all.claims, all.stored_claims, all.main_claims, all.root_claims, all.too_big,
+                all.q_too_big, all.stores, all.evaluated, all.first_turn_cutoffs, all.shallower);
     for (std::size_t k = 0; k < c.fired.size(); ++k) std::printf("; %s %llu", c.fired[k].first, static_cast<unsigned long long>(fired[k]));
     std::printf("\n");
     for (std::size_t k = 0; k < c.fired.size(); ++k) {
       if (fired[k] == 0) t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": " + c.fired[k].first + " never fired");
     }
-    if (all.claims < (deepest >= 2 ? c.least_claims : floor_of(c.least_claims, c.least_claims / 10))) {
+    // The floors are of every position; a sanitiser build's sample holds a tenth of them.
+    if (all.claims < (long_case ? c.least_claims : floor_of(c.least_claims, c.least_claims / 10))) {
       t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": too few claims held (" + std::to_string(all.claims) + ")");
     }
+    if (all.main_claims < (long_case ? c.least_main_claims : floor_of(c.least_main_claims, c.least_main_claims / 10))) {
+      t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": too few claims of the main search held (" + std::to_string(all.main_claims) + ")");
+    }
+    CHECK(all.root_claims > 0);
     CHECK(all.stores > 0);
     CHECK(all.stored_claims > 0);
     // The counter of first-turn cut-offs is the nodes whose reports show one (it counts in every search;
@@ -989,13 +1155,64 @@ void honesty_sweep(const std::vector<Pos>& sample, int deepest, bool long_case) 
 }  // namespace
 
 TEST(heuristics_every_node_held_at_the_depth_of_its_result_and_of_its_stores) {
-  // Depth 1, the configurations of the default case (depth 2 and quiescence 4 in the long case
-  // below), a sanitiser build's sample.
-  honesty_sweep(sampled(h_positions(), "the honesty sweep"), 1, false);
+  // The rows of the default case, each to its depth: every switch off at depth 1 over the sweep's
+  // positions; each device's rows and every switch on at depth 2 over deep_positions() (a sanitiser
+  // build's samples).
+  honesty_sweep(false);
 }
 
 TEST(long_heuristics_every_node_held_at_the_depth_of_its_result_and_of_its_stores_to_depth_two) {
-  honesty_sweep(h_positions(), 2, true);
+  honesty_sweep(true);
+}
+
+// ==== Every switch on, at depth three (the design's section 10: "the defaults are run as well, at depth 3") ====
+
+// The depth-three case holds the claims of its main search's nodes to the reference from ply 2 (a q-node's
+// are held by the sweeps, by the thousand; a node nearer the root costs the reference a tree of depth 2
+// or 3 a claim).
+constexpr int kDepthThreeClaimsFrom = 2;
+
+TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
+  // Every switch on, with the numbers far from their defaults and at their defaults, quiescence 2, at
+  // depth 3 on five of the positions of history's model (a sanitiser build: every kSanitiserNe4Stride-th
+  // and the second and third, which reach PV nodes with a finite window, four; each element is two
+  // searches): every node held by check_h_nodes, and the claims of its main search's nodes
+  // from ply 2 to the reference.
+  // At depth 3 a PV node below the root has a window with no mate score (its parent's first turn gave
+  // it a finite edge), so step 3's rules are held where a depth-2 search cannot reach them.
+  HTally all;
+  std::uint64_t quiet_cutoffs = 0;
+  std::size_t searches = 0;
+  std::size_t pv_finite = 0;  // PV nodes below the root whose window holds no mate score
+  for (const Pos& p : sampled(depth_three_positions(), "every switch on at depth three", {1, 2}, kSanitiserNe4Stride)) {
+    for (const bool far : {true, false}) {
+      SearchOptions o = h_options(2, true);
+      if (far) {
+        all_on_far(o);
+      } else {
+        o.set_heuristics(true);
+      }
+      const std::string where = p.name + ", depth 3, every switch on, " + (far ? "the numbers far from their defaults" : "the defaults");
+      const Run run = run_search(net1(), p.state, 3, o);
+      check_outcome(run.out, p.state, where);
+      all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom, false));
+      quiet_cutoffs += run.out.counters.quiet_cutoffs;
+      for (const NodeLog& n : run.nodes) {
+        if (n.rep.q < 0 && n.rep.ply > 0 && n.rep.pv && !fractal::is_mate_score(n.rep.alpha) && !fractal::is_mate_score(n.rep.beta)) ++pv_finite;
+      }
+      ++searches;
+    }
+  }
+  drop_qreferences();
+  std::printf("  %zu searches with every switch on to depth 3: %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held (%zu of the main "
+              "search's nodes), %zu passed over; %zu nodes evaluated at step 3, %zu PV nodes below the root with no mate score in their "
+              "window; %llu quiet cut-offs\n",
+              searches, all.nodes, all.q_nodes, all.claims, all.stored_claims, all.main_claims, all.too_big, all.evaluated, pv_finite,
+              static_cast<unsigned long long>(quiet_cutoffs));
+  CHECK(all.main_claims > 0);
+  CHECK(all.evaluated > 0);
+  CHECK(pv_finite > 0);
+  CHECK(quiet_cutoffs > 0);
 }
 
 // ==== A table cut from a deeper entry (the design's section 6, "the depth a child's result is of") =============
@@ -1676,16 +1893,9 @@ void print_nm15_history(const char* what, const Nm15History& r) {
               r.q_roots_compared);
 }
 
-// The positions of NM15 (a)'s default case: model_positions() and four built ones, each at depth 2.
-std::vector<Pos> nm15_history_positions() {
-  std::vector<Pos> out = model_positions();
-  for (const char* name : {"mate in one", "tempting: mated candidates", "an optional board for each side", "a mate in one beside optional boards"}) {
-    for (const Pos& p : h_positions()) {
-      if (p.name == name) out.push_back(p);
-    }
-  }
-  return out;
-}
+// The positions of NM15 (a)'s default case: model_positions() and four built ones, each at depth 2 (the
+// honesty sweep's deep_positions()).
+std::vector<Pos> nm15_history_positions() { return deep_positions(); }
 
 }  // namespace
 
@@ -1707,37 +1917,6 @@ TEST(long_heuristics_nm15_a_history_on_and_off_on_every_position) {
   CHECK(r.compared >= 3 * 83);
   CHECK(r.quiet_cutoffs > 0);
   CHECK(r.q_roots_compared > 0);
-}
-
-TEST(heuristics_history_every_node_held_at_depth_two) {
-  // NM15 (b) for history on alone at depth 2, where it acts: the limit on with quiescence 2, and off
-  // with quiescence 0 and history_max 1 (far from its default); every node of every search held by
-  // check_h_nodes, quiet cut-offs reached. On the eleven positions of NM15 (a)'s default case; a
-  // sanitiser build takes every kSanitiserNe4Stride-th (each element is four searches).
-  HTally all;
-  std::uint64_t quiet_cutoffs = 0;
-  std::size_t searches = 0;
-  for (const Pos& p : sampled(nm15_history_positions(), "history at depth two", {}, kSanitiserNe4Stride)) {
-    for (const int depth : h_depths(p, 2)) {
-      for (const int most : {16384, 1}) {
-        SearchOptions o = most == 1 ? with_history(0, false, true) : with_history(2, true, true);
-        o.history_max = most;
-        const std::string where = p.name + ", depth " + std::to_string(depth) + ", history_max " + std::to_string(most);
-        const Run run = run_search(net1(), p.state, depth, o);
-        check_outcome(run.out, p.state, where);
-        all.add(check_h_nodes(run.nodes, 1, o, where));
-        quiet_cutoffs += run.out.counters.quiet_cutoffs;
-        ++searches;
-      }
-    }
-  }
-  drop_qreferences();
-  std::printf("  %zu searches with history on alone: %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held to the reference, %zu passed "
-              "over; %llu quiet cut-offs\n",
-              searches, all.nodes, all.q_nodes, all.claims, all.stored_claims, all.too_big, static_cast<unsigned long long>(quiet_cutoffs));
-  CHECK(quiet_cutoffs > 0);
-  CHECK(all.claims > 0);
-  CHECK(all.stored_claims > 0);
 }
 
 // ==== Each switch off: the search before it, node for node ===================================================
