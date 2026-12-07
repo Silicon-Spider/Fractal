@@ -422,7 +422,7 @@ std::optional<std::string> Engine::new_game() {
   if (dirty_) return std::nullopt;  // the next build makes an empty table
   searches_.front()->clear();       // the shared table, for every search, bound again
   for (auto& s : searches_) {
-    s->clear_heuristics();          // every thread's history (search.hpp)
+    s->clear_heuristics();          // every thread's history and killers (search.hpp)
     s->evaluator().clear();
   }
   return std::nullopt;

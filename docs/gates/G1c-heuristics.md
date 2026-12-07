@@ -247,31 +247,112 @@ The first rolling review read the machinery's commit (`f05be36`) through the len
 
 ## Killers
 
-To be written by its commit.
+**What it is** (§5.3 [NT4]): killer moves, "the last two quiet turns that caused a beta cut-off at this ply", a quiet move's rank above history's. The third commit of the piece (the design's section 9, item 3) builds them behind `SearchOptions::killers`, **off by default** until the piece's last commit turns all eight devices on together (the ninth delegate's decision). Builder 2 had written the killers' code and tests and not compiled them (`S/h4/b2/full/`, `killers-tests.cpp`); they were read against the design's section 3 and used, with the changes below.
+
+**As built** (the design's section 3; `include/fractal/search.hpp`, "KILLERS AND HISTORY"):
+
+- **The slots.** `KillerSlots`: per ply, `first` (the most recent) and `second`, each a `Killer` of up to `kMaxKillerMoves` (8) sub-moves held by value (`t5d::Move`) and a count. `record(turn, keep)` keeps the turn's first `keep` sub-moves in the turn's order (`killer_moves`, 4 by default, 1 to 8); a killer equal to the first (the same sub-moves held, in order) changes nothing, else the first becomes the second; an empty turn records nothing. `rank_of(m)`: 2 when `m` equals (Move's ==) a held sub-move of the first, 1 of the second, else 0.
+- **Where they are recorded:** exactly where history is updated (`Search::quiet_cutoff`): a quiet turn the generator yielded reached beta at a node of the main search; never by the replayed hint, a table cut, the detector's witness or a q-node. `quiet_cutoff` now runs when history or killers is on: history's update only with history on, the record only with killers on, at the node's ply.
+- **The quiet rank.** The main scorer's `QuietOrder` carries the node's ply's slots (with killers on) and a pointer to the node's report's `killer_hits`; a quiet move of the turn start's mover on a mandatory or optional board ranks 2 × history_max + 2 when it is a sub-move of the first killer, 2 × history_max + 1 of the second, else history_max + h (h 0 with history off), with L = 2 × history_max + 3 whenever either switch is on (so "killers off" is the history commit's search, node for node: the chain digest below). The scorer refuses an order that reads killers within one level. A q-node in check orders its evasions under the main scorer, so by its ply's killers too, and records none. The quiescence scorer reads neither.
+- **Life.** `run()` clears every ply's killers at its start (they are of one search's tree, a ruling of the design's; history is kept); `clear()` and `clear_heuristics()` clear them with history (the engine's new game on every thread: the one edit's comment names both).
+- **Reports and counters.** `NodeReport::killer_hits`, the options the node's scorer ranked as killer sub-moves, summed into `SearchCounters::killer_hits` on every return; `quiet_cut` is set where history is updated or a killer recorded.
+- **What threads share and what each keeps** (from the code): each `Search` owns its `HistoryTable` (`history_`) and its `std::vector<KillerSlots>` of kMaxPly + 1 plies (`killers_`); the engine builds one `Search` a thread (`Engine::build`) and gives every one the same `shared_ptr` to the transposition table, which is all they share. Nothing of this piece is shared: no thread reads or writes another's history or killers, and the order a helper searches in is its own. `threads_a_new_game_clears_every_threads_history_and_killers`, with history and killers set on through the engine's seam, shows helpers searching with them on: the helper, searching alone at depth 4, searched 929 nodes in its first go and 684 after the new game, as a new engine's helper did (694 before killers were built).
+- **What the engine gets:** killers are off for 5DUCI, every Lazy SMP thread, the bench and self-play until the last commit.
+
+**Changes to builder 2's unapplied version:** its default flips (killers and history on) were not made; the sweep's rows were written in the review commit's form (each with its depth and a floor on the main search's claims), and the depth-two case's killer arms became the default sweep's rows; the by-hand case reads Standard's start, since Small's has fewer than the ten quiet moves it takes; a chain-digest case was added; the bands case's check of the killer count was left out (how many times a scorer ranks an option is the generator's business; the model case holds the count against the reports).
+
+**The tests** (the design's section 10; `tests/test_search_heuristics.cpp`: 3 new default cases, 3 widened, 2 new rows of the default sweep and 1 of the long one). Every case sets the killers' switch itself.
+
+| Case | What it holds |
+| --- | --- |
+| `heuristics_killers_the_last_two_distinct_quiet_turns_each_its_first_killer_moves_sub_moves` | `KillerSlots` by hand on Standard's 20 quiet first moves: recorded; the same turn again changes nothing; a new one moves the first to the second; a turn of five sub-moves keeps its first four in its order, and one with the same four and another fifth is the same killer; `keep` 1 and 8; a sub-move held by both ranks as the first's; an empty turn records nothing; `clear()` |
+| `heuristics_killers_recorded_where_history_is_updated_at_their_ply_and_cleared_at_each_run` | One `Search` with killers on (history on and off; `killer_moves` 4, 1 and 8), quiescence 2, depth 3, over seven positions in turn (3 in a sanitiser build): its killers held to a model the hook keeps from the reports by the rule, at every node its own ply's (the only ones a node may change) and every ply's at each run's end (a generated quiet turn's cut-off at a node of the main search, recorded at its ply; emptied at each run's start); no q-node records one; a node whose scorer ranked a killer sub-move holds a quiet move equal to one of its own ply's killers; `SearchCounters::killer_hits` the reports' sum; `clear()` empties every ply's; a `Search` that ran other searches, not cleared, history off and no table, gives a new one's search (cleared at run); with killers off none is recorded or ranked. It recorded 106 to 110 killers a configuration and ranked 359 to 395 options as killer sub-moves (2,262 over the case's last part). `killer_moves` 1, 4 and 8 gave the same counts: every quiet turn that cut off in these positions has one sub-move (one playable board a side); the by-hand case holds what `keep` does with more |
+| `heuristics_history_and_killers_are_the_killers_commits_search_node_for_node` | The chain digest: history and killers set on, every other switch off, on `positions()`' 82 under quiescence 2 and 0 (6 in a sanitiser build), recorded from this commit (twice, the same 164 numbers); 683 killer sub-moves ranked. `heuristics_history_alone_is_the_history_commits_search_node_for_node` reproduces history's digests with killers off, and `heuristics_every_switch_off_is_the_quiescence_pieces_search_node_for_node` the quiescence piece's with every switch off |
+| `heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in_order` (widened) | Six arms a position (history, history and killers, killers alone; the root's role and below), killers made from the position's own quiet moves: every option in its band, a killer sub-move at 2 × H + 2 or + 1, every sum read back, the turns in order: 16,908 options, 2,208 of them killer sub-moves, 455 distinct quiet ranks, the four kinds of rank (2H + 2, 2H + 1, H and, at H = 1, 4) each met |
+| `heuristics_nm15_a_history_on_and_off_the_root_equals_the_reference` (widened) | NM15 (a) with killers and history both off, each on alone, both on, and both on in a `Search` whose history earlier searches filled: 85 roots equal to the reference, EXACT and proven (4 passed over), 226 killer sub-moves ranked, 493 q-roots not in check equal with history full and empty |
+| The honesty sweep's default case (widened) | Two rows at depth 2 over the eleven positions: killers on alone with `killer_moves` 1 (75 killer sub-moves ranked) and history with killers at `killer_moves` 8 and H = 1 (quiescence 0, the limit off); each must make a quiet cut-off and rank a killer sub-move, with its floors on claims. The every-switch-on row now has killers working in it. The long case gains history with killers at the defaults under quiescence 4 |
+| `selfplay_game_alone_equals_game_in_run_with_history_and_killers_on`, `threads_a_new_game_clears_every_threads_history_and_killers` | Unchanged; with killers built they hold them too (the selfplay case's records and end records equal, 2 of 3 games' records differing from every switch off; the threads case's helper 929 and 684 nodes) |
+
+**A game does not depend on the game before it with history and killers on** (the amendment's item B.4): the self-play case passes on this commit with both on through the tool's seams. Killers cannot carry from one game to the next whatever the engine does (every `run()` empties them); history can, and the case catches it (fault K07s of the History section).
+
+**Faults planted for killers** (each alone, Release, every default case of the suite run and the threads case for KL17, every file restored byte for byte), every one caught by a case that is not a pin:
+
+| Fault | What was planted | Caught by |
+| --- | --- | --- |
+| KL01 | Killers not cleared at `run()` | `heuristics_killers_recorded_where_history_is_updated_at_their_ply_and_cleared_at_each_run` |
+| KL02a | A killer read from another ply: the parent's (ply − 1, the opponent's) | the killers' model case, the honesty sweep (its killer rows never rank a killer sub-move), NM15 (a), the chain digest |
+| KL02b | A killer read from another ply: two below (ply + 2, the same side's) | the same four |
+| KL02c | A killer recorded at another ply (ply + 1) | the same four |
+| KL03 | A killer recorded at a q-node (a quiet evasion that cuts off) | the killers' model case ("the search's killers ... are not the model's"), the chain digest |
+| KL04 | A killer recorded by the replayed hint's cut-off | the same two |
+| KL05 | A killer recorded from a table cut (the entry's whole turn unpacked) | the killers' model case |
+| KL06 | The killers' switch left out of the tag | `heuristics_the_tag_holds_every_switch_and_every_number_by_name` |
+| KL07 | `killer_moves` left out of the tag | the tag case |
+| KL08 | **The default left on** (`killers = true`) | `heuristics_options_every_switch_off_and_every_number_its_default_and_range` (and the tag case, which reads the defaults back) |
+| KL09 | The first and second killers' ranks swapped | the bands case, the chain digest |
+| KL10 | A new killer equal to the first moves it to the second | the by-hand case, the chain digest |
+| KL11 | `killer_moves` ignored (every sub-move held) | the by-hand case |
+| KL12b | The switch not read (killers recorded and ranked with it off, history on) | `heuristics_history_alone_is_the_history_commits_search_node_for_node` |
+| KL13 | `quiet_cutoff` run only with history on (no killer recorded with history off) | the honesty sweep (killers alone never fired), the killers' model case |
+| KL14 | The reports' killer sub-moves not summed into the counter | the killers' model case, the honesty sweep, NM15 (a), the chain digest |
+| KL15 | `clear()` (and the new game) leaving the killers | the killers' model case ("clear() left a killer") |
+| KL16 | The quiescence scorer reading the killers and history (the role test dropped, the order given) | the honesty sweep (false claims at q-nodes: "lower 904 against 732"), the depth-three case, NM15 (a), both chain digests |
+| KL17 | The engine's new game leaving every helper's killers and history | `threads_a_new_game_clears_every_threads_history_and_killers` (the helper searched 640 nodes after the new game, a new engine's 684) |
+
+One fault was argued equivalent rather than caught: **KL12, killers ranked with their switch off** (history on): with the switch off nothing records a killer, and every `run()` empties them, so the slots it reads are empty and the search is the same; KL12b, the switch not read at all, is the fault that matters, and it is caught. The design's list for killers (not cleared at run; from another ply; at a q-node; from a table cut; a switch or a number left out of the tag; the default left on) is KL01 to KL08. KL05 and KL11 were first written so that they matched two places or did not build, and were planted again as above.
+
+**For the tenth commit** (faults only a tree with the defaults on can show; not planted here): the history commit's K20 and the machinery's C14, `plain()` leaving history (or any switch) on, and the same for killers; history's default left off and the killers' default left off (the inverses of K19 and KL08); and the threads, self-play and determinism cases run by the defaults instead of the seams (the ninth delegate's condition 12).
+
+**The search check with history and killers on.** `fractal-searchcheck --switches history,killers` on CI's parameters printed "findings: 0", checksum **12445899661269530605**; at 10,000 nodes "findings: 0", checksum **799350130823785506** (467 positions, 2,764,652 nodes, 392.2 s at load averages 10 to 26; Apple clang 15.0.0, Release). Figures, not pins.
+
+**Figures for scale** (the design's section 9, the amendment's item B.7: killers on against off, WITH HISTORY ON in both arms, every other switch off; the same method, positions and program as history's; nothing tuned; load averages 10 to 46, the machine shared):
+
+| | History and killers | History alone |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 14 | 14 |
+| Nodes to depth 4, the 14 complete in both | 77,117 | 73,621 |
+| Positions complete at depth 6 (of 24) | 12 | 12 |
+| Nodes to depth 6, the 12 complete in both | 539,125 | 596,858 |
+| Thread CPU seconds to depth 6 for them | 49.31 | 58.05 |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 80 | 80 |
+| **First-turn cut-off share at depth 4**, every position | **27,504 / 32,543 = 0.845** | **29,394 / 34,990 = 0.840** |
+| Quiet cut-offs at depth 4 (with more than `killer_moves` = 4 sub-moves) | 9,985 (0) | 11,314 (0) |
+| Killer sub-moves ranked at depth 4 | 29,934 | - |
+| Same root turn at depth 4, of the 14 complete in both | 13 | |
+| Mean absolute difference of exact root values at depth 4 (13 roots) | 0.0 | |
+| Proven wins or losses at depth 4 | 1 (the same position) | 1 |
+| `generators_built` | 1,015,431 | 1,041,944 |
+| `generators_stopped_by_nodes` | **444** | 366 |
+| `detector_calls` | 355 | 293 |
+| `detector_stopped_by_nodes` | **15** | 13 |
+
+(With every switch off, the history section's table gives the first-turn share at 31,628 / 38,032 = 0.832.) No cutting quiet turn had more than four sub-moves: the bench's positions with more than one playable board a side are the large ones the 200,000-node cap stops.
+
+**For Fergus: with killers on (history on in both arms), generators stopped by their node budget rise** (366 to 444) and so do detector calls (293 to 355) and detector calls stopped by their budget (13 to 15). The rise is three positions whose searches to depth 6 both arms leave at the 200,000-node cap, so they compare trees of one size, not one tree: Misc - Timeline Strategos (6 to 58 stopped generators, 0 to 43 detector calls, 0 to 2 of them stopped), Misc - Timeline Tactician (0 to 23, 0 to 19) and Misc - Timeline Formations (10 to 14); Standard - Turn Zero falls (1 to 0). Nothing was tuned and no default was decided by it. At depth 6 killers take 10% fewer nodes over the 12 positions complete in both (Focused - Just Pawns 12,716 for 19,872, Standard - Turn Zero 106,609 for 142,577; Focused - Just Brawns 11,801 for 10,822), and at depth 4 5% more (Misc - Timeline Strategos 39,990 for 35,875); one root turn of 14 differs at depth 4.
 
 ## Reverse futility
 
-To be written by its commit.
+To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
 
 ## Internal iterative reduction
 
-To be written by its commit.
+To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
 
 ## Late-move caps
 
-To be written by its commit.
+To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
 
 ## Late-move reductions
 
-To be written by its commit.
+To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
 
 ## Board-rank pruning
 
-To be written by its commit.
+To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
 
 ## The null move
 
-To be written by its commit.
+To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
 
 ## The suite under the sanitisers
 
@@ -341,6 +422,32 @@ The layout's case failed under address sanitising at first ("stack-use-after-sco
 | **The suite** | **96.14** | **1,241.2** | **232.86** | **3,002.7** |
 
 The honesty sweep grew by history's two rows and the every-switch-on row at depth 2, which the removed case "history at depth two" (4.64 and 12.58 user s) had partly held. The depth-three case was first run on six positions, three in the sample: it then cost 25.13 and 59.93 user s, almost all of it "Focused - Just Brawns, seed 511, turn 2", and its sample held no PV node with a finite window, a kind the case asserts; its positions were chosen again (five, four in the sample, both kinds held in it). In instructions the suite is within the guide on both paths (about two thirds and six sevenths of it); in seconds past it on the scalar path (232.9 against about 150).
+
+**Its cost, the killers commit** (the same build and method; load averages 17 to 126, the machine shared by other runs, so the seconds are larger than the instructions say):
+
+| Case | Widest path: user s | x 10^9 instructions | `FRACTAL_SIMD=scalar`: user s | x 10^9 instructions |
+| --- | ---: | ---: | ---: | ---: |
+| options | 0.19 | 1.7 | 0.22 | 1.7 |
+| the tag | 5.26 | 22.2 | 5.38 | 22.2 |
+| as_shallower and the take rule | 0.01 | 0.3 | 0.01 | 0.3 |
+| every switch off, node for node (6 of 82) | 1.73 | 14.2 | 2.58 | 23.5 |
+| the honesty sweep (6 of 83 at depth 1; 4 of 11 at depth 2, five rows) | 27.42 | 229.0 | 67.15 | 584.2 |
+| every switch on at depth three (4 of 5) | 4.77 | 41.1 | 14.45 | 127.5 |
+| a table cut from a deeper entry | 1.28 | 11.2 | 3.59 | 32.9 |
+| a cleared Search (24 comparisons) | 4.29 | 31.8 | 14.72 | 134.3 |
+| history's arithmetic | 0.58 | 4.9 | 0.47 | 4.9 |
+| history's index | 0.02 | 0.3 | 0.02 | 0.3 |
+| the layout's limit | 0.19 | 1.6 | 0.19 | 1.6 |
+| quiet ranks and bands (6 of 83, six arms) | 0.24 | 2.0 | 0.23 | 2.0 |
+| history's model | 26.33 | 220.9 | 65.79 | 562.5 |
+| NM15 (a) with killers and history (4 of 11, five arms) | 81.50 | 715.1 | 197.41 | 1,660.1 |
+| history alone, node for node (6 of 82) | 1.61 | 14.2 | 3.09 | 25.1 |
+| killers by hand | 0.01 | 0.2 | 0.01 | 0.3 |
+| the killers' model (3 of 7) | 5.55 | 42.7 | 19.28 | 158.2 |
+| history and killers, node for node (6 of 82) | 1.75 | 14.3 | 3.38 | 24.9 |
+| **The suite** | **162.73** | **1,367.7** | **397.97** | **3,366.5** |
+
+The killers' model case first compared every ply's killers at every node and took every position in a sanitiser build: 101.77 and 286.51 user s, 821.1 and 2,123.3 x 10^9 instructions, which put the suite past the guide (2,146 and 5,332 x 10^9). It now compares the node's own ply at each node and every ply at each run's end (a killer recorded at another ply is then caught at the run's end: KL02c, KL05), and its seven positions are a short list of seven searches an element, of which a sanitiser build takes every kSanitiserNe4Stride-th (3), the short-list rule; it was timed again alone (the line above). In instructions the suite is within the guide on both paths (seven tenths and a little under it); NM15 (a) is half of it. In seconds, at loads past 20, it is past the guide (162.7 against about 75 on the widest path, 398.0 against about 150 on the scalar one); its instructions are a better measure here, and the session's projection of CI's job should be made from them.
 
 ## Faults planted
 
@@ -435,9 +542,18 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 - The long cases (`--long long_heuristics_`, Release): both passed, 918 searches in the sweep's long case (six rows to depth 2 over the 83 positions: the every-switch-off row with quiescence 2 held 1,060 claims of the main search's nodes, 272 of the roots', where the three-strikes rule had passed most of them over) and NM15 (a) with history on every position (321 roots equal to the reference, 46 passed over), 498.9 user s and 241 MB at most, load averages 7 to 14.
 - The search check: the four lines and `--switches history` (974511772856051999; 13870111675222487268 at 10,000 nodes) as for history, "findings: 0" each; `check_bench` and `check_selfplay --short` "as pinned".
 
+**The killers commit:**
+
+- `t5d-tests`: "total 366 0 3", "inventory: 29 suites as recorded (t5d-tests.tsv)".
+- Fractal's suites: "total 464 0 0 (464 selected, 2038.5 s)" at load averages 17 to 37, the inventory recorded on purpose by its own command for the three cases added: "24 suites, 464 passed, 0 skipped" (the heuristics suite's 18 default cases). The two thread inventories, recorded by CI's two lines with `--write-inventory`: "24 suites, 147 passed, 317 skipped" and "24 suites, 214 passed, 250 skipped" (the heuristics suite's row in each). The split check: "24 suites and 464 cases of fractal-tests.tsv, each in exactly one half or named as left out (464 cases held)". (The killers' model case was made cheaper after that run, for the sanitisers, with no case added or removed; it and every fault that it catches were run and planted again on the committed form.)
+- `check_provenance` "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing"; `check_docs` "0 problem(s)"; `copy_check` "225 files of this repository", "0 match(es) to settle, 3 waived"; `check_search_calls` "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", "OK"; `shadow_check` "shadow warnings: 0" (search.hpp, search.cpp, engine.cpp, the suite). The workflow file and `tools/inventory/bench-signature.txt` are `f05be36`'s.
+- The long cases (`--long long_heuristics_`, Release): both passed: the sweep's long case 1,377 searches (nine rows to depth 2 over the 83 positions, history and killers under quiescence 4 among them), NM15 (a) with killers and history on every position (535 roots equal to the reference, 46 passed over, 450 killer sub-moves ranked); 1,195.0 user s and 206 MB at most, load averages 9 to 35.
+- The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults), "findings: 0" and "checksum as expected" each; `--switches history,killers` 12445899661269530605, and 799350130823785506 at 10,000 nodes, "findings: 0" each (figures).
+- `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
+
 ## Pins
 
-**No pin moved** in the helper's commit, the machinery's or history's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
+**No pin moved** in the helper's commit, the machinery's, history's, the review's or the killers', and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
 
 **Figures, not pins.** What history alone gave when it was on by default (the bench's signature 3054941862574728927; the default line 974511772856051999; the refused slice 6440511451888719879, 29 verdicts, 10 at the cap, 1 undecided) is in the History section, "With history on by default: figures, not pins". `tools/inventory/bench-signature.txt` and `.github/workflows/ci.yml` were restored from `f05be36` by `git checkout`, not typed. The driver's pins and the quiescence piece's pins take `set_heuristics(false)` (each the earlier piece's search, as the quiescence piece set `quiescence_turns = 0` at the driver's pins); none of their numbers changed.
 

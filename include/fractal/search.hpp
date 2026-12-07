@@ -131,8 +131,8 @@
 // equals (Move's ==) a held sub-move of the node's ply's first killer; else 2 x history_max + 1
 // when it equals one of the second killer's; else history_max + h, h its history value (0 with
 // history off), in -history_max .. history_max. A move on an optional board ranks the same way.
-// (Killers are built by the commit after history's: until then L is 2 x history_max + 3 with history
-// on, the killer ranks reserved, and no move takes them.)
+// (L is 2 x history_max + 3 whenever either is on, so that with killers off the search is history's
+// alone, and with history off every quiet move that is no killer's ranks history_max.)
 //  - HISTORY: one table a Search (so one a thread; nothing is shared), int16_t cells by the
 //    mover's colour, the moving piece's kind AS IT STOOD (before any promotion), the destination
 //    square on its destination board, and whether the move leaves its board (Move::jump()). At a
@@ -145,8 +145,12 @@
 //    the detector's witness and every q-node update nothing. A turn is QUIET when none of its
 //    sub-moves captures or promotes, read from its moves.
 //  - KILLERS: per ply, the last two distinct quiet turns that reached beta at that ply, recorded
-//    exactly where history is updated, each held as its first killer_moves sub-moves in the turn's
-//    order; a new one equal to the first changes nothing, else the first becomes the second.
+//    exactly where history is updated (a generated quiet turn's cut-off at a node of the main search;
+//    never by the replayed hint, a table cut, the witness or a q-node), each held as its first
+//    killer_moves sub-moves in the turn's order (t5d::Move by value); a new one equal to the first
+//    (the same sub-moves held) changes nothing, else the first becomes the second. One array of
+//    kMaxPly + 1 plies a Search, so one a thread; nothing is shared. The node's scorer reads its own
+//    ply's killers; a q-node in check reads its ply's too, and records none.
 //  - LIFE: run() clears the killers (they are of one search's tree); history is kept across runs
 //    and iterations of one Search, as the table is. clear() empties both (and the table, when
 //    there is one), and clear_heuristics() both alone (the engine's new game: every thread's).
@@ -699,12 +703,44 @@ class HistoryTable {
   std::array<std::int16_t, kCells> cells_{};
 };
 
-/// What the main scorer ranks quiet moves by (header comment, "Killers and history"): L, and history's
-/// table and bound (null: history off, every quiet move h = 0).
+/// The most sub-moves a killer keeps (SearchOptions::killer_moves' bound: the array's).
+inline constexpr int kMaxKillerMoves = 8;
+
+/// One ply's KILLERS (header comment, "Killers and history"): the last two distinct quiet turns that
+/// reached beta at that ply, each held as its first `keep` sub-moves.
+struct KillerSlots {
+  struct Killer {
+    std::array<t5d::Move, kMaxKillerMoves> moves{};
+    int held = 0;  // the sub-moves held; 0: no killer
+
+    /// Whether `m` equals (Move's ==) one of the sub-moves held.
+    bool holds(const t5d::Move& m) const noexcept;
+    /// The same sub-moves held, in the same order.
+    friend bool operator==(const Killer& a, const Killer& b) noexcept;
+  };
+  Killer first;   // the most recent
+  Killer second;
+
+  /// Records the quiet turn `turn` that reached beta, as its first `keep` (1 .. kMaxKillerMoves)
+  /// sub-moves in its order: equal to the first killer, nothing changes; else the first becomes the
+  /// second and the turn the first. An empty turn records nothing.
+  void record(std::span<const t5d::Move> turn, int keep) noexcept;
+  /// 2 when `m` equals a held sub-move of the first killer, else 1 for the second's, else 0.
+  int rank_of(const t5d::Move& m) const noexcept;
+  void clear() noexcept { *this = KillerSlots{}; }
+
+  friend bool operator==(const KillerSlots&, const KillerSlots&) noexcept = default;
+};
+
+/// What the main scorer ranks quiet moves by (header comment, "Killers and history"): L, history's
+/// table and bound (null: history off, every quiet move h = 0), the node's ply's killers (null:
+/// killers off), and a counter of the options it scores as killer sub-moves (may be null).
 struct QuietOrder {
   int levels = kQuietLevels;
   int history_max = 1;
   const HistoryTable* history = nullptr;
+  const KillerSlots* killers = nullptr;
+  std::uint64_t* killer_hits = nullptr;
 };
 /// The most sub-moves a hint holds (6, the table's "up to three sub-moves").
 inline constexpr int kMaxHintMoves = 3;
@@ -987,9 +1023,6 @@ struct SearchOptions {
     rank_pruning = on;
   }
 };
-
-/// The most sub-moves a killer keeps (SearchOptions::killer_moves' bound).
-inline constexpr int kMaxKillerMoves = 8;
 
 /// One number's range (SearchOptions, the heuristics' numbers): `least` to `most`, both
 /// accepted.
@@ -1283,11 +1316,13 @@ struct NodeReport {
   /// The children whose results the take rule typed by as_shallower: those it took whose result
   /// depth was less than the depth it searched them for ("The depth a claim is of").
   std::uint64_t shallower_taken = 0;
-  /// History (header comment, "Killers and history"): the quiet turn the generator yielded that
-  /// reached beta here, when it updated history (empty otherwise), and the quiet turns searched here
-  /// before it, which history's update lowered.
+  /// Killers and history (header comment, "Killers and history"): the quiet turn the generator
+  /// yielded that reached beta here, when it updated history or recorded a killer (empty otherwise);
+  /// the quiet turns searched here before it, which history's update lowered (only with history
+  /// on); and the options this node's scorer scored as killer sub-moves.
   std::vector<t5d::Move> quiet_cut;
   std::vector<std::vector<t5d::Move>> quiet_before;
+  std::uint64_t killer_hits = 0;
 };
 
 /// The points at which a test may make a generator fail (SearchSeams::on_generator).
@@ -1413,15 +1448,18 @@ class Search {
   /// bound"). A caller that limits a search's depth clamps to it and never computes it itself.
   int max_depth() const noexcept { return kMaxPly - options_.quiescence_turns; }
 
-  /// Empties this search's history (clear_heuristics()), then the table, if it has one. A shared
-  /// table is bound again to this search: it is emptied for every search that shares it.
+  /// Empties this search's history and killers (clear_heuristics()), then the table, if it has
+  /// one. A shared table is bound again to this search: it is emptied for every search that
+  /// shares it.
   void clear();
-  /// Empties this search's history alone (header comment, "Killers and history"): the engine's new
-  /// game calls it on every thread's search, whose table one clear() empties.
+  /// Empties this search's history and killers alone (header comment, "Killers and history"): the
+  /// engine's new game calls it on every thread's search, whose table one clear() empties.
   void clear_heuristics() noexcept;
-  /// History's table as it stands (for the tests). Read it while run() is not running, or from its
+  /// History's table, and the killers of `ply` (0 .. kMaxPly; throws std::out_of_range for
+  /// another), as they stand (for the tests). Read them while run() is not running, or from its
   /// own hooks.
   const HistoryTable& history() const noexcept { return history_; }
+  const KillerSlots& killers(int ply) const;
 
   /// Replaces the node limit for later runs (the engine sets it for each `go`); none, no
   /// limit. A Search is used by one thread: this is never called while run() is running. The
@@ -1492,11 +1530,12 @@ class Search {
   void store(const t5d::GameState& s, int ply, int depth, const SearchResult& r, const Turn* best, NodeReport& rep,
              std::optional<Value> static_eval = std::nullopt);
   void check_options() const;
-  // What the main scorer ranks quiet moves by; none with killers and history both off.
-  std::optional<QuietOrder> quiet_order() const noexcept;
-  // History after a quiet turn `cut` the generator yielded reached beta at a node that searched at
-  // `depth`, the quiet turns searched there before it in `before`.
-  void quiet_cutoff(int depth, const Turn& cut, const std::vector<Turn>& before, const t5d::GameState& s, NodeReport& rep);
+  // What the main scorer of a node at `ply` ranks quiet moves by; none with killers and history
+  // both off. `hits` counts the options it scores as killer sub-moves.
+  std::optional<QuietOrder> quiet_order(int ply, std::uint64_t* hits) const noexcept;
+  // History and the killers after a quiet turn `cut` the generator yielded reached beta at a node at
+  // `ply` that searched at `depth`, the quiet turns searched there before it in `before`.
+  void quiet_cutoff(int ply, int depth, const Turn& cut, const std::vector<Turn>& before, const t5d::GameState& s, NodeReport& rep);
 
   const Net& net_;
   SearchOptions options_;
@@ -1517,8 +1556,10 @@ class Search {
   // claim is of"): written as the callee's last act on every return, read by its caller at once.
   int result_depth_ = 0;
   std::shared_ptr<TranspositionTable> table_;
-  // History (header comment, "Killers and history"): this search's own, never shared.
+  // Killers and history (header comment, "Killers and history"): this search's own, never shared;
+  // one KillerSlots a ply, 0 .. kMaxPly.
   HistoryTable history_;
+  std::vector<KillerSlots> killers_ = std::vector<KillerSlots>(static_cast<std::size_t>(kMaxPly) + 1);
   bool shared_ = false;
   std::uint64_t net_identity_ = 0;    // computed for a shared table only
 };

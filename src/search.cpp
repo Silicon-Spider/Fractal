@@ -418,7 +418,7 @@ bool capture_qualifies(const Move& m, const OrderingValues& ordering, const Defe
   return victim >= attacker || !defended.defended(capture_victim(m));
 }
 
-// ---- history (5.3) ---------------------------------------------------------------------------
+// ---- killers and history (5.3) ---------------------------------------------------------------
 
 std::size_t HistoryTable::index(t5d::Colour mover, const Move& m) noexcept {
   // By the mover's colour, the moving piece's kind as it stood (a promoting move's piece is its
@@ -451,6 +451,38 @@ void HistoryTable::update(t5d::Colour mover, const Move& m, int delta, int histo
   cells_[i] = static_cast<std::int16_t>(updated(cells_[i], delta, history_max));
 }
 
+bool KillerSlots::Killer::holds(const Move& m) const noexcept {
+  for (int i = 0; i < held; ++i) {
+    if (moves[static_cast<std::size_t>(i)] == m) return true;
+  }
+  return false;
+}
+
+bool operator==(const KillerSlots::Killer& a, const KillerSlots::Killer& b) noexcept {
+  if (a.held != b.held) return false;
+  for (int i = 0; i < a.held; ++i) {
+    if (!(a.moves[static_cast<std::size_t>(i)] == b.moves[static_cast<std::size_t>(i)])) return false;
+  }
+  return true;
+}
+
+void KillerSlots::record(std::span<const Move> turn, int keep) noexcept {
+  // The turn's first `keep` sub-moves, in its order; the same as the first killer: nothing changes.
+  Killer k;
+  const std::size_t most = std::min<std::size_t>(turn.size(), static_cast<std::size_t>(std::clamp(keep, 1, kMaxKillerMoves)));
+  for (std::size_t i = 0; i < most; ++i) k.moves[i] = turn[i];
+  k.held = static_cast<int>(most);
+  if (k.held == 0 || k == first) return;
+  second = first;
+  first = k;
+}
+
+int KillerSlots::rank_of(const Move& m) const noexcept {
+  if (first.holds(m)) return 2;
+  if (second.holds(m)) return 1;
+  return 0;
+}
+
 // ---- the scorers ----------------------------------------------------------------------------
 
 namespace {
@@ -479,13 +511,13 @@ OptionScorer::OptionScorer(const GameState& turn_start, const OrderingValues& or
   if (hint_.size() > static_cast<std::size_t>(kMaxHintMoves)) {
     throw std::invalid_argument("option scorer: a hint holds at most " + std::to_string(kMaxHintMoves) + " moves");
   }
-  // An order's levels are 1 or 2 x history_max + 3, and 2 x history_max + 3 whenever it reads history:
-  // a rank past L - 1 would leave its band, and a sum would no longer read back.
+  // An order's levels are 1 or 2 x history_max + 3, and 2 x history_max + 3 whenever it reads history or
+  // killers: a rank past L - 1 would leave its band, and a sum would no longer read back.
   if (order_ && order_->levels != kQuietLevels && (order_->history_max < 1 || order_->levels != quiet_levels(true, order_->history_max))) {
     throw std::invalid_argument("option scorer: the quiet levels are neither 1 nor 2 x history_max + 3");
   }
-  if (order_ && order_->history != nullptr && order_->levels == kQuietLevels) {
-    throw std::invalid_argument("option scorer: history ranked within one quiet level");
+  if (order_ && (order_->history != nullptr || order_->killers != nullptr) && order_->levels == kQuietLevels) {
+    throw std::invalid_argument("option scorer: history or killers ranked within one quiet level");
   }
   layout_ = BandLayout::make(static_cast<int>(turn_start.playable_timelines().size()), order_ ? order_->levels : kQuietLevels);
 }
@@ -563,6 +595,13 @@ int OptionScorer::quiet_rank(const Move& m) const noexcept {
   // depends on no history.
   if (role_ == ScoreRole::Quiescence || !order_ || order_->levels == kQuietLevels) return 0;
   const int most = order_->history_max;
+  if (order_->killers != nullptr) {
+    const int k = order_->killers->rank_of(m);
+    if (k > 0) {
+      if (order_->killer_hits != nullptr) ++*order_->killer_hits;
+      return 2 * most + k;  // the first killer 2 x history_max + 2, the second + 1
+    }
+  }
   const int h = order_->history != nullptr ? order_->history->value(state_.to_move(), m) : 0;
   return most + h;
 }
@@ -782,39 +821,52 @@ bool Search::must_stop() const {
 }
 
 void Search::clear() {
-  // History first, so that a search with no table is cleared too.
+  // History and the killers first, so that a search with no table is cleared too.
   clear_heuristics();
   if (!table_) return;
   table_->clear();
   if (shared_) table_->bind(tag());
 }
 
-void Search::clear_heuristics() noexcept { history_.clear(); }
+void Search::clear_heuristics() noexcept {
+  history_.clear();
+  for (KillerSlots& k : killers_) k.clear();
+}
 
-std::optional<QuietOrder> Search::quiet_order() const noexcept {
-  // The killers' switch reserves their ranks (L) from this commit on; nothing reads it yet.
+const KillerSlots& Search::killers(int ply) const {
+  if (ply < 0 || ply > kMaxPly) throw std::out_of_range("search: no killers of ply " + std::to_string(ply));
+  return killers_[static_cast<std::size_t>(ply)];
+}
+
+std::optional<QuietOrder> Search::quiet_order(int ply, std::uint64_t* hits) const noexcept {
   if (!options_.history && !options_.killers) return std::nullopt;
   QuietOrder q;
   q.levels = quiet_levels(true, options_.history_max);
   q.history_max = options_.history_max;
   if (options_.history) q.history = &history_;
+  if (options_.killers && ply >= 0 && ply <= kMaxPly) q.killers = &killers_[static_cast<std::size_t>(ply)];
+  q.killer_hits = hits;
   return q;
 }
 
-void Search::quiet_cutoff(int depth, const Turn& cut, const std::vector<Turn>& before, const GameState& s, NodeReport& rep) {
-  if (!options_.history) return;
+void Search::quiet_cutoff(int ply, int depth, const Turn& cut, const std::vector<Turn>& before, const GameState& s, NodeReport& rep) {
+  if (!options_.history && !options_.killers) return;
   ++counters_.quiet_cutoffs;
   if (cut.size() > static_cast<std::size_t>(options_.killer_moves)) ++counters_.quiet_cutoffs_over_killer_size;
   rep.quiet_cut = cut;
-  // b = min(d x d, history_max): the cutting turn's sub-moves up, then every quiet turn's before it down.
-  const int most = options_.history_max;
-  const int b = static_cast<int>(std::min<std::int64_t>(std::int64_t{depth} * depth, most));
-  const t5d::Colour mover = s.to_move();
-  for (const Move& m : cut) history_.update(mover, m, b, most);
-  for (const Turn& t : before) {
-    for (const Move& m : t) history_.update(mover, m, -b, most);
+  if (options_.history) {
+    // b = min(d x d, history_max): the cutting turn's sub-moves up, then every quiet turn's before it down.
+    const int most = options_.history_max;
+    const int b = static_cast<int>(std::min<std::int64_t>(std::int64_t{depth} * depth, most));
+    const t5d::Colour mover = s.to_move();
+    for (const Move& m : cut) history_.update(mover, m, b, most);
+    for (const Turn& t : before) {
+      for (const Move& m : t) history_.update(mover, m, -b, most);
+    }
+    rep.quiet_before = before;
   }
-  rep.quiet_before = before;
+  // The killers of the node's ply (the same cut-offs as history's, and only those).
+  if (options_.killers && ply >= 0 && ply <= kMaxPly) killers_[static_cast<std::size_t>(ply)].record(cut, options_.killer_moves);
 }
 
 bool flag_covers_check(const GameState& s, RelationScope scope) noexcept {
@@ -959,6 +1011,8 @@ SearchOutcome Search::run(const GameState& root, int depth) {
   root_witness_.reset();
   root_hint_.reset();
   root_record_.reset();
+  // The killers are of one search's tree (header comment, "Killers and history"); history is kept.
+  for (KillerSlots& k : killers_) k.clear();
   // A new generation of the table, unless the search was told that its table's owner starts
   // it (SearchOptions::new_generation): the generation is one plain byte, and no thread may
   // write it while another uses the table (tt.hpp).
@@ -1107,6 +1161,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   const auto done = [&](const SearchResult& r) {
     if (ply == 0) root_best_ = rep.best;
     if (typed != nullptr) rep.shallower_taken = typed->shallower;
+    counters_.killer_hits += rep.killer_hits;
     if (seams_.on_node) {
       rep.result = r;
       seams_.on_node(rep);
@@ -1288,7 +1343,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   }
 
   // ---- the generator, under the budget rule (5.4) -------------------------------------
-  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order());
+  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order(ply, &rep.killer_hits));
   std::unique_ptr<t5d::TurnGenerator> gen;
   std::uint64_t id = 0;
   const auto failed = [&]() {
@@ -1423,8 +1478,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       end = NodeEnd::Cutoff;
       ++counters_.cutoffs;
       if (searched == 1) ++counters_.first_turn_cutoffs;
-      // A quiet turn the generator yielded reached beta: history (5.3).
-      if (quiet_turn(t->moves)) quiet_cutoff(depth, t->moves, quiet_searched, s, rep);
+      // A quiet turn the generator yielded reached beta: history and the killers (5.3).
+      if (quiet_turn(t->moves)) quiet_cutoff(ply, depth, t->moves, quiet_searched, s, rep);
       break;
     }
     if (options_.history && quiet_turn(t->moves)) quiet_searched.push_back(t->moves);
@@ -1619,6 +1674,7 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
   const Tally* typed = nullptr;  // the node's tally once it has one (NodeReport::shallower_taken)
   const auto done = [&](const SearchResult& r) {
     if (typed != nullptr) rep.shallower_taken = typed->shallower;
+    counters_.killer_hits += rep.killer_hits;
     if (seams_.on_node) {
       rep.result = r;
       seams_.on_node(rep);
@@ -1893,9 +1949,9 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
   } else {
     // 7. In check: no stand pat; the evasions, over the full set, under the main scorer.
     ++counters_.q_in_check;
-    // The main scorer, so its evasions follow history (header comment, "Killers and history");
-    // nothing at a q-node updates it.
-    const OptionScorer scorer(s, ordering_, ScoreRole::Below, {}, quiet_order());
+    // The main scorer, so its evasions follow killers and history (header comment, "Killers and
+    // history"); nothing at a q-node updates them.
+    const OptionScorer scorer(s, ordering_, ScoreRole::Below, {}, quiet_order(ply, &rep.killer_hits));
     if (!scorer.fits()) {
       ++counters_.layouts_unfit;
       end = NodeEnd::Unfit;
