@@ -14,12 +14,12 @@ test_protocol.cpp	38	0
 test_relations.cpp	18	0
 test_search_base.cpp	27	0
 test_search_driver.cpp	37	0
-test_search_heuristics.cpp	7	0
+test_search_heuristics.cpp	15	0
 test_search_quiescence.cpp	33	0
-test_selfplay.cpp	28	0
+test_selfplay.cpp	29	0
 test_small_words.cpp	1	0
 test_symmetry.cpp	14	0
-test_threads.cpp	15	0
+test_threads.cpp	16	0
 test_timeman.cpp	9	0
 test_tt.cpp	15	0
 test_turn_state.cpp	2	0

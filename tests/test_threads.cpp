@@ -46,6 +46,14 @@
 //     under them counts every node but the root as a q-node (a node of depth 0 is the q-root); and
 //     gos of depth 1 with 2 and 4 threads search q-nodes, counted from the end record's per-thread
 //     nodes by that identity.
+// 16. A new game clears every thread's history and killers (G1c-heuristics, the engine's one edit):
+//     with 2 threads and history and killers on (set by the engine's test seam search_options, not
+//     by a default: every switch of the heuristics is off by default), the helper searches ALONE - a fake
+//     clock holds the main thread at its first poll after the helper was started until the helper
+//     has ended - so that each go's records, the helper's count among them, are a function of the
+//     table, which the new game empties, and of each search's history and killers. After gos on
+//     two positions, the one searched next among them, and a new game, a go gives the records a
+//     new engine's first go gives.
 //
 // Cases 10 to 13 hold what a helper did, and whether a helper gets to search, or to poll, before
 // the main thread ends the go is thread timing's choice (a helper that starts after the run has
@@ -57,6 +65,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -733,4 +743,105 @@ TEST(threads_quiescence_q_nodes_on_gos_of_two_and_four_threads) {
   std::printf("  %d gos of depth 1 with 2 and 4 threads on 4 positions, quiescence %d on every thread: %llu q-nodes searched, %llu of "
               "them on the %d helpers that searched\n",
               gos, turns, static_cast<unsigned long long>(go_q_nodes), static_cast<unsigned long long>(helper_q_nodes), helpers_searched);
+}
+
+TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
+  const Watchdog dog("threads_a_new_game_clears_every_threads_history_and_killers");
+  // The gate: the main thread waits, at a clock read made after its helper was started (the
+  // engine's count of threads started), until that helper's search has ended (its end seam), so
+  // that the helper searches alone; every wait is bounded.
+  struct Gate {
+    std::mutex m;
+    std::condition_variable cv;
+    std::thread::id main;
+    std::uint64_t started_before = 0;
+    bool helper_ended = false;
+    bool timed_out = false;
+    Engine* engine = nullptr;
+  };
+  const auto make = [](Gate& g) {
+    fractal::EngineSeams seams;
+    seams.on_thread = [&g](int index) {
+      if (index != 0) return;
+      std::lock_guard<std::mutex> l(g.m);
+      g.main = std::this_thread::get_id();
+      g.started_before = g.engine->threads_started();
+      g.helper_ended = false;
+    };
+    // History and killers on for every thread's Search (the seam: their switches are off by default).
+    seams.search_options = [](fractal::SearchOptions& o) {
+      o.history = true;
+      o.killers = true;
+    };
+    seams.on_thread_end = [&g](int index) {
+      if (index == 0) return;
+      {
+        std::lock_guard<std::mutex> l(g.m);
+        g.helper_ended = true;
+      }
+      g.cv.notify_all();
+    };
+    seams.clock_us = [&g]() -> std::int64_t {
+      std::unique_lock<std::mutex> l(g.m);
+      if (std::this_thread::get_id() == g.main && g.engine->threads_started() > g.started_before && !g.helper_ended) {
+        if (!g.cv.wait_for(l, std::chrono::seconds(120), [&g]() { return g.helper_ended; })) g.timed_out = true;
+      }
+      return 0;  // the hard limit never passes
+    };
+    return seams;
+  };
+  // A go: depth 4 under a movetime the fake clock never reaches (so that the clock is read).
+  GoLimits limits;
+  limits.depth = 4;
+  limits.movetime = 1000000;
+  const auto records = [&limits](Engine& e, const char* variant, std::uint64_t& helper_nodes) {
+    REQUIRE(!e.set_position(position_of(variant)));
+    Collector c;
+    REQUIRE_EQ(run_go(e, c, limits), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.thread_nodes.size(), std::size_t{2});
+    helper_nodes = r.thread_nodes[1];
+    // Every count of the end record and the main thread's info records (the time is the fake
+    // clock's, always 0).
+    std::string text = transcript(c);
+    for (const std::uint64_t n : r.thread_nodes) text += " " + std::to_string(n);
+    return text;
+  };
+  Gate g_used;
+  Engine used(make(g_used));
+  g_used.engine = &used;
+  setup(used, 2);
+  CHECK(used.search_options().history);  // every thread's Search: history and killers on (the seam)
+  CHECK(used.search_options().killers);
+  std::uint64_t helper = 0;
+  (void)records(used, "Very Small", helper);
+  const std::uint64_t first_helper = helper;
+  (void)records(used, "Focused - Just Pawns", helper);  // the position searched after the new game: its history tells most
+  REQUIRE(!used.new_game());
+  std::uint64_t after_helper = 0;
+  const std::string after = records(used, "Focused - Just Pawns", after_helper);
+  Gate g_fresh;
+  Engine fresh(make(g_fresh));
+  g_fresh.engine = &fresh;
+  setup(fresh, 2);
+  std::uint64_t fresh_helper = 0;
+  const std::string clean = records(fresh, "Focused - Just Pawns", fresh_helper);
+  CHECK(!g_used.timed_out);
+  CHECK(!g_fresh.timed_out);
+  CHECK(first_helper > 0);
+  CHECK(after_helper > 0);  // the helper searched, with history on
+  CHECK_EQ(after_helper, fresh_helper);
+  CHECK(after == clean);
+  // The helper searched alone, so its go is reproduced: the same go again on a new engine.
+  Gate g_again;
+  Engine again(make(g_again));
+  g_again.engine = &again;
+  setup(again, 2);
+  std::uint64_t again_helper = 0;
+  CHECK(records(again, "Focused - Just Pawns", again_helper) == clean);
+  CHECK(!g_again.timed_out);
+  std::printf("  2 threads, the helper searching alone at depth 4 with history and killers on (%llu, %llu and %llu helper nodes): after two gos and a new "
+              "game, the records equal a new engine's\n",
+              static_cast<unsigned long long>(first_helper), static_cast<unsigned long long>(after_helper),
+              static_cast<unsigned long long>(fresh_helper));
 }

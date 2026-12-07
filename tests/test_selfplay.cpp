@@ -19,7 +19,9 @@
 //  3. A game's stream is independent of every other game's: the 1,000 seeds are distinct, and 32
 //     games' starts drawn in one order equal the same drawn in the other order.
 //  4. Game g alone equals game g in a run: three games in two orders and each alone in a fresh
-//     engine give the same records (whatever the engine keeps between games is cleared).
+//     engine give the same records (whatever the engine keeps between games is cleared); and again
+//     with history and killers on through the engine's search-options seam (G1c-heuristics), the
+//     records differing from the same games with every switch off.
 //  5. The cap's two arms and its order: with small caps as settings, a game ends at T or at B
 //     before the engine is asked again (as many searches as engine turns), turns first when both
 //     hold; B counted over every board of every timeline.
@@ -430,6 +432,100 @@ TEST(selfplay_game_alone_equals_game_in_run) {
   std::printf("  games 7, 23, 39 (Very Small, 20 nodes) alone, forward, backward and game 7 again after them: %d of 7 records "
               "equal to the game alone\n",
               equal);
+}
+
+TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
+  const Watchdog dog("selfplay_game_alone_equals_game_in_run_with_history_and_killers_on");
+  // Case 4 again with history and killers ON, set through the tool's seams (the engine's search-options
+  // seam: every switch of the heuristics is off by default until the heuristics piece's last commit),
+  // so that what a game leaves in a Search's history and killers is what the engine's new game must
+  // clear (G1c-heuristics; the fifth delegate's condition 7). Games 7, 23 and 39 of Very Small at 400
+  // nodes (at 40 no record differed from the same game with every switch off), each alone in a new
+  // engine, in two orders through one engine, and game 7 again after them. A game is compared by its
+  // record AND by every search's end record (its result, depth, line and every counter, through the
+  // tool's end-record seam): a history carried into the next game changes the searches' counters even
+  // where it leaves the turns chosen as they were.
+  struct Watch {
+    std::string* into = nullptr;
+    std::uint64_t quiet_cutoffs = 0;
+  };
+  const auto seams_of = [](Watch& w, bool heuristics) {
+    sp::Seams seams;
+    if (heuristics) {
+      seams.engine.search_options = [](fractal::SearchOptions& o) {
+        o.history = true;
+        o.killers = true;
+      };
+    }
+    seams.end_record = [&w](std::uint64_t, fractal::EndRecord& end) {
+      if (w.into == nullptr) return;
+      std::string text = std::to_string(end.result.value) + " " + fractal::bound_name(end.result.bound) + " " + std::to_string(end.depth) + " " +
+                         std::to_string(end.nodes) + " " + std::to_string(end.line.size());
+      for (const auto& [name, value] : fractal::named_counters(end.counters)) text += " " + std::to_string(value);
+      *w.into += text + ";";
+      w.quiet_cutoffs += end.counters.quiet_cutoffs;
+    };
+    return seams;
+  };
+  // Game g played by `p`, which `w` watches: its record, then a line "searches:" and its searches' end records.
+  const auto trace = [](sp::Player& p, Watch& w, std::uint64_t g) {
+    std::string searches;
+    w.into = &searches;
+    const std::string record = p.play(g).record;
+    w.into = nullptr;
+    return record + "\nsearches: " + searches;
+  };
+  sp::Settings st = small_settings();
+  st.nodes = 400;
+  const std::vector<std::uint64_t> games = {7, 23, 39};
+  std::vector<std::string> alone;
+  std::vector<std::string> alone_records;
+  std::vector<std::string> off_records;
+  Watch w_alone;
+  Watch w_off;
+  for (const std::uint64_t g : games) {
+    sp::Player p(st, setups(), seams_of(w_alone, true));
+    alone.push_back(trace(p, w_alone, g));
+    alone_records.push_back(alone.back().substr(0, alone.back().find("\nsearches: ")));
+    sp::Player q(st, setups(), seams_of(w_off, false));
+    const std::string off = trace(q, w_off, g);
+    off_records.push_back(off.substr(0, off.find("\nsearches: ")));
+  }
+  Watch w_forward;
+  Watch w_backward;
+  sp::Player forward(st, setups(), seams_of(w_forward, true));
+  sp::Player backward(st, setups(), seams_of(w_backward, true));
+  CHECK(forward.engine().search_options().history);
+  CHECK(forward.engine().search_options().killers);
+  int equal = 0;
+  for (std::size_t i = 0; i < games.size(); ++i) {
+    const std::string r = trace(forward, w_forward, games[i]);
+    CHECK_EQ(r, alone[i]);
+    if (r == alone[i]) ++equal;
+  }
+  for (std::size_t i = games.size(); i-- > 0;) {
+    const std::string r = trace(backward, w_backward, games[i]);
+    CHECK_EQ(r, alone[i]);
+    if (r == alone[i]) ++equal;
+  }
+  const std::string again = trace(forward, w_forward, 7);
+  CHECK_EQ(again, alone[0]);
+  if (again == alone[0]) ++equal;
+  CHECK_EQ(equal, 7);
+  // Not vacuous: history and killers changed the games (a record differs from the same game played with
+  // every switch off), and history was updated (quiet cut-offs counted by the searches); with every
+  // switch off it never is.
+  int differ = 0;
+  for (std::size_t i = 0; i < games.size(); ++i) {
+    if (alone_records[i] != off_records[i]) ++differ;
+  }
+  CHECK(differ > 0);
+  CHECK(w_alone.quiet_cutoffs > 0);
+  CHECK_EQ(w_off.quiet_cutoffs, std::uint64_t{0});
+  std::printf("  games 7, 23, 39 (Very Small, %llu nodes) with history and killers on, alone, forward, backward and game 7 again after "
+              "them: %d of 7 records and every search's end record equal to the game alone (%llu quiet cut-offs alone); %d of 3 games' "
+              "records differ from the same game with every switch off\n",
+              static_cast<unsigned long long>(st.nodes), equal, static_cast<unsigned long long>(w_alone.quiet_cutoffs), differ);
 }
 
 TEST(selfplay_cap_arms_and_order) {

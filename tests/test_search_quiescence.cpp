@@ -2930,6 +2930,7 @@ TEST(quiescence_pins_value_bound_line_nodes_q_nodes_and_depth_at_depth_two) {
     REQUIRE(p != nullptr);
     SearchOptions o;
     o.eval_cache = 256;
+    o.set_heuristics(false);  // the quiescence piece's pins: its search, without the heuristics (G1c's fourth piece)
     Search search(net1(), o);
     const SearchOutcome out = search.run(p->state, 2);
     const std::string line = line_text(out.line, p->state.multiverse().even());

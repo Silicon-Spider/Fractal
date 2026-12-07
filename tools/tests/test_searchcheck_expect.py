@@ -1,6 +1,9 @@
 """Tests of fractal-searchcheck's --expect (tools/bench/fractal_searchcheck.cpp): a checksum equal
 to the run's passes, one that differs prints both numbers and exits 1, and a malformed value is
-refused (exit 2). Also the depth bound: a --depth above the search's greatest depth is refused.
+refused (exit 2). Also the depth bound: a --depth above the search's greatest depth is refused; and
+--switches: the named switches of the heuristics set on, after --heuristics off and --driver plain,
+every other switch left as they left it, and a list with an unknown, repeated or empty name refused
+(exit 2).
 
 New code, written for Fractal. It runs the BUILT tool, found at $FRACTAL_SEARCHCHECK or else
 build/engine/fractal-searchcheck under the repository's root, on a record written here (two
@@ -74,6 +77,39 @@ class Expect(unittest.TestCase):
         r = subprocess.run([str(TOOL), "--records", self.dir.name, "--depth", "255", "--nodes", "50", "--quiescence", "0"],
                            capture_output=True, text=True, timeout=600)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+    def heuristics_line(self, r: subprocess.CompletedProcess) -> str:
+        lines = [line for line in r.stdout.splitlines() if line.startswith("heuristics ")]
+        self.assertEqual(len(lines), 1, r.stdout)
+        return lines[0]
+
+    def test_switches_set_the_named_switches_on(self):
+        r = self.run_tool("--heuristics", "off", "--switches", "history,killers")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("findings: 0", r.stdout)
+        self.assertEqual(self.heuristics_line(r),
+                         "heuristics off, on by --switches history,killers: history on, killers on, reverse futility off, null move off, "
+                         "iir off, late-move caps off, lmr off, rank pruning off")
+        r = self.run_tool("--driver", "plain", "--switches", "lmr")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.heuristics_line(r),
+                         "heuristics the search's own, on by --switches lmr: history off, killers off, reverse futility off, null move off, "
+                         "iir off, late-move caps off, lmr on, rank pruning off")
+        # Without the flag the line names none.
+        self.assertEqual(self.heuristics_line(self.run_tool("--heuristics", "off")),
+                         "heuristics off: history off, killers off, reverse futility off, null move off, iir off, late-move caps off, "
+                         "lmr off, rank pruning off")
+
+    def test_switches_with_a_name_that_is_no_switch_refused(self):
+        for bad, why in (("histroy", "no switch of the heuristics is called histroy"), ("history,history", "history named twice"),
+                         ("", "an empty name"), ("history,", "an empty name"), (",killers", "an empty name"),
+                         ("History", "no switch of the heuristics is called History")):
+            with self.subTest(value=bad):
+                r = self.run_tool("--switches", bad)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn(why, r.stderr)
+                self.assertNotIn("checksum over", r.stdout)
 
 
 if __name__ == "__main__":

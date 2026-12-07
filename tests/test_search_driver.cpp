@@ -1818,6 +1818,7 @@ TEST(driver_pins_value_line_nodes_and_depth_at_depth_three) {
     SearchOptions o;
     o.eval_cache = 256;
     o.quiescence_turns = 0;  // the driver's pins, without quiescence (driver_options)
+    o.set_heuristics(false);  // ... and without the heuristics (G1c's fourth piece), which test_search_heuristics.cpp holds
     Search search(net1(), o);
     const SearchOutcome out = search.run(p->state, 3);
     const std::string line = line_text(out.line, p->state.multiverse().even());
