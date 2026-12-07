@@ -82,7 +82,7 @@ jobs:
         # Each of the two jobs leaves out the other's suites. Named here: the suites both leave
         # out on purpose (docs/gates/G1c-driver.md, ruling 37). Any other suite that neither
         # runs, or that both run, fails this step.
-        run: $PY tools/check_inventory_split.py --whole tools/inventory/fractal-tests.tsv --half tools/inventory/fractal-tests-thread-threads.tsv --half tools/inventory/fractal-tests-thread-rest.tsv --neither test_search_driver.cpp --neither test_tt.cpp --neither test_search_quiescence.cpp --neither test_mates_in_one.cpp
+        run: $PY tools/check_inventory_split.py --whole tools/inventory/fractal-tests.tsv --half tools/inventory/fractal-tests-thread-threads.tsv --half tools/inventory/fractal-tests-thread-rest.tsv --neither test_search_driver.cpp --neither test_tt.cpp --neither test_search_quiescence.cpp --neither test_mates_in_one.cpp --neither test_search_heuristics.cpp
       - name: The search calls neither per-move exact legality nor the unbudgeted verdicts (spec 6.3, NF13)
         run: |
           $PY tools/check_search_calls.py
@@ -94,12 +94,16 @@ jobs:
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
       - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search), the first piece's search (plain)
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain --expect 10077710911993804378
-      - name: The same, the full driver without quiescence (table, hint, PVS, deepening to depth 2)
-        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --quiescence 0 --expect 1885327506247645378
-      - name: The same, the default search (quiescence of two turns)
-        # Each of the three lines holds its checksum with --expect: the same number on every job,
-        # or the search depends on the target (NE4). A number moves only with the search, and is
-        # written here again on purpose, with the reason in the gate report.
+      - name: The same, the full driver without quiescence (table, hint, PVS, deepening to depth 2), every heuristic off
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --quiescence 0 --heuristics off --expect 1885327506247645378
+      - name: The same, quiescence of two turns, every heuristic off (the quiescence piece's search)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --heuristics off --expect 15845254965699778106
+      - name: The same, the default search (quiescence of two turns, the heuristics' defaults)
+        # Each of the four lines holds its checksum with --expect: the same number on every job,
+        # or the search depends on the target (NE4). The first three never move: --driver plain
+        # and --heuristics off are earlier pieces' searches. The last moves with each heuristic
+        # turned on by default, and is written here again on purpose, with the reason in the gate
+        # report (docs/gates/G1c-heuristics.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
@@ -218,12 +222,16 @@ jobs:
           build/engine/fractal-legality --records build/t0db --ceilings --passes 1 --no-pin
       - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search), the first piece's search (plain)
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain --expect 10077710911993804378
-      - name: The same, the full driver without quiescence (table, hint, PVS, deepening to depth 2)
-        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --quiescence 0 --expect 1885327506247645378
-      - name: The same, the default search (quiescence of two turns)
-        # Each of the three lines holds its checksum with --expect: the same number on every job,
-        # or the search depends on the target (NE4). A number moves only with the search, and is
-        # written here again on purpose, with the reason in the gate report.
+      - name: The same, the full driver without quiescence (table, hint, PVS, deepening to depth 2), every heuristic off
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --quiescence 0 --heuristics off --expect 1885327506247645378
+      - name: The same, quiescence of two turns, every heuristic off (the quiescence piece's search)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --heuristics off --expect 15845254965699778106
+      - name: The same, the default search (quiescence of two turns, the heuristics' defaults)
+        # Each of the four lines holds its checksum with --expect: the same number on every job,
+        # or the search depends on the target (NE4). The first three never move: --driver plain
+        # and --heuristics off are earlier pieces' searches. The last moves with each heuristic
+        # turned on by default, and is written here again on purpose, with the reason in the gate
+        # report (docs/gates/G1c-heuristics.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
@@ -319,12 +327,16 @@ jobs:
           build/engine/fractal-relhist --records build/t0db --check-source
       - name: The search held to the rules engine on every 50th t0database turn start (depth 2, 1,000 nodes a search), the first piece's search (plain)
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain --expect 10077710911993804378
-      - name: The same, the full driver without quiescence (table, hint, PVS, deepening to depth 2)
-        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --quiescence 0 --expect 1885327506247645378
-      - name: The same, the default search (quiescence of two turns)
-        # Each of the three lines holds its checksum with --expect: the same number on every job,
-        # or the search depends on the target (NE4). A number moves only with the search, and is
-        # written here again on purpose, with the reason in the gate report.
+      - name: The same, the full driver without quiescence (table, hint, PVS, deepening to depth 2), every heuristic off
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --quiescence 0 --heuristics off --expect 1885327506247645378
+      - name: The same, quiescence of two turns, every heuristic off (the quiescence piece's search)
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --heuristics off --expect 15845254965699778106
+      - name: The same, the default search (quiescence of two turns, the heuristics' defaults)
+        # Each of the four lines holds its checksum with --expect: the same number on every job,
+        # or the search depends on the target (NE4). The first three never move: --driver plain
+        # and --heuristics off are earlier pieces' searches. The last moves with each heuristic
+        # turned on by default, and is written here again on purpose, with the reason in the gate
+        # report (docs/gates/G1c-heuristics.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
@@ -373,9 +385,10 @@ jobs:
     # left out of either pass and no case is thinned for the split.
     #
     # In a sanitiser build the sweeps of the search suites added from quiescence on take a fixed
-    # sample of their lists (by index, through one helper, with every kind of node a case exists
-    # for still asserted), and every other build takes them whole: two delegates' decisions of
-    # 5 and 6 December 2026 (docs/gates/G1c-quiescence.md, "The suite under the sanitisers").
+    # sample of their lists (by index, through one helper, tests/sanitiser_sample.hpp, with every
+    # kind of node a case exists for still asserted), and every other build takes them whole: two
+    # delegates' decisions of 5 and 6 December 2026 (docs/gates/G1c-quiescence.md and
+    # G1c-heuristics.md, "The suite under the sanitisers").
     # The step after the build prints the sample in force. No case that ran under these
     # sanitisers before those suites is thinned.
     #
@@ -479,12 +492,12 @@ jobs:
     #
     # The pass is two jobs that divide Fractal's suite by suite (docs/gates/G1c-driver.md,
     # ruling 44, a delegate's decision of 6 December 2026: a sanitiser job whose projection
-    # passes its mark is divided in two by suite, once, with nothing left out). The division is
-    # made ahead of the suite of the search's pruning heuristics: under these sanitisers on the
-    # scalar path that suite costs about as much as every other suite together, and the second
-    # of the two jobs is where it will run. Until it arrives the second job runs only
-    # tests/test_inline_vector.cpp, one of the cheapest of the suites, so that the job and
-    # its inventory exist and are held before the suite they are for.
+    # passes its mark is divided in two by suite, once, with nothing left out). The division was
+    # made ahead of the suite of the search's pruning heuristics, tests/test_search_heuristics.cpp:
+    # under these sanitisers on the scalar path that suite costs about as much as every other
+    # suite together, and the second of the two jobs is where it runs. With it runs
+    # tests/test_inline_vector.cpp, one of the cheapest of the suites, which held the job and
+    # its inventory in a run of their own before the suite they are for arrived.
     #
     # Each of the two jobs names the other's suites with tools/run_tests.py --skip-suite and is
     # held to an inventory of its own (tools/inventory/fractal-tests-scalar-first.tsv and
@@ -537,7 +550,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           FRACTAL_SIMD: scalar
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_inline_vector.cpp --inventory tools/inventory/fractal-tests-scalar-first.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_inline_vector.cpp --skip-suite test_search_heuristics.cpp --inventory tools/inventory/fractal-tests-scalar-first.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -553,7 +566,8 @@ jobs:
   sanitise-address-undefined-scalar-second:
     # The second of the two jobs of the scalar-path pass (the header of the job above says how
     # the pass is divided and held): the same build, options, time limit and reports step, and
-    # the suites the job above leaves out: tests/test_inline_vector.cpp.
+    # the suites the job above leaves out: tests/test_inline_vector.cpp and
+    # tests/test_search_heuristics.cpp.
     name: linux sanitisers (clang, address + undefined, scalar path, second half)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -633,11 +647,12 @@ jobs:
     # exactly one of the two jobs, but for the suites named there as left out of both.
     #
     # Left out of both: the single-thread search suites added after the base of the search,
-    # tests/test_search_driver.cpp, tests/test_tt.cpp and tests/test_search_quiescence.cpp
-    # (docs/gates/G1c-driver.md, ruling 37, a delegate's decision of 5 December 2026; the third
-    # by that ruling's rule, docs/gates/G1c-quiescence.md), and the suite of the search check's
-    # mates in one, tests/test_mates_in_one.cpp, whose cases run that search on one thread (by
-    # the same rule, docs/gates/G1c-mates.md, ruling 6). They start no thread, so this sanitiser has no
+    # tests/test_search_driver.cpp, tests/test_tt.cpp, tests/test_search_quiescence.cpp and
+    # tests/test_search_heuristics.cpp (docs/gates/G1c-driver.md, ruling 37, a delegate's decision
+    # of 5 December 2026; the last two by that ruling's rule, docs/gates/G1c-quiescence.md and
+    # G1c-heuristics.md), and the suite of the search check's mates in one,
+    # tests/test_mates_in_one.cpp, whose cases run that search on one thread (by the same rule,
+    # docs/gates/G1c-mates.md, ruling 6). They start no thread, so this sanitiser has no
     # race to find in them, and they run under address and undefined behaviour on both kernel
     # paths in the three jobs above. A suite that starts a thread is never left out of both, the
     # Lazy SMP suite above all (NM17): the check's step names the suites that are, and no other
@@ -684,7 +699,7 @@ jobs:
         run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's suites that start threads, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -736,7 +751,7 @@ jobs:
         run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's other suites but the single-thread search suites added after the base, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_engine.cpp --skip-suite test_inline_vector.cpp --skip-suite test_legality.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_selfplay.cpp --skip-suite test_threads.cpp --inventory tools/inventory/fractal-tests-thread-rest.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_engine.cpp --skip-suite test_inline_vector.cpp --skip-suite test_legality.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_selfplay.cpp --skip-suite test_threads.cpp --inventory tools/inventory/fractal-tests-thread-rest.tsv
       - name: Sanitiser reports
         if: always()
         run: |

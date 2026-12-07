@@ -79,9 +79,10 @@
 //
 // WHO MAY SHARE A TABLE (6, NA2). A proven claim that is not a mate depends on the net and on
 // the options that shape the full-width tree, its evaluation and its horizon: the net, the
-// candidate limit, the generator's and the detector's budgets, the relation scope, and
-// quiescence's turns, capture cap, evasion cap and exchange test (TableTag lists them; the
-// node limit, the windows and the cache shape no value and are not in it). A table carries a TAG: the
+// candidate limit, the generator's and the detector's budgets, the relation scope,
+// quiescence's turns, capture cap, evasion cap and exchange test, and every switch and number of
+// the heuristics (TableTag lists them, the heuristics' in TableTag::HeuristicsTag; the node
+// limit, the windows and the cache shape no value and are not in it). A table carries a TAG: the
 // first search given the table binds it, and a table bound to another tag refuses the bind
 // (std::invalid_argument). clear() drops the entries and the tag, and is REQUIRED before a
 // table serves another net or other value-shaping options. A search that makes its own table
@@ -200,9 +201,47 @@ enum class StoreResult : std::uint8_t {
 /// budgets of the generator and the detector, how often the root asks its detector again (it
 /// changes what a root stores), the evaluator's relation scope, and the four options of
 /// quiescence (the turns, the capture cap and the exchange test define the horizon's value;
-/// the evasion cap decides where a q-node skips, as the candidate limit does). The search
-/// fills it from its own net and options.
+/// the evasion cap decides where a q-node skips, as the candidate limit does), and every switch
+/// and number of the heuristics (HeuristicsTag: they decide where a node skips, reduces, cuts
+/// without searching or orders its turns, and so which claims it stores). The search fills it
+/// from its own net and options.
 struct TableTag {
+  /// The heuristics' switches and numbers (search.hpp, SearchOptions, "The heuristics"), each by
+  /// its own name: no digest.
+  struct HeuristicsTag {
+    bool history = false;
+    bool killers = false;
+    bool reverse_futility = false;
+    bool null_move = false;
+    bool iir = false;
+    bool late_move_caps = false;
+    bool lmr = false;
+    bool rank_pruning = false;
+    std::int32_t history_max = 0;
+    std::int32_t killer_moves = 0;
+    std::int32_t rfp_depth = 0;
+    std::int32_t rfp_margin = 0;
+    std::int32_t null_min_depth = 0;
+    std::int32_t null_base = 0;
+    std::int32_t null_divisor = 0;
+    std::int32_t null_min_pieces = 0;
+    std::int32_t iir_min_depth = 0;
+    std::array<std::int32_t, 4> late_move_cap{};
+    std::int32_t late_move_cap_pv_factor = 0;
+    std::int32_t rank_after = 0;
+    std::int32_t rank_base = 0;
+    std::int32_t rank_min_moves = 0;
+    std::int32_t lmr_min_depth = 0;
+    std::int32_t lmr_after = 0;
+    std::int32_t lmr_deep_depth = 0;
+    std::int32_t lmr_deep_after = 0;
+    std::int32_t lmr_r = 0;
+    std::int32_t lmr_deep_r = 0;
+    std::int32_t lmr_pv_less = 0;
+
+    friend bool operator==(const HeuristicsTag&, const HeuristicsTag&) noexcept = default;
+  };
+
   std::uint64_t net = 0;  // net_identity
   bool candidate_limit = true;
   std::uint64_t generator_nodes = 0;
@@ -215,6 +254,7 @@ struct TableTag {
   std::int32_t quiescence_captures = 0;
   std::int32_t quiescence_evasions = 0;
   bool exchange_test = true;
+  HeuristicsTag heuristics;
 
   friend bool operator==(const TableTag&, const TableTag&) noexcept = default;
 };
