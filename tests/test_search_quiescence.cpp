@@ -121,6 +121,7 @@
 #include "fractal/search.hpp"
 #include "fractal/tt.hpp"
 #include "relation_games.hpp"
+#include "sanitiser_sample.hpp"
 #include "search_reference.hpp"
 #include "t5d/move.hpp"
 #include "t5d/movegen.hpp"
@@ -339,122 +340,6 @@ std::optional<Move> find_move(const MoveList& moves, const char* from, const cha
   return std::nullopt;
 }
 
-// ---- the sample under a sanitiser ------------------------------------------------------------------
-//
-// Two delegates' decisions, for Fergus to confirm (docs/gates/G1c-quiescence.md, "The suite under the
-// sanitisers", ruling 41). In a build under CMake's FRACTAL_SANITIZE (address, undefined or thread:
-// CMakeLists.txt defines FRACTAL_SANITIZED there) the sweeps of this suite take a sample, and every
-// other build takes everything:
-//  - the sweeps over the long lists of positions take every kSanitiserStride-th position from the
-//    first, and the positions named by index beside the call;
-//  - the determinism sweep takes all six of its positions and both unlimited searches of each in
-//    every build, and in a sanitiser build every kSanitiserLimitStride-th of the node limits the other
-//    builds take, from the first;
-//  - NE4 (the case on every kernel path) takes every kSanitiserNe4Stride-th of its ten positions,
-//    from the first, each under its four settings on every path.
-// Every case of the suite runs in every build; only these sweeps thin, and only through sampled(), so
-// that a search for its name lists them all. What the sample keeps:
-//  - every assertion that a kind of node was reached (a mated q-node, a check spared, a cap reached, a
-//    proven root claim under a node limit and the like) holds in every build, the sample's included: a
-//    position the stride would miss a kind on is added to the sample by its index, with that kind
-//    named in a comment beside it;
-//  - a floor on the sample's size is floor_of(the Release figure, the sample's): the Release figure
-//    wherever everything is taken, and a stated number for the sample, measured and set a little below
-//    what the sample gives;
-//  - each thinned sweep prints "n of m positions (a sanitiser build)" or "n of m node limits (a
-//    sanitiser build)", and the extras it took.
-// THE FULL SAMPLE: in a sanitiser build the environment variable FRACTAL_FULL_SAMPLE=1 makes every
-// sweep take every position and every node limit, and hold the Release floors ("m of m ... (a
-// sanitiser build, the full sample)"). It can only enlarge the sample. It is read inside the #if below
-// and nowhere else, so a build without FRACTAL_SANITIZED never reads it; such a build takes everything,
-// and a sweep that thinned there would fail its case (sampled). The suite's own case
-// quiescence_the_sanitiser_sample_by_index_stride_and_extras holds sample_indices() to hand-written
-// indices in every build, prints the three constants and the build's kind in one line, and holds this
-// file to naming the definition, and reading the environment, only in this block.
-#if defined(FRACTAL_SANITIZED)
-constexpr bool kSanitiserBuild = true;
-bool full_sample_asked() {
-  const char* v = std::getenv("FRACTAL_FULL_SAMPLE");
-  return v != nullptr && std::strcmp(v, "1") == 0;
-}
-#else
-constexpr bool kSanitiserBuild = false;
-#endif
-// The sample's size. The seventh delegate's condition 9 gives three settings for the last two (one node
-// limit in 4, 6 or 8; NE4's positions 0, 2, 4, 6, 8, or 0, 3, 6, 9, or 0, 4, 8): this is setting 2, the
-// first whose pre-estimate put the scalar-path job at or under 2,400 s (docs/gates/G1c-quiescence.md).
-constexpr std::size_t kSanitiserStride = 16;      // the long lists of positions
-constexpr std::size_t kSanitiserLimitStride = 6;  // the determinism sweep's node limits
-constexpr std::size_t kSanitiserNe4Stride = 3;    // NE4's ten positions
-
-// Whether this run's sweeps take everything: always in a build without FRACTAL_SANITIZED; in a
-// sanitiser build, only under FRACTAL_FULL_SAMPLE=1.
-bool every_position() {
-#if defined(FRACTAL_SANITIZED)
-  static const bool full = full_sample_asked();
-  return full;
-#else
-  return true;
-#endif
-}
-
-// The indices of a list of `length` a sweep takes, in increasing order, each once: every one when
-// `full`; else every `stride`-th from the first (0, stride, 2 x stride, ...) and the `extras`. Pure.
-// Throws std::invalid_argument for a stride of 0, and for extras out of the list or not in strictly
-// increasing order.
-std::vector<std::size_t> sample_indices(std::size_t length, std::size_t stride, std::span<const std::size_t> extras, bool full) {
-  if (stride == 0) throw std::invalid_argument("sample_indices: a stride of 0");
-  for (std::size_t k = 0; k < extras.size(); ++k) {
-    if (extras[k] >= length) throw std::invalid_argument("sample_indices: an extra index past the list's end");
-    if (k > 0 && extras[k] <= extras[k - 1]) throw std::invalid_argument("sample_indices: extras not in strictly increasing order");
-  }
-  std::vector<std::size_t> out;
-  for (std::size_t i = 0; i < length; ++i) {
-    if (full || i % stride == 0 || std::find(extras.begin(), extras.end(), i) != extras.end()) out.push_back(i);
-  }
-  return out;
-}
-
-// A floor on what a sweep counted: `every` where everything is taken, `sample` where a sample is.
-std::size_t floor_of(std::size_t every, std::size_t sample) { return every_position() ? every : sample; }
-
-// The elements of `all` a sweep takes in this build at `stride` (sample_indices, above), printed in a
-// sanitiser build as "n of m <unit>". The extras are validated in every build and take part only in a
-// sanitiser build's sample. A build without the definition that thins fails the case.
-template <class T, class Name>
-std::vector<T> sampled_by(const std::vector<T>& all, std::size_t stride, const char* what, const char* unit, std::initializer_list<std::size_t> extras,
-                          Name name_of) {
-  const std::span<const std::size_t> extra_list(extras.begin(), extras.size());
-  const std::vector<std::size_t> picked = sample_indices(all.size(), stride, extra_list, every_position());
-  std::vector<T> out;
-  for (const std::size_t i : picked) out.push_back(all[i]);
-  if (kSanitiserBuild) {
-    std::printf("  %s: %zu of %zu %s (a sanitiser build%s)\n", what, out.size(), all.size(), unit, every_position() ? ", the full sample" : "");
-    if (!every_position()) {
-      for (const std::size_t e : extras) {
-        if (e % stride != 0) std::printf("    and by its index %zu: %s\n", e, name_of(all[e]).c_str());
-      }
-    }
-  }
-  if (!kSanitiserBuild && out.size() != all.size()) {
-    t5d_test::record_failure(__FILE__, __LINE__, what + std::string(": a sample thinned outside a sanitiser build"));
-  }
-  return out;
-}
-
-// The positions of a sweep over a list, at `stride` (kSanitiserStride unless the case says).
-std::vector<Pos> sampled(const std::vector<Pos>& all, const char* what, std::initializer_list<std::size_t> extras = {},
-                         std::size_t stride = kSanitiserStride) {
-  return sampled_by(all, stride, what, "positions", extras, [](const Pos& p) { return p.name; });
-}
-
-// The node limits of the determinism sweep, at kSanitiserLimitStride.
-std::vector<std::uint64_t> sampled(const std::vector<std::uint64_t>& limits, const char* what, std::initializer_list<std::size_t> extras = {}) {
-  return sampled_by(limits, kSanitiserLimitStride, what, "node limits", extras, [](std::uint64_t n) { return std::to_string(n); });
-}
-
-// ---- the end of the sample's helper: the only lines of this file that name the definition -------------
-
 }  // namespace
 
 // ==== The sample under a sanitiser ======================================================================
@@ -519,12 +404,19 @@ TEST(quiescence_the_sanitiser_sample_by_index_stride_and_extras) {
   CHECK(kSanitiserNe4Stride <= 3);
   CHECK(kSanitiserLimitStride <= 6);
 
-  // This file's source, read here (the verifier's findings 3 and 6). It names the sanitiser's
-  // definition, and reads the build's kind or whether this run takes everything, only in two places:
-  // the helper's block and this case. It reads the environment exactly once, between the block's
-  // "#if defined" and its "#else". Any other place that reads them must be added here on purpose.
-  std::ifstream source(__FILE__);
-  REQUIRE(source.good());
+  // The sources, read here (the verifier's findings 3 and 6): the helper's header and every suite that
+  // sweeps through it. They name the sanitiser's definition, and read the build's kind or whether this
+  // run takes everything, only in the header's block, in this case, and in the lines of each suite
+  // counted below. The environment is read exactly once, between the header block's "#if defined" and
+  // its "#else". Any other place that reads them must be added here on purpose.
+  const std::string here = __FILE__;
+  const std::string dir = here.substr(0, here.find_last_of("/\\") + 1);
+  struct Source {
+    std::string path;
+    std::size_t allowed;  // the lines of the file, outside the block and this case, that may name them
+  };
+  // The header's block and this case are the allowed regions; a suite's own lines are counted.
+  const std::vector<Source> sources{{dir + "sanitiser_sample.hpp", 0}, {here, 0}};
   const std::string definition = std::string("FRACTAL_") + "SANITIZED";
   const std::string environment = std::string("get") + "env";
   const std::string kind = std::string("kSanitiser") + "Build";
@@ -533,48 +425,62 @@ TEST(quiescence_the_sanitiser_sample_by_index_stride_and_extras) {
   const std::string ends = "// ---- the end of the sample's helper";
   const std::string case_begins = std::string("TEST(quiescence_the_sanitiser_") + "sample_by_index_stride_and_extras)";
   const std::string case_ends = "// ==== The options and the tag";
-  std::size_t line_number = 0;
   std::size_t opened = 0;
   std::size_t closed = 0;
   std::size_t case_opened = 0;
   std::size_t case_closed = 0;
   std::size_t inside = 0;
   std::size_t reads = 0;
-  bool in_block = false;
-  bool in_case = false;
-  int in_if = 0;  // 0: before the block's #if; 1: between its #if and #else; 2: after
-  for (std::string line; std::getline(source, line);) {
-    ++line_number;
-    if (line.rfind(begins, 0) == 0) {
-      in_block = true;
-      ++opened;
-    } else if (line.rfind(ends, 0) == 0) {
-      in_block = false;
-      ++closed;
-    } else if (line.rfind(case_begins, 0) == 0) {
-      in_case = true;
-      ++case_opened;
-    } else if (line.rfind(case_ends, 0) == 0) {
-      in_case = false;
-      ++case_closed;
-    }
-    if (in_block && in_if == 0 && line == "#if defined(" + definition + ")") in_if = 1;
-    if (in_block && in_if == 1 && line == "#else") in_if = 2;
-    if (line.find(environment) != std::string::npos) {
-      ++reads;
-      if (!(in_block && in_if == 1)) {
-        t5d_test::record_failure(__FILE__, __LINE__, "line " + std::to_string(line_number) + " reads the environment outside the block's #if");
+  std::size_t block_lines = 0;  // in the header's block
+  std::size_t case_lines = 0;   // in this case
+  for (const Source& file : sources) {
+    std::ifstream source(file.path);
+    REQUIRE(source.good());
+    const bool header = &file == &sources.front();
+    std::size_t line_number = 0;
+    std::size_t counted = 0;
+    bool in_block = false;
+    bool in_case = false;
+    int in_if = 0;  // 0: before the block's #if; 1: between its #if and #else; 2: after
+    for (std::string line; std::getline(source, line);) {
+      ++line_number;
+      const std::string at = file.path.substr(dir.size()) + " line " + std::to_string(line_number);
+      if (line.rfind(begins, 0) == 0) {
+        if (header) in_block = true;
+        ++opened;
+      } else if (line.rfind(ends, 0) == 0) {
+        in_block = false;
+        ++closed;
+      } else if (line.rfind(case_begins, 0) == 0) {
+        if (file.path == here) in_case = true;
+        ++case_opened;
+      } else if (line.rfind(case_ends, 0) == 0) {
+        in_case = false;
+        ++case_closed;
+      }
+      if (in_block && in_if == 0 && line == "#if defined(" + definition + ")") in_if = 1;
+      if (in_block && in_if == 1 && line == "#else") in_if = 2;
+      if (line.find(environment) != std::string::npos) {
+        ++reads;
+        if (!(in_block && in_if == 1)) t5d_test::record_failure(__FILE__, __LINE__, at + " reads the environment outside the header block's #if");
+      }
+      const bool names = line.find(definition) != std::string::npos || line.find(kind) != std::string::npos ||
+                         line.find(taking) != std::string::npos;
+      if (!names && line.find(environment) == std::string::npos) continue;
+      ++inside;
+      if (in_block) {
+        ++block_lines;
+      } else if (in_case) {
+        ++case_lines;
+      } else {
+        ++counted;
       }
     }
-    const bool names = line.find(definition) != std::string::npos || line.find(kind) != std::string::npos ||
-                       line.find(taking) != std::string::npos;
-    if (!names && line.find(environment) == std::string::npos) continue;
-    if (in_block || in_case) {
-      ++inside;
-    } else {
+    if (counted != file.allowed) {
       t5d_test::record_failure(__FILE__, __LINE__,
-                               "line " + std::to_string(line_number) +
-                                   " names the sanitiser's definition, the build's kind or every_position() outside the helper and its case");
+                               file.path.substr(dir.size()) + ": " + std::to_string(counted) +
+                                   " lines name the sanitiser's definition, the build's kind or every_position() outside the helper and its case; " +
+                                   std::to_string(file.allowed) + " are allowed");
     }
   }
   CHECK_EQ(opened, std::size_t{1});
@@ -585,6 +491,8 @@ TEST(quiescence_the_sanitiser_sample_by_index_stride_and_extras) {
   CHECK_EQ(case_closed, std::size_t{1});
   CHECK_EQ(reads, std::size_t{1});
   // The allowed lines, counted: a new use in the helper or this case is added here on purpose.
+  CHECK_EQ(block_lines, std::size_t{15});
+  CHECK_EQ(case_lines, std::size_t{8});
   CHECK_EQ(inside, std::size_t{23});
   const char* build = !kSanitiserBuild ? "every position: not a sanitiser build"
                       : every_position() ? "a sanitiser build, the full sample"
