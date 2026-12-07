@@ -1273,10 +1273,16 @@ struct NodeReport {
   int result_depth = 0;
   bool iir = false;            // it searched one turn shallower, having no hint (6.1 step 6)
   bool asked_reduced = false;  // its parent searched it reduced and asked it to restore if in check
+  /// The depth its parent asked it to restore if in check (NodeAsk), -1 when not asked: a restored
+  /// node's result is of exactly this depth.
+  int restore_depth = -1;
   bool restored = false;       // ... and it was in check, so searched at the unreduced depth
   bool null_child = false;     // reached by a null move: it makes none itself
   bool mate_threat = false;    // its null search proved a win for the opponent
   bool evaluated = false;      // a node of depth >= 1 that evaluated at step 3 (6.1 step 3)
+  /// The children whose results the take rule typed by as_shallower: those it took whose result
+  /// depth was less than the depth it searched them for ("The depth a claim is of").
+  std::uint64_t shallower_taken = 0;
   /// History (header comment, "Killers and history"): the quiet turn the generator yielded that
   /// reached beta here, when it updated history (empty otherwise), and the quiet turns searched here
   /// before it, which history's update lowered.
@@ -1444,6 +1450,7 @@ class Search {
     bool lower_support = false;
     bool upper_ok = true;
     std::uint64_t searched = 0;
+    std::uint64_t shallower = 0;  // results taken of less depth than needed (NodeReport::shallower_taken)
   };
 
   // What a parent asks of a child beyond its depth and window (header comment, "The heuristics").
