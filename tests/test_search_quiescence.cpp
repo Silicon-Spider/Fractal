@@ -415,8 +415,9 @@ TEST(quiescence_the_sanitiser_sample_by_index_stride_and_extras) {
     std::string path;
     std::size_t allowed;  // the lines of the file, outside the block and this case, that may name them
   };
-  // The header's block and this case are the allowed regions; a suite's own lines are counted.
-  const std::vector<Source> sources{{dir + "sanitiser_sample.hpp", 0}, {here, 0}};
+  // The header's block and this case are the allowed regions; a suite's own lines are counted. The
+  // heuristics piece's suite sweeps through the same helper and names none of them itself.
+  const std::vector<Source> sources{{dir + "sanitiser_sample.hpp", 0}, {here, 0}, {dir + "test_search_heuristics.cpp", 0}};
   const std::string definition = std::string("FRACTAL_") + "SANITIZED";
   const std::string environment = std::string("get") + "env";
   const std::string kind = std::string("kSanitiser") + "Build";
@@ -451,10 +452,11 @@ TEST(quiescence_the_sanitiser_sample_by_index_stride_and_extras) {
       } else if (line.rfind(ends, 0) == 0) {
         in_block = false;
         ++closed;
-      } else if (line.rfind(case_begins, 0) == 0) {
-        if (file.path == here) in_case = true;
+      } else if (file.path == here && line.rfind(case_begins, 0) == 0) {
+        // The case's markers are this file's: another suite's heading of the same words is not one.
+        in_case = true;
         ++case_opened;
-      } else if (line.rfind(case_ends, 0) == 0) {
+      } else if (file.path == here && line.rfind(case_ends, 0) == 0) {
         in_case = false;
         ++case_closed;
       }

@@ -3,8 +3,10 @@
 // The search of include/fractal/search.hpp (docs/SPEC.md 5.3, 5.4, 5.5, 6, 6.1, 6.2, 6.3; NA1,
 // NA2, NA5): the ordering values, the option scores and what their sums tell, the quiescence
 // scorer and the exchange test, the candidate set, the budget rule, alpha-beta over whole turns
-// with the proof rules, the table's probe and store, the hint, PVS, and the driver (iterative
-// deepening, aspiration), as defined there.
+// with the proof rules, the table's probe and store, the hint, PVS, the driver (iterative
+// deepening, aspiration), quiescence, and the heuristics' ground (the depth a claim is of: the
+// shallower result's typing and the take rule; the static evaluation at a node of depth 1 or
+// more; their options, tag, counters and reports), as defined there.
 //
 // New code written for Fractal, from the spec's text. It calls the rules engine copied from
 // Temporal-5D through its public headers only, and implements no rule. The turns it searches
@@ -27,6 +29,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -141,6 +144,19 @@ SearchResult node_result(Value best, Value alpha, Value beta, bool skipped, bool
   return SearchResult{value, bound, proven};
 }
 
+SearchResult as_shallower(const SearchResult& r) noexcept {
+  // The halves that hold at every deeper depth (header comment, "The depth a claim is of").
+  if (proves_win(r)) return SearchResult{r.value, Bound::Lower, true};
+  if (proves_loss(r)) return SearchResult{r.value, Bound::Upper, true};
+  // Everything else is not proven; an unproven score is never a mate.
+  if (is_mate_score(r.value)) return SearchResult{r.value > 0 ? kScoreClamp : -kScoreClamp, Bound::None, false};
+  return SearchResult{r.value, r.bound, false};
+}
+
+SearchResult taken_result(const SearchResult& r, int result_depth, int needed) noexcept {
+  return result_depth >= needed ? r : as_shallower(r);
+}
+
 const char* node_end_name(NodeEnd e) noexcept {
   switch (e) {
     case NodeEnd::Leaf: return "leaf";
@@ -160,6 +176,8 @@ const char* node_end_name(NodeEnd e) noexcept {
     case NodeEnd::CaptureBandEnd: return "capture band end";
     case NodeEnd::CaptureCap: return "capture cap";
     case NodeEnd::EvasionCap: return "evasion cap";
+    case NodeEnd::ReverseFutility: return "reverse futility";
+    case NodeEnd::NullCut: return "null cut";
   }
   return "?";
 }
@@ -241,6 +259,28 @@ std::vector<std::pair<const char*, std::uint64_t>> named_counters(const SearchCo
       {"checks_spared", c.checks_spared},
       {"q_checks_asked", c.q_checks_asked},
       {"q_stores_withheld", c.q_stores_withheld},
+      {"rfp_cuts", c.rfp_cuts},
+      {"null_tries", c.null_tries},
+      {"null_cuts", c.null_cuts},
+      {"null_refused", c.null_refused},
+      {"mate_threats", c.mate_threats},
+      {"iir_nodes", c.iir_nodes},
+      {"lmr_reductions", c.lmr_reductions},
+      {"lmr_reductions_deep", c.lmr_reductions_deep},
+      {"lmr_researches", c.lmr_researches},
+      {"lmr_restored", c.lmr_restored},
+      {"caps_reached", c.caps_reached},
+      {"cap_skips", c.cap_skips},
+      {"caps_withheld_by_guard", c.caps_withheld_by_guard},
+      {"rank_skips", c.rank_skips},
+      {"rank_withheld", c.rank_withheld},
+      {"quiet_cutoffs", c.quiet_cutoffs},
+      {"quiet_cutoffs_over_killer_size", c.quiet_cutoffs_over_killer_size},
+      {"killer_hits", c.killer_hits},
+      {"first_turn_cutoffs", c.first_turn_cutoffs},
+      {"inner_evaluations", c.inner_evaluations},
+      {"inner_checks_asked", c.inner_checks_asked},
+      {"inner_checks_spared", c.inner_checks_spared},
   };
 }
 
@@ -598,6 +638,39 @@ void Search::check_options() const {
   }
   if (options_.quiescence_captures < 0) throw std::invalid_argument("search: quiescence_captures must not be negative");
   if (options_.quiescence_evasions < 0) throw std::invalid_argument("search: quiescence_evasions must not be negative");
+  // The heuristics' numbers, each to its row of kHeuristicRanges (switches on or off).
+  const auto range = [](const char* name, int v) {
+    for (const HeuristicRange& r : kHeuristicRanges) {
+      if (std::string_view(r.name) != name) continue;
+      if (v < r.least || v > r.most) {
+        throw std::invalid_argument(std::string("search: ") + name + " must be " + std::to_string(r.least) + " to " + std::to_string(r.most));
+      }
+      return;
+    }
+    throw std::logic_error(std::string("search: no range for ") + name);
+  };
+  const SearchOptions& o = options_;
+  range("history_max", o.history_max);
+  range("killer_moves", o.killer_moves);
+  range("rfp_depth", o.rfp_depth);
+  range("rfp_margin", o.rfp_margin);
+  range("null_min_depth", o.null_min_depth);
+  range("null_base", o.null_base);
+  range("null_divisor", o.null_divisor);
+  range("null_min_pieces", o.null_min_pieces);
+  range("iir_min_depth", o.iir_min_depth);
+  for (const int cap : o.late_move_cap) range("late_move_cap", cap);
+  range("late_move_cap_pv_factor", o.late_move_cap_pv_factor);
+  range("rank_after", o.rank_after);
+  range("rank_base", o.rank_base);
+  range("rank_min_moves", o.rank_min_moves);
+  range("lmr_min_depth", o.lmr_min_depth);
+  range("lmr_after", o.lmr_after);
+  range("lmr_deep_depth", o.lmr_deep_depth);
+  range("lmr_deep_after", o.lmr_deep_after);
+  range("lmr_r", o.lmr_r);
+  range("lmr_deep_r", o.lmr_deep_r);
+  range("lmr_pv_less", o.lmr_pv_less);
 }
 
 TableTag Search::tag() const {
@@ -614,6 +687,38 @@ TableTag Search::tag() const {
   t.quiescence_captures = options_.quiescence_captures;
   t.quiescence_evasions = options_.quiescence_evasions;
   t.exchange_test = options_.exchange_test;
+  // The heuristics: every switch and every number, by name.
+  const SearchOptions& o = options_;
+  TableTag::HeuristicsTag& h = t.heuristics;
+  h.history = o.history;
+  h.killers = o.killers;
+  h.reverse_futility = o.reverse_futility;
+  h.null_move = o.null_move;
+  h.iir = o.iir;
+  h.late_move_caps = o.late_move_caps;
+  h.lmr = o.lmr;
+  h.rank_pruning = o.rank_pruning;
+  h.history_max = o.history_max;
+  h.killer_moves = o.killer_moves;
+  h.rfp_depth = o.rfp_depth;
+  h.rfp_margin = o.rfp_margin;
+  h.null_min_depth = o.null_min_depth;
+  h.null_base = o.null_base;
+  h.null_divisor = o.null_divisor;
+  h.null_min_pieces = o.null_min_pieces;
+  h.iir_min_depth = o.iir_min_depth;
+  for (std::size_t i = 0; i < h.late_move_cap.size(); ++i) h.late_move_cap[i] = o.late_move_cap[i];
+  h.late_move_cap_pv_factor = o.late_move_cap_pv_factor;
+  h.rank_after = o.rank_after;
+  h.rank_base = o.rank_base;
+  h.rank_min_moves = o.rank_min_moves;
+  h.lmr_min_depth = o.lmr_min_depth;
+  h.lmr_after = o.lmr_after;
+  h.lmr_deep_depth = o.lmr_deep_depth;
+  h.lmr_deep_after = o.lmr_deep_after;
+  h.lmr_r = o.lmr_r;
+  h.lmr_deep_r = o.lmr_deep_r;
+  h.lmr_pv_less = o.lmr_pv_less;
   return t;
 }
 
@@ -638,6 +743,32 @@ StaticEvaluation Search::evaluate(const GameState& s) {
   ++counters_.evaluations;
   const Evaluation e = evaluator_->evaluate(s);
   return StaticEvaluation{e.score, e.royal_attacked, evaluator_->last_facts()};
+}
+
+bool Search::inner_evaluation_wanted(int depth, Value alpha, Value beta, int ply, bool pv, const NodeAsk& ask) const noexcept {
+  // Asked to restore its depth if in check: the check status is read (6.1 step 8).
+  if (ask.restore_depth > depth) return true;
+  // Reverse futility or the null move could apply (6.1 step 4): not the root, not a PV node, a
+  // window with no mate score (the mate guard), and the depth within the device's.
+  if (ply == 0 || pv || is_mate_score(alpha) || is_mate_score(beta)) return false;
+  if (options_.reverse_futility && depth <= options_.rfp_depth) return true;
+  if (options_.null_move && depth >= options_.null_min_depth && !ask.null_child) return true;
+  return false;
+}
+
+bool Search::inner_check_status(const GameState& s, const StaticEvaluation& ev, NodeReport& rep) {
+  const t5d::Colour mover = s.to_move();
+  bool checked = false;
+  if (flag_covers_check(s, evaluator_->scope()) && !ev.royal_attacked[mover == t5d::Colour::White ? 0 : 1]) {
+    ++counters_.inner_checks_spared;
+    rep.check_spared = true;
+  } else {
+    ++counters_.checks_asked;
+    ++counters_.inner_checks_asked;
+    checked = seams_.in_check(s);
+  }
+  rep.in_check = checked ? 1 : 0;
+  return checked;
 }
 
 t5d::SearchBudget Search::budget(std::uint64_t nodes, std::size_t stored) const noexcept {
@@ -867,7 +998,7 @@ SearchOutcome Search::run(const GameState& root, int depth) {
   return out;
 }
 
-SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta, int ply, Line& line) {
+SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta, int ply, Line& line, NodeAsk ask) {
   // The horizon (6.2): with quiescence on, a node of depth 0 is the q-root (header comment).
   if (depth == 0 && options_.quiescence_turns > 0) return qnode(s, options_.quiescence_turns, alpha, beta, ply, line, true);
   line.clear();
@@ -876,16 +1007,23 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   rep.ply = ply;
   rep.depth = depth;
   rep.claim_depth = depth;
+  rep.searched_depth = depth;
+  rep.result_depth = depth;
+  rep.asked_reduced = ask.restore_depth > depth;
+  rep.null_child = ask.null_child;
   rep.alpha = alpha;
   rep.beta = beta;
   rep.best = -kInfinity;
   rep.pv = beta - alpha > 1;
+  // Every return: the report to the hook, then, as the last act, the depth the result holds at
+  // (header comment, "The depth a claim is of"), which the caller reads at once.
   const auto done = [&](const SearchResult& r) {
     if (ply == 0) root_best_ = rep.best;
     if (seams_.on_node) {
       rep.result = r;
       seams_.on_node(rep);
     }
+    result_depth_ = rep.result_depth;
     return r;
   };
 
@@ -915,6 +1053,36 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     ++counters_.table_probes;
     entry = table_->probe(s.zobrist());
   }
+  // ---- the static evaluation and the check status (6.1 step 3; header comment, "The
+  // heuristics") ----------------------------------------------------------------------------
+  // Only where a decision of the heuristics reads them. A reduced child asked to restore its depth
+  // learns its check status before any table cut, and in check is a node of the unreduced depth
+  // from here on (6.1 step 8).
+  std::optional<StaticEvaluation> inner;  // its score and royal flags (its facts are not kept)
+  const auto evaluate_inner = [&]() {
+    if (inner) return;
+    ++counters_.inner_evaluations;
+    rep.evaluated = true;
+    const StaticEvaluation e = evaluate(s);
+    inner = StaticEvaluation{e.score, e.royal_attacked, {}};
+  };
+  // The check status, asked once and only when read: -1 not yet known.
+  const auto check_status = [&]() {
+    if (rep.in_check < 0) {
+      evaluate_inner();
+      (void)inner_check_status(s, *inner, rep);
+    }
+    return rep.in_check == 1;
+  };
+  if (rep.asked_reduced && check_status()) {
+    ++counters_.lmr_restored;
+    rep.restored = true;
+    depth = ask.restore_depth;
+    rep.claim_depth = depth;
+    rep.searched_depth = depth;
+    rep.result_depth = depth;
+  }
+
   if (entry) {
     ++counters_.table_hits;
     rep.table_hit = true;
@@ -940,6 +1108,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
         rep.table_cut = true;
         rep.entry_depth = entry->depth;
         rep.claim_depth = entry->depth;
+        rep.searched_depth = entry->depth;
+        rep.result_depth = entry->depth;
         rep.end = NodeEnd::TableCut;
         rep.best = *v;
         return done(SearchResult{*v, cut, entry->proven});
@@ -947,6 +1117,9 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     }
     rep.entry_depth = entry->depth;
   }
+  if (inner_evaluation_wanted(depth, alpha, beta, ply, rep.pv, ask)) evaluate_inner();
+  // The static evaluation an entry of this node carries: the one step 3 made, when it made one.
+  const std::optional<Value> stored_eval = inner ? std::optional<Value>(inner->score) : std::nullopt;
 
   const bool limited = options_.candidate_limit && ply > 0;
   rep.candidate_limited = limited;
@@ -1009,12 +1182,14 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     // The node's first turn: the full window.
     Line child_line;
     const SearchResult r = node(*hint_child, depth - 1, -beta, -alpha, ply + 1, child_line);
+    const int r_depth = result_depth_;
     if (aborted_) {
       skipped = true;
       end = NodeEnd::Aborted;
-    } else if (take(tally, r, hint_turn, child_line, line, beta)) {
+    } else if (take(tally, r, r_depth, depth - 1, hint_turn, child_line, line, beta)) {
       end = NodeEnd::HintCut;
       ++counters_.hint_cuts;
+      ++counters_.first_turn_cutoffs;
     }
   }
 
@@ -1125,6 +1300,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     const bool null_window = options_.pvs && searched > 0 && beta - a > 1;
     Line child_line;
     SearchResult r = node(t->result, depth - 1, null_window ? -a - 1 : -beta, -a, ply + 1, child_line);
+    int r_depth = result_depth_;
     if (aborted_) {  // the child was cut short: its result is not used
       skipped = true;
       end = NodeEnd::Aborted;
@@ -1135,21 +1311,24 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       ++counters_.pvs_researches;
       Line again;
       const SearchResult second = node(t->result, depth - 1, -beta, -a, ply + 1, again);
+      const int second_depth = result_depth_;
       if (aborted_) {
         // The second search cut short: the first result, a lower bound on the turn, is taken,
         // and the node, cut short, returns at most a lower bound.
-        (void)take(tally, r, t->moves, child_line, line, beta);
+        (void)take(tally, r, r_depth, depth - 1, t->moves, child_line, line, beta);
         rep.research_cut = true;
         skipped = true;
         end = NodeEnd::Aborted;
         break;
       }
       r = second;
+      r_depth = second_depth;
       child_line = std::move(again);
     }
-    if (take(tally, r, t->moves, child_line, line, beta)) {
+    if (take(tally, r, r_depth, depth - 1, t->moves, child_line, line, beta)) {
       end = NodeEnd::Cutoff;
       ++counters_.cutoffs;
+      if (searched == 1) ++counters_.first_turn_cutoffs;
       break;
     }
   }
@@ -1167,12 +1346,19 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
 
   // ---- no turn searched -----------------------------------------------------------------
   if (searched == 0 && !aborted_) {
+    // A verdict's check status: in_check's, asked here unless step 3 asked it already (a status
+    // the royal flag spared is asked again, so that every verdict takes its check status from the
+    // one function).
+    const auto verdict_in_check = [&]() {
+      if (rep.in_check >= 0 && !rep.check_spared) return rep.in_check == 1;
+      ++counters_.checks_asked;
+      return seams_.in_check(s);
+    };
     if (end == NodeEnd::Exhausted) {
       // The verdict (6.1 step 9, 6.3): the generator, exhausted, yielded no turn.
-      ++counters_.checks_asked;
       rep.verdict = true;
       rep.end = end;
-      if (seams_.in_check(s)) {
+      if (verdict_in_check()) {
         ++counters_.mates;
         rep.best = mated_at(ply);
         const SearchResult r{mated_at(ply), Bound::Exact, true};
@@ -1213,10 +1399,9 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       // exhaustion, and check status is asked of in_check, as at an exhausted node (6.3). The
       // detector's own split between checkmate and stalemate is not read.
       ++counters_.detector_proofs;
-      ++counters_.checks_asked;
       rep.verdict = true;
       rep.end = end;
-      const bool checked = seams_.in_check(s);
+      const bool checked = verdict_in_check();
       if (checked) {
         ++counters_.mates;
         rep.best = mated_at(ply);
@@ -1239,7 +1424,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
         if (ply == 0) root_witness_ = mr.witness;
         Line child_line;
         const SearchResult r = node(child, depth - 1, -beta, -alpha, ply + 1, child_line);
-        if (!aborted_) (void)take(tally, r, mr.witness, child_line, line, beta);
+        const int r_depth = result_depth_;
+        if (!aborted_) (void)take(tally, r, r_depth, depth - 1, mr.witness, child_line, line, beta);
       } else {
         ++counters_.witnesses_rejected;
       }
@@ -1251,10 +1437,11 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       rep.unproven_evaluation = true;
       rep.end = end;
       rep.skipped = true;
-      const Value v = evaluate(s).score;
+      // Step 3's evaluation, when the node made one, is not made twice.
+      const Value v = inner ? inner->score : evaluate(s).score;
       rep.best = v;
       const SearchResult r{v, Bound::None, false};
-      store(s, ply, depth, r, nullptr, rep);
+      store(s, ply, depth, r, nullptr, rep, stored_eval);
       return done(r);
     }
   }
@@ -1269,20 +1456,24 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     // Cut short before any turn was searched to the end: nothing is known. The root takes
     // its static evaluation for a value (its turn is the first one pulled, or its hint).
     rep.end = NodeEnd::Aborted;
-    return done(SearchResult{ply == 0 ? evaluate(s).score : 0, Bound::None, false});
+    return done(SearchResult{ply == 0 ? (inner ? inner->score : evaluate(s).score) : 0, Bound::None, false});
   }
   rep.best = best;
 
   // ---- the result, under the proof rules (6.3) ----------------------------------------
   const SearchResult result = node_result(best, alpha, beta, skipped, tally.lower_support, tally.upper_ok);
   // The store (6.1 step 10): never from a node the node limit cut short.
-  if (!aborted_) store(s, ply, depth, result, line.empty() ? nullptr : &line.front(), rep);
+  if (!aborted_) store(s, ply, depth, result, line.empty() ? nullptr : &line.front(), rep, stored_eval);
   return done(result);
 }
 
-bool Search::take(Tally& t, const SearchResult& r, const Turn& moves, Line& child_line, Line& line, Value beta) {
+bool Search::take(Tally& t, const SearchResult& child, int result_depth, int needed, const Turn& moves, Line& child_line, Line& line,
+                  Value beta) {
   ++t.searched;
   ++counters_.turns_searched;
+  // The take rule (header comment, "The depth a claim is of"): a result of less depth than needed
+  // is typed as a shallower one.
+  const SearchResult r = taken_result(child, result_depth, needed);
   const Value worth = -r.value;
   if (!proves_at_most(r)) t.upper_ok = false;
   if (worth > t.best) {
@@ -1319,16 +1510,20 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
   rep.ply = ply;
   rep.depth = 0;
   rep.claim_depth = 0;
+  rep.searched_depth = 0;
+  rep.result_depth = 0;
   rep.q = q;
   rep.alpha = alpha;
   rep.beta = beta;
   rep.best = -kInfinity;
   rep.pv = beta - alpha > 1;
+  // As at a node: the report to the hook, then the depth the result holds at, the last act.
   const auto done = [&](const SearchResult& r) {
     if (seams_.on_node) {
       rep.result = r;
       seams_.on_node(rep);
     }
+    result_depth_ = rep.result_depth;
     return r;
   };
 
@@ -1392,6 +1587,8 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
         if (!mated_verdict && entry->depth >= 1) ++counters_.table_cuts_deeper;
         rep.table_cut = true;
         rep.claim_depth = mated_verdict ? kMaxPly : verdict_entry ? 1 : entry->depth;
+        rep.searched_depth = rep.claim_depth;
+        rep.result_depth = rep.claim_depth;
         rep.end = NodeEnd::TableCut;
         rep.best = *v;
         return done(SearchResult{*v, cut, entry->proven});
@@ -1502,12 +1699,13 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
     Line child_line;
     const Value a = std::max(alpha, tally.best);
     const SearchResult r = qnode(child, q - 1, -beta, -a, ply + 1, child_line, false);
+    const int r_depth = result_depth_;
     if (aborted_) {
       skipped = true;
       end = NodeEnd::Aborted;
       return false;
     }
-    cut = take(tally, r, moves, child_line, line, beta);
+    cut = take(tally, r, r_depth, 0, moves, child_line, line, beta);
     return true;
   };
 

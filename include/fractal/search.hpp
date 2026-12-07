@@ -1,16 +1,20 @@
 // Fractal - include/fractal/search.hpp
 //
-// The search (docs/SPEC.md 5.3, 5.4, 5.5, 6, 6.1 steps 1, 3, 5, 7, 9 and 10, 6.2, 6.3; NT3-NT6,
-// NA1, NA2, NA5, NA6, NA9; step 8 of spec 14.2, its first three pieces): the values a search
-// returns, the option scores the turn generator orders turns by, the candidate set, the budget
-// rule, alpha-beta over whole turns with the proof rules, the transposition table's probe and
-// store (include/fractal/tt.hpp holds the table), the hint, PVS, the driver (iterative
-// deepening with aspiration windows), and quiescence (6.2): the value at the horizon, the
-// q-node with its scorer, exchange test, evasions and caps, check status from the evaluation's
-// royal flags, and the table at the horizon. Later pieces add pruning, the null move, killers
-// and history, time and threads to these files; none of them is here. SearchOptions::plain()
-// is the first piece's search, node for node, kept as the tests' reference; with
-// quiescence_turns 0 the search is the driver's, node for node.
+// The search (docs/SPEC.md 5.3, 5.4, 5.5, 6, 6.1 steps 1 to 10, 6.2, 6.3; NT3-NT6, NA1-NA6,
+// NA9; step 8 of spec 14.2, its first four pieces): the values a search returns, the option
+// scores the turn generator orders turns by, the candidate set, the budget rule, alpha-beta over
+// whole turns with the proof rules, the transposition table's probe and store
+// (include/fractal/tt.hpp holds the table), the hint, PVS, the driver (iterative deepening with
+// aspiration windows), quiescence (6.2): the value at the horizon, the q-node with its scorer,
+// exchange test, evasions and caps, check status from the evaluation's royal flags, and the
+// table at the horizon; and the heuristics' ground (THE DEPTH A CLAIM IS OF; THE HEURISTICS):
+// their switches and numbers, the typing of a result found at less than the depth its user
+// needs, and the static evaluation at a node of depth 1 or more. Each heuristic is one switch
+// of SearchOptions, built in a commit of its own (docs/gates/G1c-heuristics.md); a switch not yet
+// built reads nothing. Time and threads live in the engine object. SearchOptions::plain() is the
+// first piece's search, node for node, kept as the tests' reference; with every switch of the
+// heuristics off the search is the quiescence piece's, node for node; with quiescence_turns 0 as
+// well, the driver's.
 //
 // New code written for Fractal, from the spec's text. It reads the rules engine copied from
 // Temporal-5D only through its public headers and implements no rule: which turns are legal
@@ -448,6 +452,66 @@
 // found an entry of its key of depth 1 or more stores no depth-0 result (THE STORE WITHHELD):
 // the table's own rule would let an EXACT store of the same generation replace the deeper entry
 // and its turn. With quiescence off, depth 0 neither probes nor stores.
+//
+// THE DEPTH A CLAIM IS OF (G1c-heuristics, section 1; 6.3). PROVEN says a claim holds of a
+// full-width value of the node to at least its depth. A heuristic either leaves turns unsearched,
+// or searches a subtree shallower than the depth the node was asked for, or returns without
+// searching. Each is made honest by one of three devices and nothing else:
+//  - A SKIP ("A node skipped a turn", above): the node returns LOWER or NONE, never EXACT or
+//    UPPER, and never proves a loss.
+//  - A SHALLOWER RESULT: a result that comes from a search to less depth than its user needs
+//    keeps its proven bit only in the half that proves a win or a loss for its own mover:
+//    proves_win(r) is used as (v, LOWER, proven) and proves_loss(r) as (v, UPPER, proven).
+//    Every other such result is used as NOT PROVEN, the distance halves of a mate claim included
+//    (a mated score as LOWER, a mating score as UPPER, the other side of an EXACT mate), and a
+//    mate score not proven is replaced by the clamp of its sign, bound NONE, as anywhere. A
+//    stalemate verdict, though it holds at every depth, cannot be told from another 0 and is
+//    used as not proven: weaker, never false. as_shallower() does this typing.
+//    Why the two halves hold deeper (proof): a proven win for the mover at depth k is a mating
+//    line every defending node of which was searched over every legal turn (a node that skipped
+//    a turn never proves a loss) down to the mated node, whose verdict is the rules engine's; in
+//    a tree of greater depth each defending node still has exactly those turns, each still
+//    reaches a node at which the attacker has at least the turn it had, so the attacker's best
+//    is at least as good, and the mate is still there: the win holds, as a LOWER bound, at every
+//    depth. A proven loss is the same claim seen from the other side. The distance halves do not
+//    hold: below Q's horizon a deeper tree can see a shorter mate (with quiescence_turns of 4 or
+//    more: capture, the only evasion, capture, mate, three plies past the q-root, while one turn
+//    deeper a quiet mate in one is seen), so an EXACT mate's distance, a mated LOWER and a
+//    mating UPPER are claims of their own depth only.
+//  - AN UNPROVEN CUT: a node that returns without searching a turn of its own returns (v, LOWER,
+//    not proven), v no mate score, and stores nothing (NodeEnd::ReverseFutility, NullCut).
+// THE RESULT'S DEPTH. Every return of a node (Search's node() and its q-node) leaves, as its last
+// act, the depth its result honestly holds at (NodeReport::result_depth): the depth asked; the
+// restored depth of a child that restored; the entry's depth at a table cut; the depth asked at a
+// node that reduced itself, whose result is already typed by as_shallower. The caller reads it at
+// once after the call. THE TAKE RULE (taken_result): a node takes a child's result as it is when
+// its depth is at least the depth the node searched the child for, and as_shallower of it when
+// less. Every take of a child's result goes through that rule, and a node that reduced itself
+// returns as_shallower of its own result: those are the only two places the typing is made.
+// With every switch of the heuristics off no result is of less depth than needed, and the rule
+// takes every result as it is.
+//
+// THE HEURISTICS (5.3, NT4; 6.1 steps 3, 4, 6 and 8, NA3, NA4). SearchOptions holds one switch
+// for each - history, killers, reverse futility, the null move, internal iterative reduction,
+// late-move caps, late-move reductions, board-rank pruning - and every number they read, each a
+// field with a named default, range-checked by the constructor (kHeuristicRanges) and held in
+// the table's tag (tt.hpp, TableTag::HeuristicsTag) whether its switch is on or off. Every switch
+// is off by default until the commit that builds it; plain() sets every one off.
+// STATIC EVALUATION AT A NODE OF DEPTH 1 OR MORE (6.1 step 3). Such a node evaluates, through the
+// search's Evaluator, only when a decision of the heuristics will read the evaluation or the check
+// status there: it is not the root nor a PV node, its window holds no mate score, and reverse
+// futility (at a depth up to rfp_depth) or the null move (from null_min_depth, not at a node a
+// null move reached) is on; or its parent searched it reduced and asked it to restore its depth if
+// in check. Its CHECK STATUS is asked only when it will be read, by the quiescence piece's rule
+// (the mover's royal flag where flag_covers_check holds, else in_check), and counted apart
+// (inner_checks_asked, inner_checks_spared). A child asked to restore learns its check status
+// after the probe and before any table cut; in check, it is a node of the unreduced depth from
+// there on. The entry such a node stores carries the evaluation (as a q-root's does) and it is
+// never read from an entry: the node needs the flags, which only an evaluation gives. A verdict at
+// such a node reuses a check status in_check gave; one the royal flag spared is asked of in_check
+// at the verdict, so that every verdict takes its check status from the one function. The
+// unproven fallback and the root's value when cut short reuse the evaluation. With every switch
+// off, no node of depth 1 or more evaluates where the quiescence piece's did not.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
@@ -533,6 +597,18 @@ constexpr bool proves_loss(const SearchResult& r) noexcept {
 /// is proven worth at most its value (`upper_ok`). Search::node returns it; a test holds it to
 /// the rules case by case.
 SearchResult node_result(Value best, Value alpha, Value beta, bool skipped, bool lower_support, bool upper_ok) noexcept;
+
+/// A SHALLOWER RESULT typed for a user that needs more depth than it is of (header comment, "The
+/// depth a claim is of"): proves_win(r) as (v, LOWER, proven); proves_loss(r) as (v, UPPER,
+/// proven); anything else not proven, its bound kept, and a mate score among them replaced by the
+/// clamp of its sign, bound NONE (an unproven score is never a mate).
+SearchResult as_shallower(const SearchResult& r) noexcept;
+
+/// THE TAKE RULE: the result of a child, `r`, whose result is of `result_depth` (the callee's
+/// last act leaves it: Search's result depth), as a node that needs it of `needed` depth takes it
+/// - r itself when result_depth >= needed, else as_shallower(r). Every take of a child's result
+/// goes through it; a node that reduced itself returns as_shallower of its own result.
+SearchResult taken_result(const SearchResult& r, int result_depth, int needed) noexcept;
 
 // ==== B. Ordering values and option scores (5.3) ====================================
 
@@ -762,8 +838,45 @@ struct SearchOptions {
   int quiescence_evasions = 4;
   bool exchange_test = true;
 
+  /// The heuristics (5.3, NT4; 6.1 steps 3, 4, 6 and 8, NA3, NA4; header comment, "The
+  /// heuristics"). One switch each, every one OFF until the commit that builds it turns it on;
+  /// with every switch off the search is the quiescence piece's, node for node.
+  bool history = false;
+  bool killers = false;
+  bool reverse_futility = false;
+  bool null_move = false;
+  bool iir = false;
+  bool late_move_caps = false;
+  bool lmr = false;
+  bool rank_pruning = false;
+  /// Their numbers (6.1: "Every number in this list is a starting value ... set at G1 and tuned
+  /// at G3"): the spec's where it gives one, else the session's own (the fourth delegate's
+  /// decision). Each is range-checked (Search's constructor throws std::invalid_argument) and
+  /// held in the table's tag, whether or not its switch is on. Ranges are kHeuristicRanges'.
+  int history_max = 16384;        // history's bound: values in -history_max .. history_max
+  int killer_moves = 4;           // the sub-moves a killer keeps (at most kMaxKillerMoves)
+  int rfp_depth = 4;              // reverse futility at depth 1 .. rfp_depth (0: never)
+  Value rfp_margin = 120;         // its margin a turn of depth, in score units
+  int null_min_depth = 3;         // the null move from this depth (the spec's d >= 3)
+  int null_base = 2;              // R = null_base + d / null_divisor (the spec's 2 + d / 4)
+  int null_divisor = 4;
+  int null_min_pieces = 2;        // pieces of the mover's, not pawns, on some active board
+  int iir_min_depth = 4;          // internal iterative reduction from this depth (the spec's 4)
+  std::array<int, 4> late_move_cap{20, 32, 44, 56};  // quiet turns searched at d = 1 .. 4
+  int late_move_cap_pv_factor = 4;  // times that at a PV node
+  int rank_after = 12;            // board-rank pruning after this many turns searched
+  int rank_base = 6;              // a quiet turn skipped when its ranks sum >= (rank_base + d) x sub-moves
+  int rank_min_moves = 2;         // ... and it has at least this many sub-moves
+  int lmr_min_depth = 3;          // late-move reductions from this depth
+  int lmr_after = 4;              // ... after this many turns searched
+  int lmr_deep_depth = 6;         // the deeper reduction from this depth
+  int lmr_deep_after = 12;        // ... after this many turns searched
+  int lmr_r = 1;                  // the reduction, in turns
+  int lmr_deep_r = 2;             // the deeper reduction
+  int lmr_pv_less = 1;            // less at a PV node, never below 0
+
   /// The first piece's search, node for node: no table, no deepening, no aspiration, no PVS,
-  /// no quiescence.
+  /// no quiescence, no heuristic.
   static SearchOptions plain() {
     SearchOptions o;
     o.table_entries = 0;
@@ -771,8 +884,59 @@ struct SearchOptions {
     o.deepen = false;
     o.pvs = false;
     o.quiescence_turns = 0;
+    o.set_heuristics(false);
     return o;
   }
+
+  /// Every switch of the heuristics piece set to `on` (fractal-searchcheck's --heuristics off,
+  /// and the tests); the numbers are left as they are.
+  void set_heuristics(bool on) noexcept {
+    history = on;
+    killers = on;
+    reverse_futility = on;
+    null_move = on;
+    iir = on;
+    late_move_caps = on;
+    lmr = on;
+    rank_pruning = on;
+  }
+};
+
+/// The most sub-moves a killer keeps (SearchOptions::killer_moves' bound: the array's).
+inline constexpr int kMaxKillerMoves = 8;
+
+/// One number's range (SearchOptions, the heuristics' numbers): `least` to `most`, both
+/// accepted.
+struct HeuristicRange {
+  const char* name;
+  int least;
+  int most;
+};
+
+/// The range of every number of the heuristics piece, in the order SearchOptions declares them
+/// (late_move_cap's four elements share one row): the ranges check_options() holds them to.
+inline constexpr HeuristicRange kHeuristicRanges[] = {
+    {"history_max", 1, 16384},
+    {"killer_moves", 1, kMaxKillerMoves},
+    {"rfp_depth", 0, kMaxPly},
+    {"rfp_margin", 0, kScoreClamp},
+    {"null_min_depth", 1, kMaxPly},
+    {"null_base", 0, kMaxPly},
+    {"null_divisor", 1, kMaxPly},
+    {"null_min_pieces", 0, 64},
+    {"iir_min_depth", 2, kMaxPly},
+    {"late_move_cap", 1, 1000000},
+    {"late_move_cap_pv_factor", 1, 1000},
+    {"rank_after", 0, 1000000},
+    {"rank_base", 0, 1000000},
+    {"rank_min_moves", 1, 64},
+    {"lmr_min_depth", 3, kMaxPly},
+    {"lmr_after", 1, 1000000},
+    {"lmr_deep_depth", 3, kMaxPly},
+    {"lmr_deep_after", 1, 1000000},
+    {"lmr_r", 0, kMaxPly},
+    {"lmr_deep_r", 0, kMaxPly},
+    {"lmr_pv_less", 0, kMaxPly},
 };
 
 /// The most turns SearchOptions::quiescence_turns may give a q-node (0, 2 and 4 in play).
@@ -853,6 +1017,29 @@ struct SearchCounters {
   std::uint64_t checks_spared = 0;        // the royal flag read false where it covers check
   std::uint64_t q_checks_asked = 0;       // calls of in_check at q-nodes (counted in checks_asked too)
   std::uint64_t q_stores_withheld = 0;    // a q-root's depth-0 result not stored over a deeper entry
+  // The heuristics (5.3; 6.1 steps 3, 4, 6 and 8; header comment, "The heuristics").
+  std::uint64_t rfp_cuts = 0;             // reverse futility returned (end ReverseFutility)
+  std::uint64_t null_tries = 0;           // null searches made
+  std::uint64_t null_cuts = 0;            // ... that reached beta (end NullCut)
+  std::uint64_t null_refused = 0;         // the passed position could not be built: no null move
+  std::uint64_t mate_threats = 0;         // the null search proved a win for the opponent
+  std::uint64_t iir_nodes = 0;            // nodes that searched one turn shallower, having no hint
+  std::uint64_t lmr_reductions = 0;       // turns searched reduced
+  std::uint64_t lmr_reductions_deep = 0;  // ... of them by the deeper reduction
+  std::uint64_t lmr_researches = 0;       // reduced turns searched again at full depth
+  std::uint64_t lmr_restored = 0;         // reduced children in check that restored their depth
+  std::uint64_t caps_reached = 0;         // nodes that reached their late-move cap
+  std::uint64_t cap_skips = 0;            // quiet turns the cap passed over or left (skips)
+  std::uint64_t caps_withheld_by_guard = 0;  // the cap not applied: the mate guard held
+  std::uint64_t rank_skips = 0;           // quiet turns board-rank pruning skipped
+  std::uint64_t rank_withheld = 0;        // ... not skipped: the mate guard or a mate threat held
+  std::uint64_t quiet_cutoffs = 0;        // generator-yielded quiet turns that cut off (history's updates)
+  std::uint64_t quiet_cutoffs_over_killer_size = 0;  // ... with more sub-moves than killer_moves
+  std::uint64_t killer_hits = 0;          // options scored as killer sub-moves
+  std::uint64_t first_turn_cutoffs = 0;   // cut-offs by a node's first turn searched
+  std::uint64_t inner_evaluations = 0;    // static evaluations at nodes of depth >= 1 (6.1 step 3)
+  std::uint64_t inner_checks_asked = 0;   // calls of in_check for their check status (counted in checks_asked too)
+  std::uint64_t inner_checks_spared = 0;  // the royal flag spared that call (not in checks_spared, which is the q-nodes')
 
   friend bool operator==(const SearchCounters&, const SearchCounters&) noexcept = default;
 };
@@ -892,6 +1079,10 @@ enum class NodeEnd : std::uint8_t {
   CaptureBandEnd,  // not in check, no capture turn left (bound() or the turn pulled below C)
   CaptureCap,      // not in check, quiescence_captures turns searched: part of Q, not a skip
   EvasionCap,      // in check, quiescence_evasions searched and a turn left: a skip
+  // The heuristics' own ends (header comment, "The heuristics"): the node searched no turn of its
+  // own and returns an unproven LOWER bound that is no mate score, and stores nothing.
+  ReverseFutility,  // 6.1 step 4: the evaluation less the margin reached beta
+  NullCut,          // 6.1 step 4: the null move's search reached beta
 };
 
 const char* node_end_name(NodeEnd e) noexcept;
@@ -974,15 +1165,32 @@ struct NodeReport {
   std::optional<TableEntry> stored;
   StoreResult store_result = StoreResult::Written;
   /// Quiescence (header comment, "The horizon"): the turns a q-node had left (-1 at a node of
-  /// the main search); its check status (-1 not known, 0 not in check, 1 in check); whether
-  /// the royal flag spared the call to in_check; the stand-pat value, when the node stood pat;
-  /// whether a cap ended its pulling; whether a q-root withheld its store over a deeper entry.
+  /// the main search); its check status (-1 not known, 0 not in check, 1 in check: a q-node's,
+  /// or a node of depth >= 1 that asked it at step 3, "The heuristics"); whether the royal flag
+  /// spared the call to in_check; the stand-pat value, when the node stood pat; whether a cap
+  /// ended its pulling; whether a q-root withheld its store over a deeper entry.
   int q = -1;
   int in_check = -1;
   bool check_spared = false;
   std::optional<Value> stand_pat;
   bool capped = false;
   bool store_withheld = false;
+  /// The heuristics (header comment, "The depth a claim is of" and "The heuristics").
+  /// SEARCHED_DEPTH: the depth the node searched at - its own; one less at an IIR node; the
+  /// restored depth at a reduced child that restored; the entry's at a table cut (claim_depth).
+  /// What it STORED (`stored`, above) carries this depth, a verdict's kMaxPly apart.
+  int searched_depth = 0;
+  /// RESULT_DEPTH: the depth the result it returned holds at, which the search leaves as the
+  /// callee's last act on every return (Search's result depth): the depth asked; the restored
+  /// depth at a child that restored; the entry's at a table cut (claim_depth); the depth asked at
+  /// an IIR node, whose result as_shallower has typed.
+  int result_depth = 0;
+  bool iir = false;            // it searched one turn shallower, having no hint (6.1 step 6)
+  bool asked_reduced = false;  // its parent searched it reduced and asked it to restore if in check
+  bool restored = false;       // ... and it was in check, so searched at the unreduced depth
+  bool null_child = false;     // reached by a null move: it makes none itself
+  bool mate_threat = false;    // its null search proved a win for the opponent
+  bool evaluated = false;      // a node of depth >= 1 that evaluated at step 3 (6.1 step 3)
 };
 
 /// The points at which a test may make a generator fail (SearchSeams::on_generator).
@@ -1141,17 +1349,36 @@ class Search {
     std::uint64_t searched = 0;
   };
 
-  SearchResult node(const t5d::GameState& s, int depth, Value alpha, Value beta, int ply, Line& line);
+  // What a parent asks of a child beyond its depth and window (header comment, "The heuristics").
+  struct NodeAsk {
+    int restore_depth = -1;   // searched reduced: restore this (unreduced) depth if in check; -1, not asked
+    bool null_child = false;  // reached by a null move: no null move here
+  };
+
+  SearchResult node(const t5d::GameState& s, int depth, Value alpha, Value beta, int ply, Line& line, NodeAsk ask);
+  SearchResult node(const t5d::GameState& s, int depth, Value alpha, Value beta, int ply, Line& line) {
+    return node(s, depth, alpha, beta, ply, line, NodeAsk{});
+  }
   // A q-node with `q` turns left (header comment, "The horizon"); `q_root`: of depth 0, the
   // one q-node that probes and stores.
   SearchResult qnode(const t5d::GameState& s, int q, Value alpha, Value beta, int ply, Line& line, bool q_root);
   // A child's result taken into a node's tally and line, under `moves`, the turn that reached
   // it; true on a cut-off (the best reaches beta). Search::node and the q-node both call it.
-  bool take(Tally& t, const SearchResult& r, const Turn& moves, Line& child_line, Line& line, Value beta);
+  // The child's result is typed by the take rule (taken_result) for `needed` depth, from
+  // `result_depth`, the depth the callee left in result_depth_, which every caller reads at once
+  // after the call.
+  bool take(Tally& t, const SearchResult& child, int result_depth, int needed, const Turn& moves, Line& child_line, Line& line,
+            Value beta);
   // What a generator spent, read into the node's report and the counters before it is destroyed.
   void read_generator(const t5d::TurnGenerator& gen, const t5d::SearchBudget& b, NodeReport& rep);
   // The static evaluation through the search's evaluator, counted (StaticEvaluation).
   StaticEvaluation evaluate(const t5d::GameState& s);
+  // 6.1 step 3 (header comment, "The heuristics"): whether a node of depth >= 1 evaluates - a
+  // decision of the heuristics will read the evaluation or the check status there.
+  bool inner_evaluation_wanted(int depth, Value alpha, Value beta, int ply, bool pv, const NodeAsk& ask) const noexcept;
+  // The check status of a node from its evaluation, by the quiescence piece's rule (the mover's
+  // royal flag where it covers check, else in_check), counted as a node of depth >= 1's.
+  bool inner_check_status(const t5d::GameState& s, const StaticEvaluation& ev, NodeReport& rep);
   t5d::SearchBudget budget(std::uint64_t nodes, std::size_t stored) const noexcept;
   // The node limit reached, else the stop predicate polled (header comment).
   bool must_stop() const;
@@ -1177,6 +1404,9 @@ class Search {
   std::optional<Turn> root_hint_;     // the root's replayed hint, recorded before its search
   std::optional<Turn> root_record_;   // the best turn of the last complete iteration
   Value root_best_ = 0;               // the root's best, as its node ended
+  // The depth the result node() or qnode() last returned holds at (header comment, "The depth a
+  // claim is of"): written as the callee's last act on every return, read by its caller at once.
+  int result_depth_ = 0;
   std::shared_ptr<TranspositionTable> table_;
   bool shared_ = false;
   std::uint64_t net_identity_ = 0;    // computed for a shared table only

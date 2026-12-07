@@ -9,7 +9,7 @@
 //   fractal-searchcheck --records DIR [--depth D] [--nodes N] [--stride S] [--net NAME]
 //                       [--limit on|off] [--path NAME] [--repeat K] [--json FILE]
 //                       [--driver full|plain] [--table ENTRIES] [--fresh on|off]
-//                       [--quiescence N] [--expect CHECKSUM]
+//                       [--quiescence N] [--heuristics on|off] [--expect CHECKSUM]
 //
 // --driver full (the default) is the search with its table, hint, PVS and deepening to --depth;
 // --driver plain is SearchOptions::plain(), the first piece's search node for node, whose
@@ -19,7 +19,12 @@
 // off, the table persists from position to position, and check 5 is not made. --quiescence N
 // sets SearchOptions::quiescence_turns (default: the search's own, 2; plain() has 0, and
 // --driver plain with --quiescence N sets N on it): --quiescence 0 is the driver as it was
-// before quiescence, node for node. --depth may not pass the search's greatest depth
+// before quiescence, node for node. --heuristics off sets every switch of the heuristics off
+// (SearchOptions::set_heuristics(false): history, killers, reverse futility, the null move,
+// internal iterative reduction, late-move caps, late-move reductions and board-rank pruning), so
+// that a line that held the quiescence piece's search keeps its checksum as switches go on; on (the
+// default) keeps the search's own switches (plain() has every one off, whatever this says).
+// --depth may not pass the search's greatest depth
 // (Search::max_depth(): kMaxPly less the quiescence turns): a deeper one is refused (exit 2).
 // --expect CHECKSUM holds the run to a recorded checksum: when the run's differs, both numbers
 // are printed and the tool exits 1 (findings still decide the status too); a value that is not a
@@ -148,6 +153,7 @@ struct Settings {
   std::optional<std::size_t> table;
   bool fresh = true;
   std::optional<int> quiescence;
+  bool heuristics = true;
   std::optional<std::uint64_t> expect;
 };
 
@@ -167,6 +173,7 @@ const char* const kUsage =
     "  --table ENTRIES the table's entries (default the search's; 0: none)\n"
     "  --fresh on|off  clear the table before each position (default on)\n"
     "  --quiescence N  the q-nodes' turns, 0 to 8 (default the search's; 0: off)\n"
+    "  --heuristics on|off  off: every switch of the heuristics off; on: the search's own (default on)\n"
     "  --expect C      exit 1 unless the checksum is C (both printed when they differ)\n";
 
 using fractal_searchcheck::whole_number;  // tools/bench/searchcheck_rules.hpp
@@ -203,6 +210,9 @@ Settings read_settings(int argc, char** argv) {
       st.table = whole_number<std::size_t>(flag, value, 0, std::size_t{1} << 32);
     } else if (flag == "--quiescence") {
       st.quiescence = whole_number<int>(flag, value, 0, fractal::kMaxQuiescence);
+    } else if (flag == "--heuristics") {
+      if (value != "on" && value != "off") throw std::invalid_argument("--heuristics: on or off");
+      st.heuristics = value == "on";
     } else if (flag == "--expect") {
       st.expect = fractal_searchcheck::read_expect(value);
     } else if (flag == "--fresh") {
@@ -601,6 +611,10 @@ void print(const Settings& st, const Corpus& c, const Tally& t, double total_sec
               st.fresh ? "" : " (the table persists from position to position; nothing is searched twice)");
   std::printf("quiescence %d turns, capture cap %d, evasion cap %d, exchange test %s\n", options.quiescence_turns, options.quiescence_captures,
               options.quiescence_evasions, options.exchange_test ? "on" : "off");
+  const auto on = [](bool b) { return b ? "on" : "off"; };
+  std::printf("heuristics %s: history %s, killers %s, reverse futility %s, null move %s, iir %s, late-move caps %s, lmr %s, rank pruning %s\n",
+              st.heuristics ? "the search's own" : "off", on(options.history), on(options.killers), on(options.reverse_futility),
+              on(options.null_move), on(options.iir), on(options.late_move_caps), on(options.lmr), on(options.rank_pruning));
   std::printf("records: %zu files, %zu replay to the end in parse mode, %zu distinct turn starts, %zu taken\n", c.files, c.replayed, c.distinct,
               c.starts.size());
   std::printf("timing (not a check): positions, nodes, search seconds, nodes a second, by boards on the position\n");
@@ -662,7 +676,8 @@ void write_json(const std::string& file, const Settings& st, const Corpus& c, co
   f << "{\n  \"tool\": \"fractal-searchcheck\",\n  \"depth\": " << st.depth << ",\n  \"node_limit\": " << st.nodes << ",\n  \"candidate_limit\": "
     << (st.limit ? "true" : "false") << ",\n  \"net\": " << quoted(st.bootstrap ? "bootstrap" : "test:" + std::to_string(st.seed)) << ",\n  \"stride\": "
     << st.stride << ",\n  \"driver\": " << quoted(st.plain ? "plain" : "full") << ",\n  \"fresh\": " << (st.fresh ? "true" : "false")
-    << ",\n  \"quiescence\": " << quiescence << ",\n  \"distinct_turn_starts\": " << c.distinct << ",\n  \"positions\": " << c.starts.size() << ",\n  \"seconds\": " << total_seconds
+    << ",\n  \"quiescence\": " << quiescence << ",\n  \"heuristics\": " << quoted(st.heuristics ? "on" : "off")
+    << ",\n  \"distinct_turn_starts\": " << c.distinct << ",\n  \"positions\": " << c.starts.size() << ",\n  \"seconds\": " << total_seconds
     << ",\n  \"checksum\": " << t.checksum << ",\n  \"counters\": {";
   for (std::size_t i = 0; i < t.counters.size(); ++i) f << (i ? ", " : "") << quoted(t.counters[i].first) << ": " << t.counters[i].second;
   f << "},\n  \"counted\": {";
@@ -698,6 +713,7 @@ int run(int argc, char** argv) {
   if (st.table) checker.options.table_entries = *st.table;
   checker.options.candidate_limit = st.limit;
   if (st.quiescence) checker.options.quiescence_turns = *st.quiescence;
+  if (!st.heuristics) checker.options.set_heuristics(false);
   checker.options.node_limit = st.nodes;
   checker.options.eval_cache = 16384;
   checker.options.evaluator.path = st.path;
