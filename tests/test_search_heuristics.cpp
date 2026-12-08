@@ -59,8 +59,10 @@
 //  - history (section 3): its arithmetic and its index exhaustively, the layout's limit, ranks and
 //    bands, its model at every node, NM15 (a) with it, and its chain digest;
 //  - killers (section 3): their slots by hand, their model at every node of every ply (recorded where
-//    history is updated, at the node's ply, cleared at each run), in the bands and NM15 (a) cases, and
-//    the chain digest of history and killers on together.
+//    history is updated, at the node's ply, cleared at each run), in the bands and NM15 (a) cases, a cut-off
+//    by a quiet turn of more sub-moves than killer_moves (the review of commits 2 and 3, H2), and the chain
+//    digest of history and killers on together; NM15 (a)'s q-roots compared again with the evasion cap at its
+//    default (H1).
 //  - reverse futility (section 4): where it applies and its value, every condition at its edges; check_h_nodes
 //    holds each cut to its depth, window, check status and value; the sweep's rows far from its defaults
 //    and at them; the mate in two it prunes at the defender's node (the bootstrap net), its proof lost and no
@@ -1985,11 +1987,19 @@ namespace {
 // (check_h_nodes). Both on once more, every position in turn by one Search with no table whose history
 // depth-2 searches of model_positions() and every position before it filled (history full; the killers are
 // cleared at each run). And quiescence is unchanged by them: every q-root not in check that the new Search
-// with both on and the full-history one both reached with the same window returned the same result.
+// with both on and the full-history one both reached with the same window returned the same result. The
+// same comparison with the evasion cap at its default (the review of commits 2 and 3, H1): there an in-check
+// q-node below a q-root searches the first quiescence_evasions evasions in the main scorer's order, so a
+// q-root's VALUE may differ with history full and empty; its claims may not: every node of both searches is
+// held by check_h_nodes, a q-root proven EXACT in both has the same value in both, and the q-roots whose
+// values differ are counted and printed.
 struct Nm15History {
   std::size_t compared = 0;
   std::size_t passed_over = 0;
   std::size_t q_roots_compared = 0;
+  std::size_t capped_q_roots_compared = 0;  // the same, with the evasion cap at its default
+  std::size_t capped_values_differ = 0;     // ... whose values differ (H1)
+  std::size_t capped_proven_differ = 0;     // ... whose proven bits differ
   std::uint64_t quiet_cutoffs = 0;
   std::uint64_t killer_hits = 0;
   HTally all;
@@ -2011,6 +2021,11 @@ Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
   };
   Search warm(net1(), warm_options, warm_seams);
   for (const Pos& p : model_positions()) (void)warm.run(p.state, 2);
+  // The same with the evasion cap at its default (H1).
+  SearchOptions warm_capped_options = warm_options;
+  warm_capped_options.quiescence_evasions = SearchOptions{}.quiescence_evasions;
+  Search warm_capped(net1(), warm_capped_options, warm_seams);
+  for (const Pos& p : model_positions()) (void)warm_capped.run(p.state, 2);
   for (const Pos& p : where_from) {
     for (const int depth : h_depths(p, deepest)) {
       SearchOptions base = with_history(2, false, false);
@@ -2063,6 +2078,39 @@ Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
           }
         }
       }
+      // H1: the evasion cap at its default, both on, a new Search and the full-history one.
+      std::map<std::tuple<std::uint64_t, Value, Value>, SearchResult> capped_fresh;
+      for (int k = 0; k < 2; ++k) {
+        const std::string where = p.name + ", depth " + std::to_string(depth) + ", both on, the evasion cap at its default" + (k == 1 ? ", history full" : "");
+        Run run;
+        if (k == 0) {
+          run = run_search(net1(), p.state, depth, warm_capped_options);
+        } else {
+          logging = &run.nodes;
+          run.out = warm_capped.run(p.state, depth);
+          logging = nullptr;
+        }
+        check_outcome(run.out, p.state, where);
+        out.all.add(check_h_nodes(run.nodes, 1, warm_capped_options, where));
+        for (const NodeLog& n : run.nodes) {
+          if (n.rep.q != warm_capped_options.quiescence_turns || n.rep.in_check != 0 || n.rep.end == NodeEnd::Refused) continue;
+          const auto key = std::make_tuple(n.state.zobrist(), n.rep.alpha, n.rep.beta);
+          if (k == 0) {
+            capped_fresh.emplace(key, n.rep.result);
+            continue;
+          }
+          const auto it = capped_fresh.find(key);
+          if (it == capped_fresh.end()) continue;
+          ++out.capped_q_roots_compared;
+          const SearchResult& a = it->second;
+          const SearchResult& b = n.rep.result;
+          if (a.value != b.value) ++out.capped_values_differ;
+          if (a.proven != b.proven) ++out.capped_proven_differ;
+          if (a.proven && b.proven && a.bound == Bound::Exact && b.bound == Bound::Exact && a.value != b.value) {
+            t5d_test::record_failure(__FILE__, __LINE__, where + ": a q-root proven EXACT at two values with history full and empty");
+          }
+        }
+      }
     }
   }
   drop_qreferences();
@@ -2072,9 +2120,11 @@ Nm15History nm15_a_history(const std::vector<Pos>& where_from, int deepest) {
 void print_nm15_history(const char* what, const Nm15History& r) {
   std::printf("  NM15 (a) %s, killers and history both off, each on, both on and both with history full: %zu roots equal to the reference, "
               "exact and proven (%zu passed over); %zu nodes, %zu claims held (%zu past the cap); %llu quiet cut-offs, %llu killer sub-moves "
-              "scored; %zu q-roots not in check equal with history full and empty\n",
+              "scored; %zu q-roots not in check equal with history full and empty; with the evasion cap at its default %zu q-roots "
+              "compared, %zu values and %zu proven bits differing, no proven EXACT value differing\n",
               what, r.compared, r.passed_over, r.all.nodes, r.all.claims, r.all.too_big, static_cast<unsigned long long>(r.quiet_cutoffs),
-              static_cast<unsigned long long>(r.killer_hits), r.q_roots_compared);
+              static_cast<unsigned long long>(r.killer_hits), r.q_roots_compared, r.capped_q_roots_compared, r.capped_values_differ,
+              r.capped_proven_differ);
 }
 
 // The positions of NM15 (a)'s default case: model_positions() and four built ones, each at depth 2 (the
@@ -2093,6 +2143,7 @@ TEST(heuristics_nm15_a_history_on_and_off_the_root_equals_the_reference) {
   CHECK(r.quiet_cutoffs > 0);
   CHECK(r.killer_hits > 0);
   CHECK(r.q_roots_compared > 0);
+  CHECK(r.capped_q_roots_compared > 0);
   CHECK(r.all.claims > 0);
 }
 
@@ -2441,6 +2492,51 @@ TEST(heuristics_killers_recorded_where_history_is_updated_at_their_ply_and_clear
               "sub-moves scored in all\n",
               compared, all.records, static_cast<unsigned long long>(all.hits));
   CHECK_EQ(compared, sample.size());
+}
+
+// ==== A killer of a turn of more sub-moves than it keeps (the review of commits 2 and 3, H2) ======================
+
+TEST(heuristics_killers_a_cut_off_by_a_turn_of_more_sub_moves_than_killer_moves_keeps_its_first) {
+  // Killers on alone with killer_moves 1, depth 2, on two positions where White plays two mandatory boards a
+  // turn (wide_position(2, 0, seed): seeds 5 and 6, quiescence 0 and 2), so that quiet turns of two sub-moves
+  // cut off below the root. Each such cut-off is counted in quiet_cutoffs_over_killer_size, and the killer it
+  // recorded at its node's ply holds exactly its first sub-move (read from the node's own hook, as the node
+  // ends). Nothing else in the suite reaches a cut-off by a quiet turn of more than one sub-move: every position
+  // of positions() plays one board a turn at depth 2 (recorded on 8 December 2026: no such cut-off at all).
+  std::uint64_t over = 0;
+  std::uint64_t cutoffs = 0;
+  std::size_t held = 0;  // nodes whose quiet cut had more sub-moves than the killer keeps, checked
+  for (const std::uint64_t seed : {std::uint64_t{5}, std::uint64_t{6}}) {
+    for (const int turns : {0, 2}) {
+      SearchOptions o = h_options(turns, true);
+      o.set_heuristics(false);
+      o.killers = true;
+      o.killer_moves = 1;
+      const Search* watched = nullptr;
+      const std::string where = "wide_position(2, 0, " + std::to_string(seed) + "), quiescence " + std::to_string(turns);
+      SearchSeams seams;
+      seams.on_node = [&watched, &held, &where](const NodeReport& rep) {
+        if (rep.quiet_cut.size() <= 1 || watched == nullptr) return;
+        ++held;
+        const KillerSlots& k = watched->killers(rep.ply);
+        if (k.first.held != 1 || !(k.first.moves[0] == rep.quiet_cut.front())) {
+          t5d_test::record_failure(__FILE__, __LINE__, where + ": the killer of a cut by a turn of " + std::to_string(rep.quiet_cut.size()) +
+                                                           " sub-moves does not hold exactly its first");
+        }
+      };
+      Search search(net1(), o, seams);
+      watched = &search;
+      const SearchOutcome out = search.run(wide_position(2, 0, seed), 2);
+      check_outcome(out, wide_position(2, 0, seed), where);
+      over += out.counters.quiet_cutoffs_over_killer_size;
+      cutoffs += out.counters.quiet_cutoffs;
+    }
+  }
+  std::printf("  %llu of %llu quiet cut-offs by a turn of more sub-moves than killer_moves (1); %zu such nodes, each killer its turn's first "
+              "sub-move\n",
+              static_cast<unsigned long long>(over), static_cast<unsigned long long>(cutoffs), held);
+  CHECK(over > 0);
+  CHECK_EQ(static_cast<std::uint64_t>(held), over);
 }
 
 // ==== The chain digest: history and killers on (the amendment's item B.6) ======================================
