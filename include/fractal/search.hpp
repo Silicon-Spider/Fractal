@@ -599,10 +599,35 @@
 // quiet. A turn left that captures and also plays a quiet move on an optional board (only with the
 // candidate set off, or widened) is left unsearched by the stop: a skip, sound. Capped implies skipped: the
 // node then returns LOWER or NONE and never proves a loss.
-// THE MATE THREAT (6.1 step 4). A node whose null search proves a win for the opponent (the null move, built
-// in a commit of its own) sets NodeReport::mate_threat; so does a node at which the test seam
-// SearchSeams::mate_threat answers true. Where it is set, no turn is reduced and none is skipped by board
-// rank (caps stay: 6.1 step 4 names those two).
+// THE NULL MOVE (6.1 step 4; SearchOptions::null_move, null_min_depth, null_base, null_divisor, null_min_pieces;
+// null_move_applies(), null_move_depth(), null_move_pieces(), null_move_position()). At a node of depth d >=
+// null_min_depth that is not the root nor a PV node, whose window holds no mate score (THE MATE GUARD's
+// extension), that was not itself reached by a null move (NodeAsk::null_child, handed down one level only: never
+// twice in a row), after reverse futility and before the hint: with e the step-3 evaluation, when e >= beta, the
+// rules are the default rules (a ruling: the passed position's state recomputes which timelines are active by the
+// count rule, which only the default rules make exact), some ACTIVE board (rulebook R2: a playable board on an
+// active timeline, in the present or not) holds null_min_pieces or more pieces of the mover's that are not pawns
+// (Pawn or Brawn; royals count: a ruling), and the mover is not in check (its check status asked only then), the
+// node makes a NULL SEARCH. Its position is the one the check test builds: t5d::passed_multiverse (every active
+// board in the present advanced unchanged), the opponent to move, built into a state under the node's rules; if that
+// state cannot be built (its constructor throws) the node makes none (null_refused). The passed position is
+// searched as a child at ply + 1 to depth max(d - 1 - R, 0), R = null_base + d / null_divisor (depth 0: a q-root),
+// with the window (-beta, -beta + 1) and the child told it was reached by a null move (null_tries). THE NULL SEARCH
+// IS NO TURN: its result never enters the node's tally or take(), its line is discarded, it is not among the turns
+// searched, and no line holds it; A VERDICT IS NEVER READ FROM IT. Its worth w = -value: when w >= beta the node
+// returns (beta if w is a mate score, else w; LOWER; not proven) with an empty line, stores nothing and counts
+// null_cuts (NodeEnd::NullCut: AN UNPROVEN CUT); otherwise, when the null child's result proves a win for the
+// opponent (proves_win: the mover is mated if it passes), the node sets THE MATE THREAT (mate_threats); and it goes
+// on to the hint. If the node limit or the stop predicate cuts the null search short, the node is cut short as by
+// any child (NodeEnd::Aborted, nothing searched, nothing stored). The null child's subtree stores in the table as
+// any search does: its entries are true of the positions they are keyed by (a passed board equals its predecessor,
+// which no legal turn makes, so only another null search probes them). With beta no mate score and v <= kScoreClamp
+// (a value that is no mate score), the cut's value lies in beta .. kScoreClamp: never a mate score. Its claim is
+// weaker than any: an unproven LOWER bound clears the parent's upper_ok, so a proof through such a node is lost,
+// never falsified. The d read is the depth asked (the restored one at a child that restored), before any IIR.
+// THE MATE THREAT (6.1 step 4). A node whose null search proves a win for the opponent sets NodeReport::mate_threat;
+// so does a node at which the test seam SearchSeams::mate_threat answers true. Where it is set, no turn is reduced
+// and none is skipped by board rank (caps stay: 6.1 step 4 names those two).
 // LATE-MOVE REDUCTIONS (SearchOptions::lmr, lmr_min_depth, lmr_after, lmr_deep_depth, lmr_deep_after, lmr_r,
 // lmr_deep_r, lmr_pv_less; late_move_reduction()). A QUIET turn that is not the node's first, at a node of depth
 // d >= lmr_min_depth (the root and PV nodes included; the first turn is never reduced), after lmr_after turns
@@ -1190,6 +1215,24 @@ struct LateMoveReduction {
 /// reduced depth max(depth - 1 - r, 1) when that is below depth - 1, else not reduced.
 LateMoveReduction late_move_reduction(const SearchOptions& o, bool pv, int depth, std::uint64_t searched, bool quiet, bool guard,
                                       bool threat) noexcept;
+/// Whether the null move may be tried at a node (header comment, "The null move"), before its evaluation, its check
+/// status and its position are read: the switch on, not the root (`ply` 0), not a PV node, a depth of null_min_depth
+/// or more, a node not itself reached by a null move (`null_child`: never twice in a row), and neither `alpha` nor
+/// `beta` a mate score.
+bool null_move_applies(const SearchOptions& o, int ply, bool pv, int depth, Value alpha, Value beta, bool null_child) noexcept;
+/// The depth the null search of a node of `depth` is made to: max(depth - 1 - R, 0), R = null_base + depth /
+/// null_divisor (integer division).
+int null_move_depth(const SearchOptions& o, int depth) noexcept;
+/// The null move's piece condition: some ACTIVE board of `s` (a playable board on an active timeline, in the present or
+/// not: rulebook R2) holds at least `least` pieces of the mover's that are not pawns (Pawn or Brawn; royals count).
+bool null_move_pieces(const t5d::GameState& s, int least) noexcept;
+/// Whether the null move may be made from the position `s` itself: its rules are the default rules, and the piece
+/// condition holds with null_min_pieces.
+bool null_move_position_allowed(const SearchOptions& o, const t5d::GameState& s) noexcept;
+/// The null move's PASSED POSITION of the turn start `s` (header comment, "The null move"): t5d::passed_multiverse(s)
+/// - every active board in the present advanced unchanged - with the opponent to move, built into a state under
+/// s.rules(); nullopt when that state cannot be built (its constructor threw).
+std::optional<t5d::GameState> null_move_position(const t5d::GameState& s);
 
 /// The most turns SearchOptions::quiescence_turns may give a q-node (0, 2 and 4 in play).
 inline constexpr int kMaxQuiescence = 8;
@@ -1444,8 +1487,12 @@ struct NodeReport {
   /// node's result is of exactly this depth.
   int restore_depth = -1;
   bool restored = false;       // ... and it was in check, so searched at the unreduced depth
-  bool null_child = false;     // reached by a null move: it makes none itself
-  bool mate_threat = false;    // its null search proved a win for the opponent
+  bool null_child = false;     // reached by a null move: it makes none itself (a q-root reached so included)
+  bool mate_threat = false;    // its null search proved a win for the opponent (or the test seam set it)
+  /// The null move (header comment, "The null move"): it made a null search (its child is the report at ply + 1 with
+  /// null_child set); the passed position could not be built, so it made none.
+  bool null_tried = false;
+  bool null_refused = false;
   bool evaluated = false;      // a node of depth >= 1 that evaluated at step 3 (6.1 step 3)
   /// The children whose results the take rule typed by as_shallower: those it took whose result
   /// depth was less than the depth it searched them for ("The depth a claim is of").
@@ -1665,7 +1712,8 @@ class Search {
   }
   // A q-node with `q` turns left (header comment, "The horizon"); `q_root`: of depth 0, the
   // one q-node that probes and stores.
-  SearchResult qnode(const t5d::GameState& s, int q, Value alpha, Value beta, int ply, Line& line, bool q_root);
+  // `null_child`: a q-root that is a null move's child (reported so; it searches as any q-root).
+  SearchResult qnode(const t5d::GameState& s, int q, Value alpha, Value beta, int ply, Line& line, bool q_root, bool null_child = false);
   // A child's result taken into a node's tally and line, under `moves`, the turn that reached
   // it; true on a cut-off (the best reaches beta). Search::node and the q-node both call it.
   // The child's result is typed by the take rule (taken_result) for `needed` depth, from
