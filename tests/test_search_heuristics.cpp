@@ -76,6 +76,13 @@
 //    from the turns it took), its cap, its stop and pass-overs; the sweep's rows with every cap 1; the mate guard
 //    keeping a proven loss, the default caps reached on a wide position, the stop and pass-over with a band hint and
 //    with the candidate limit off, a capture searched past the cap; and the chain digest with the caps on too.
+//  - late-move reductions (section 6): where they apply and how deep, every condition at its edges; check_h_nodes
+//    holds each reduced turn turn by turn (quiet, not the first, after lmr_after turns, not under the guard or the
+//    mate threat, to the depth the rules give, asked to restore the unreduced depth, searched again at full depth
+//    when its shallower result passed alpha) and counts the reductions from the children's reports; the sweep's rows
+//    to depth 3 far from the defaults; children restored in check, turns searched again, results typed, nodes cut
+//    short in a reduced turn under node limits, the defaults at a node of depth 3, the mate threat through the test
+//    seam; and the chain digest with the reductions on too.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -309,6 +316,7 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     } else if (r.cap != 0 || r.cap_reached || r.cap_skips != 0 || r.caps_withheld != 0) {
       fail("a late-move cap at a q-node or a node not entered");
     }
+    if ((r.q >= 0 || r.table_cut || r.end == NodeEnd::Refused) && (r.reduced != 0 || r.lmr_researched != 0)) fail("a reduction at a node that searched no turn of its own");
 
     // ---- the depths: searched, of the result, stored ----
     if (r.iir) ++tally.iir;
@@ -392,24 +400,65 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         if (nodes[j].rep.ply == r.ply + 1 && !nodes[j].rep.null_child) kids.push_back(j);
       }
       std::reverse(kids.begin(), kids.end());
+      // (Late-move reductions: a reduced turn's reports are its reduced search, then its search again at full
+      // depth when that was a shallower result above alpha, then PVS's; when PVS's search was cut short the one
+      // before it is taken. Each reduced turn is held here to the design's section 6, turn by turn.)
       std::uint64_t taken = 0;
       std::uint64_t typed = 0;
+      std::uint64_t reduced_seen = 0;
+      std::uint64_t turn_index = 0;  // turns taken before this one
+      Value best_before = -fractal::kInfinity;
+      const int sd = r.searched_depth;
       for (std::size_t k = 0; k < kids.size();) {
         std::size_t last = k;
         while (last + 1 < kids.size() && nodes[kids[last + 1]].state.zobrist() == nodes[kids[k]].state.zobrist()) ++last;
         const bool final_turn = last + 1 == kids.size();
         std::optional<std::size_t> took = kids[last];
         if (final_turn && r.research_cut) {
-          took = kids[k];
+          took = kids[last - 1];
         } else if (final_turn && r.end == NodeEnd::Aborted) {
           took.reset();
         }
+        const NodeReport& first = nodes[kids[k]].rep;
+        if (first.asked_reduced) {
+          const std::uint64_t j = reduced_seen++;
+          const bool guard = turn_index == 0 || fractal::is_mated_score(best_before);
+          if (!o.lmr || !o.pvs) fail("a turn reduced with late-move reductions or PVS off");
+          if (turn_index == 0) fail("the first turn reduced");
+          if (turn_index < static_cast<std::uint64_t>(o.lmr_after)) fail("a turn reduced after " + std::to_string(turn_index) + " turns");
+          if (guard) fail("a turn reduced under the mate guard");
+          if (r.mate_threat) fail("a turn reduced where the mate threat is set");
+          if (sd < o.lmr_min_depth) fail("a turn reduced at depth " + std::to_string(sd));
+          const bool deep = sd >= o.lmr_deep_depth && turn_index >= static_cast<std::uint64_t>(o.lmr_deep_after);
+          int rr = deep ? o.lmr_deep_r : o.lmr_r;
+          if (r.pv) rr = std::max(rr - o.lmr_pv_less, 0);
+          const int want = std::max(sd - 1 - rr, 1);
+          if (rr == 0 || want >= sd - 1) fail("a turn reduced where the reduction is none");
+          if (first.depth != want || first.restore_depth != sd - 1) {
+            fail("a turn reduced to " + std::to_string(first.depth) + " asked to restore " + std::to_string(first.restore_depth) + ", the rules give " +
+                 std::to_string(want) + " and " + std::to_string(sd - 1));
+          }
+          if (j < r.reduced_turns.size() && !quiet_turn_here(r.reduced_turns[j])) fail("a turn reduced that is not quiet");
+          // A shallower result above alpha is searched again at full depth with the null window.
+          const Value a_then = std::max(r.alpha, best_before);
+          const bool cut_short = first.end == NodeEnd::Refused || first.end == NodeEnd::Aborted;
+          if (!cut_short && first.result_depth < sd - 1 && -first.result.value > a_then) {
+            const bool again = last > k && nodes[kids[k + 1]].rep.depth == sd - 1 && !nodes[kids[k + 1]].rep.asked_reduced;
+            if (!again && !(final_turn && r.end == NodeEnd::Aborted)) fail("a reduced turn whose shallower result passed alpha not searched again at full depth");
+          }
+        }
         if (took) {
           ++taken;
-          if (nodes[*took].rep.result_depth < r.searched_depth - 1) ++typed;
+          const NodeReport& kid = nodes[*took].rep;
+          if (kid.result_depth < sd - 1) ++typed;
+          best_before = std::max(best_before, static_cast<Value>(-fractal::taken_result(kid.result, kid.result_depth, sd - 1).value));
         }
+        ++turn_index;
         k = last + 1;
       }
+      if (reduced_seen != r.reduced) fail(std::to_string(r.reduced) + " turns reduced, its children's reports show " + std::to_string(reduced_seen));
+      if (r.reduced_turns.size() != r.reduced) fail("the reduced turns' moves not reported");
+      if (r.lmr_researched > r.reduced) fail("more reduced turns searched again than reduced");
       if (r.searched > 0 && taken != r.searched) {
         fail("its children's reports show " + std::to_string(taken) + " turns taken, the node " + std::to_string(r.searched));
       }
@@ -1153,6 +1202,7 @@ void all_on_far(SearchOptions& x) {
   x.lmr_deep_after = 2;
   x.lmr_r = 1;
   x.lmr_deep_r = 1;
+  x.lmr_pv_less = 0;  // r 1 less 1 at a PV node would reduce nothing at the root of depth 3
   x.late_move_cap = {1, 1, 1, 1};
   x.rank_after = 0;
   x.rank_base = 0;
@@ -1160,6 +1210,10 @@ void all_on_far(SearchOptions& x) {
 
 // Later commits add their rows here (each device on alone, and all on, with the numbers far from their
 // defaults: the design's section 10), each at a depth where its device can fire in the default case.
+// The floors of the late-move reductions' rows (claims, claims of the main search; r 1 under quiescence 2, r 8 under
+// quiescence 0), set from the first run of 8 December 2026 (r 1 under quiescence 2: 3,192 claims, 392 of the main search; r 8 under quiescence 0: 32,609 claims, 33,342 of the main search).
+constexpr std::size_t kLmrFloors[] = {1500, 150, 15000, 15000};
+
 // The floors of the late-move caps' rows (claims, claims of the main search): every cap 1 makes most results LOWER or
 // NONE, so they hold fewer claims than the other rows; set from the first run of 8 December 2026 (every cap 1 under quiescence 2: 2,369 claims, 184 of the main search; under quiescence 0, the limit off: 1,208 claims, 1,422 of the main search).
 constexpr std::size_t kCapsFloors[] = {1000, 80, 600, 700};
@@ -1260,6 +1314,32 @@ std::vector<SweepConfig> sweep_configs() {
   out.push_back({"late-move caps on alone, every cap 1, quiescence 0, limit off", 0, false, false, 2, caps_far, {{"cap_skips", caps}}, kCapsFloors[2],
                  kCapsFloors[3]});
   out.push_back({"late-move caps on alone, every cap 1, quiescence 4", 4, true, true, 2, caps_far, {{"cap_skips", caps}}, 1000, 80});
+  // Late-move reductions on alone, far from their defaults (lmr_min_depth 3, lmr_after 1, lmr_deep_depth 3,
+  // lmr_deep_after 2; lmr_r and lmr_deep_r 1 with lmr_pv_less 0, and again 8 with lmr_pv_less 1), to depth 3: the
+  // root, of depth 3 and a PV node, reduces its third turn on (deeply), its second by lmr_r, each to depth 1.
+  const auto lmr = [](const fractal::SearchCounters& c) { return c.lmr_reductions; };
+  const auto lmr_deep = [](const fractal::SearchCounters& c) { return c.lmr_reductions_deep; };
+  const auto lmr_again = [](const fractal::SearchCounters& c) { return c.lmr_researches; };
+  const auto lmr_far = [](int r) {
+    return [r](SearchOptions& x) {
+      x.set_heuristics(false);
+      x.lmr = true;
+      x.lmr_min_depth = 3;
+      x.lmr_after = 1;
+      x.lmr_deep_depth = 3;
+      x.lmr_deep_after = 2;
+      x.lmr_r = r;
+      x.lmr_deep_r = r;
+      x.lmr_pv_less = r == 1 ? 0 : 1;  // r 1 less 1 at a PV node (the root among them) would reduce nothing there
+    };
+  };
+  out.push_back({"late-move reductions on alone, the numbers far from their defaults, r 1, quiescence 2", 2, true, false, 3, lmr_far(1),
+                 {{"lmr_reductions", lmr}, {"lmr_reductions_deep", lmr_deep}, {"lmr_researches", lmr_again}}, kLmrFloors[0], kLmrFloors[1]});
+  // (r 8 under quiescence 0 with the candidate limit on: with it off the reference's trees at depth 3 reach 337,845 nodes.)
+  out.push_back({"late-move reductions on alone, the numbers far from their defaults, r 8, quiescence 0", 0, true, false, 3, lmr_far(8),
+                 {{"lmr_reductions", lmr}, {"lmr_reductions_deep", lmr_deep}}, kLmrFloors[2], kLmrFloors[3]});
+  out.push_back({"late-move reductions on alone, the numbers far from their defaults, r 1, quiescence 4", 4, true, true, 3, lmr_far(1),
+                 {{"lmr_reductions", lmr}}, 1000, 100});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
   out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
@@ -1275,7 +1355,7 @@ std::vector<SweepConfig> sweep_configs() {
                    all_on_far(x);
                    x.deepen = false;
                  },
-                 {{"rfp_cuts", rfp}, {"iir_nodes", iir}}, 1000, 100});
+                 {{"rfp_cuts", rfp}, {"iir_nodes", iir}, {"lmr_reductions", lmr}}, 1000, 100});
   return out;
 }
 
@@ -2985,6 +3065,10 @@ SearchOptions chain_options(int turns, int devices) {
   o.reverse_futility = devices >= 3;
   o.iir = devices >= 4;
   o.late_move_caps = devices >= 5;
+  o.lmr = devices >= 6;
+  // lmr_pv_less 0, far from its default 1: at the default a PV node reduces nothing by lmr_r 1, and the root of these
+  // searches (depth 3 at most, a PV node) is the one node of depth 3.
+  if (devices >= 6) o.lmr_pv_less = 0;
   return o;
 }
 
@@ -3676,4 +3760,348 @@ TEST(heuristics_history_killers_reverse_futility_iir_and_caps_are_the_caps_commi
               compared, static_cast<unsigned long long>(capped));
   CHECK(compared >= floor_of(82, 6));
   CHECK(capped > 0);
+}
+
+// ==== Late-move reductions (the design's section 6) ===============================================================
+
+TEST(heuristics_late_move_reductions_where_they_apply_and_how_deep) {
+  // late_move_reduction over every condition and its edges: the switch, PVS, a quiet turn, the first turn, the
+  // mate guard, the mate threat, lmr_min_depth, lmr_after, the deeper reduction's depth and count, a PV node's
+  // lmr_pv_less (never below 0, and r = 0 not reduced), and the reduced depth's floor of 1.
+  using fractal::late_move_reduction;
+  SearchOptions o;
+  o.lmr = true;
+  std::size_t checked = 0;
+  const auto expect = [&checked](fractal::LateMoveReduction got, int depth, bool deep, const std::string& what) {
+    ++checked;
+    if (got.depth != depth || got.deep != deep) {
+      t5d_test::record_failure(__FILE__, __LINE__,
+                               what + ": " + std::to_string(got.depth) + (got.deep ? " deep" : "") + ", not " + std::to_string(depth) + (deep ? " deep" : ""));
+    }
+  };
+  // The defaults: d >= 3, after 4 turns, r 1; at d >= 6 after 12 turns, r 2; a PV node 1 less.
+  for (int d = 1; d <= 8; ++d) {
+    expect(late_move_reduction(o, false, d, 4, true, false, false), d >= 3 && d - 2 >= 1 && d - 2 < d - 1 ? std::max(d - 2, 1) : -1, false,
+           "depth " + std::to_string(d) + ", 4 searched");
+    expect(late_move_reduction(o, false, d, 12, true, false, false), d >= 6 ? std::max(d - 3, 1) : (d >= 3 ? d - 2 : -1), d >= 6,
+           "depth " + std::to_string(d) + ", 12 searched");
+  }
+  expect(late_move_reduction(o, false, 5, 3, true, false, false), -1, false, "3 searched, lmr_after 4");
+  expect(late_move_reduction(o, false, 6, 11, true, false, false), 4, false, "11 searched, lmr_deep_after 12");
+  expect(late_move_reduction(o, true, 5, 6, true, false, false), -1, false, "a PV node: r 1 less 1 is 0, not reduced");
+  expect(late_move_reduction(o, true, 7, 12, true, false, false), 5, true, "a PV node, the deeper reduction: r 2 less 1");
+  expect(late_move_reduction(o, false, 5, 0, true, false, false), -1, false, "the first turn");
+  expect(late_move_reduction(o, false, 5, 6, false, false, false), -1, false, "a turn that is not quiet");
+  expect(late_move_reduction(o, false, 5, 6, true, true, false), -1, false, "the mate guard");
+  expect(late_move_reduction(o, false, 5, 6, true, false, true), -1, false, "the mate threat");
+  {
+    SearchOptions off = o;
+    off.lmr = false;
+    expect(late_move_reduction(off, false, 5, 6, true, false, false), -1, false, "the switch off");
+    SearchOptions no_pvs = o;
+    no_pvs.pvs = false;
+    expect(late_move_reduction(no_pvs, false, 5, 6, true, false, false), -1, false, "PVS off");
+  }
+  {
+    // Far from the defaults: lmr_after 1, the deeper reduction from depth 3 after 2 turns, r 8: the floor of 1.
+    SearchOptions far = o;
+    far.lmr_after = 1;
+    far.lmr_deep_depth = 3;
+    far.lmr_deep_after = 2;
+    far.lmr_r = 8;
+    far.lmr_deep_r = 8;
+    expect(late_move_reduction(far, false, 3, 1, true, false, false), 1, false, "r 8 at depth 3 after one turn: depth 1");
+    expect(late_move_reduction(far, false, 3, 2, true, false, false), 1, true, "the deeper reduction at depth 3 after two turns");
+    expect(late_move_reduction(far, true, 9, 2, true, false, false), 1, true, "a PV node, r 8 less 1");
+    expect(late_move_reduction(far, false, 2, 5, true, false, false), -1, false, "depth 2, below lmr_min_depth 3");
+    SearchOptions none = far;
+    none.lmr_r = 0;
+    none.lmr_deep_r = 0;
+    expect(late_move_reduction(none, false, 9, 5, true, false, false), -1, false, "r 0: not reduced");
+  }
+  // lmr_min_depth's range keeps the reduced depth at 1 or more and below d - 1: 2 is refused.
+  SearchOptions two = h_options(2, true);
+  two.table_entries = 0;
+  two.lmr_min_depth = 2;
+  CHECK_THROWS_AS(Search(net1(), two), std::invalid_argument);
+  std::printf("  %zu conditions of late-move reductions held, and lmr_min_depth 2 refused\n", checked);
+  CHECK_EQ(checked, std::size_t{31});
+}
+
+namespace {
+
+// What the reductions of a search's log did (the design's section 10, (e), (f) and (g)).
+struct LmrKinds {
+  std::size_t reduced = 0;         // children searched reduced
+  std::size_t restored = 0;        // ... in check, so searched at the unreduced depth (e)
+  std::size_t again = 0;           // reduced turns searched again at full depth: a shallower result passed alpha (f)
+  std::size_t win_half = 0;        // reduced children whose shallower result proves a win, taken as a proven LOWER (g)
+  std::size_t typed = 0;           // results the take rule typed by as_shallower
+  std::size_t cut_short = 0;       // nodes cut short while they searched a reduced turn
+};
+
+LmrKinds lmr_kinds(const std::vector<NodeLog>& nodes) {
+  LmrKinds k;
+  for (const NodeLog& n : nodes) {
+    const NodeReport& r = n.rep;
+    if (r.asked_reduced) {
+      ++k.reduced;
+      if (r.restored) ++k.restored;
+      if (!r.restored && r.result_depth < r.restore_depth && fractal::proves_win(r.result)) ++k.win_half;
+    }
+    k.again += r.lmr_researched;
+    k.typed += r.shallower_taken;
+    if (r.reduced > 0 && (r.end == NodeEnd::Aborted)) ++k.cut_short;
+  }
+  return k;
+}
+
+void add_kinds(LmrKinds& to, const LmrKinds& k) {
+  to.reduced += k.reduced;
+  to.restored += k.restored;
+  to.again += k.again;
+  to.win_half += k.win_half;
+  to.typed += k.typed;
+  to.cut_short += k.cut_short;
+}
+
+// The searches of the reductions' built case, chosen by a probe on 8 December 2026 (deepening off; test net 1):
+// where a reduced child restored (the mates in one at depth 3), where a shallower result passed alpha and was searched
+// again (the tempting root and Focused - Just Pawns' start at depth 4), and where the defaults reduce (Just Pawns at
+// depth 4: a node of depth 3 that is no PV node, after four turns).
+struct LmrRun {
+  Pos pos;
+  int depth;
+  int turns;
+  bool defaults;
+};
+
+std::vector<LmrRun> lmr_runs() {
+  const Pos m1{"mate in one", mate_in_one()};
+  const Pos m1o{"a mate in one beside optional boards", mate_in_one_beside_optional_boards()};
+  const Pos tm{"tempting: mated candidates", tempting_mated_candidates()};
+  const Pos jp{"Focused - Just Pawns, start", start_of("Focused - Just Pawns")};
+  return {{m1, 3, 2, false}, {m1, 3, 0, false}, {m1o, 3, 2, false}, {m1o, 3, 0, false}, {tm, 4, 2, false}, {jp, 4, 2, false}, {jp, 4, 2, true}};
+}
+
+}  // namespace
+
+TEST(heuristics_late_move_reductions_restored_searched_again_typed_and_cut_short) {
+  // The design's section 10, (e) and (f), and the reductions' CUT SHORT rule. Every switch off but late-move
+  // reductions, test net 1, deepening off, every node held by check_h_nodes (each reduced turn turn by turn: quiet,
+  // not the first, after lmr_after turns, not under the guard or the threat, to the depth the rules give, searched
+  // again at full depth when its shallower result passed alpha):
+  //  - lmr_after 1 and lmr_pv_less 0 (so that the root, a PV node, reduces by lmr_r 1), on lmr_runs(): a reduced
+  //    child in check restored (e), reduced turns searched again at full depth (f), results typed by as_shallower;
+  //  - the defaults (lmr_after 4; at a PV node r 1 less 1 reduces nothing) at nodes of depth 3 below a root of depth 4:
+  //    turns reduced;
+  //  - lmr_after 1 under node limits of 40 to 1,280 nodes: nodes cut short while they searched a reduced turn;
+  //  - the mate threat set through the test seam at every node below the root, depth 4: no turn reduced at such a
+  //    node (check_h_nodes), where without the seam nodes below the root reduce.
+  // The design's (g), a reduced child that proves a win at the reduced depth: no search probed met one (a mate below
+  // the root needs a defender that cannot leave its board for the past); the count is printed, with the loss half.
+  HTally all;
+  LmrKinds far;
+  LmrKinds defaults;
+  LmrKinds limited;
+  std::size_t loss_half = 0;
+  std::uint64_t below_root_free = 0;
+  std::uint64_t below_root_threat = 0;
+  std::size_t threats = 0;
+  std::size_t searches = 0;
+  const auto lmr_options = [](int turns, bool at_defaults) {
+    SearchOptions o = h_options(turns, true);
+    o.set_heuristics(false);
+    o.lmr = true;
+    o.deepen = false;
+    if (!at_defaults) {
+      o.lmr_after = 1;
+      o.lmr_pv_less = 0;
+    }
+    return o;
+  };
+  for (const LmrRun& c : lmr_runs()) {
+    const SearchOptions o = lmr_options(c.turns, c.defaults);
+    const Run run = run_search(net1(), c.pos.state, c.depth, o);
+    const std::string where = c.pos.name + ", depth " + std::to_string(c.depth) + ", quiescence " + std::to_string(c.turns) + (c.defaults ? ", the defaults" : ", lmr_after 1");
+    check_outcome(run.out, c.pos.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, c.depth - 1, c.depth <= 3));
+    add_kinds(c.defaults ? defaults : far, lmr_kinds(run.nodes));
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.asked_reduced && !n.rep.restored && n.rep.result_depth < n.rep.restore_depth && fractal::proves_loss(n.rep.result)) ++loss_half;
+    }
+    ++searches;
+  }
+  const Pos pawns{"Focused - Just Pawns, start", start_of("Focused - Just Pawns")};
+  for (std::uint64_t limit = 40; limit <= 1280; limit *= 2) {
+    SearchOptions o = lmr_options(2, false);
+    o.node_limit = limit;
+    const Run run = run_search(net1(), pawns.state, 4, o);
+    const std::string where = pawns.name + ", lmr_after 1, node limit " + std::to_string(limit);
+    check_outcome(run.out, pawns.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, 3, false));
+    add_kinds(limited, lmr_kinds(run.nodes));
+    ++searches;
+  }
+  for (const bool seam : {false, true}) {
+    const SearchOptions o = lmr_options(2, false);
+    SearchSeams seams;
+    if (seam) seams.mate_threat = [](const GameState&, int, int) { return true; };
+    const Run run = run_search(net1(), pawns.state, 4, o, seams);
+    const std::string where = pawns.name + ", lmr_after 1, depth 4" + (seam ? ", the mate threat set below the root" : "");
+    check_outcome(run.out, pawns.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, 3, false));
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.q >= 0 || n.rep.ply == 0) continue;
+      if (n.rep.mate_threat) ++threats;
+      (seam ? below_root_threat : below_root_free) += n.rep.reduced;
+    }
+    ++searches;
+  }
+  drop_qreferences();
+  std::printf("  %zu searches; lmr_after 1: %zu reduced, %zu restored in check, %zu searched again at full depth, %zu typed, %zu proven wins and %zu "
+              "proven losses at the reduced depth taken as their halves; the defaults: %zu reduced; under node limits: %zu reduced, %zu nodes cut "
+              "short in a reduced turn; the mate threat: %llu reductions below the root without it, %llu with it at %zu nodes; %zu claims held\n",
+              searches, far.reduced, far.restored, far.again, far.typed, far.win_half, loss_half, defaults.reduced, limited.reduced, limited.cut_short,
+              static_cast<unsigned long long>(below_root_free), static_cast<unsigned long long>(below_root_threat), threats,
+              all.claims + all.stored_claims);
+  CHECK(far.restored > 0);
+  CHECK(far.again > 0);
+  CHECK(far.typed > 0);
+  CHECK(defaults.reduced > 0);
+  CHECK(limited.cut_short > 0);
+  CHECK(below_root_free > 0);
+  CHECK_EQ(below_root_threat, std::uint64_t{0});
+  CHECK(threats > 0);
+  CHECK(all.claims + all.stored_claims > 0);
+}
+
+// ==== The chain digest: history, killers, reverse futility, IIR, the caps and the reductions on (item B.6) ==========
+
+namespace {
+
+// The digest_all of the search with HISTORY, KILLERS, REVERSE FUTILITY, INTERNAL ITERATIVE REDUCTION, THE LATE-MOVE
+// CAPS AND LATE-MOVE REDUCTIONS ON (chain_options(turns, 6): the caps and the reductions at their defaults but
+// lmr_pv_less 0; iir_min_depth 2) and every other switch off, test net 1, quiescence 2 and 0, on each of positions() at
+// iir_chain_depth's depth. Recorded on 8 December 2026 from the reductions' commit by running this case and copying
+// the `... caps and reductions:` lines it prints. Each later commit's search with these on and its own switch off
+// must reproduce them. (The same with the reductions off is held to kHistoryKillersRfpIirCaps.)
+const HistoryAlone kHistoryKillersRfpIirCapsLmr[] = {
+    {"Very Small, start", 3318078227641050274ULL, 6746798960796141111ULL},
+    {"Very Small - Open, start", 14614810857848398898ULL, 550303786640698954ULL},
+    {"Small, start", 3117977195421001156ULL, 11228362306595357762ULL},
+    {"Focused - Just Kings, start", 14827576107519361771ULL, 14251024406282405499ULL},
+    {"Focused - Just Pawns, start", 1402493097411348583ULL, 10589322150707215303ULL},
+    {"Focused - Just Brawns, start", 462440730912322740ULL, 17368991594697718712ULL},
+    {"Very Small, seed 501, turn 1", 16874567747374826975ULL, 16834320588455536893ULL},
+    {"Very Small, seed 501, turn 2", 14654652390192517157ULL, 2401769157274913015ULL},
+    {"Very Small, seed 501, turn 3", 14809830570771546872ULL, 17193929191934717835ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 8191713297155385860ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 3314807401044897020ULL, 3120946329016450278ULL},
+    {"Very Small, seed 502, turn 2", 6725771508365211646ULL, 15370852688268865652ULL},
+    {"Very Small, seed 502, turn 3", 11307428436471668534ULL, 12294374204911295037ULL},
+    {"Very Small, seed 502, turn 4", 137911436597916171ULL, 17706737988853555158ULL},
+    {"Very Small, seed 502, turn 5", 17589792844011126941ULL, 7400406681584235780ULL},
+    {"Very Small, seed 502, turn 6", 17647406831678062657ULL, 12937417686960508154ULL},
+    {"Very Small - Open, seed 503, turn 1", 10372474255598235939ULL, 6928371349497483444ULL},
+    {"Very Small - Open, seed 503, turn 2", 2622694832861353058ULL, 10626697773906407021ULL},
+    {"Very Small - Open, seed 503, turn 3", 1255292802583891034ULL, 14647050120685929456ULL},
+    {"Very Small - Open, seed 503, turn 4", 14813727683205983925ULL, 11414788916558794807ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 14960648608317078996ULL, 1080506782180721318ULL},
+    {"Very Small - Open, seed 504, turn 2", 7034901820366478667ULL, 17659900286414481121ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 8156802718670625747ULL},
+    {"Very Small - Open, seed 504, turn 4", 17641760430297656959ULL, 14159652607163510741ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 1315728095275268103ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 9145638259601134924ULL},
+    {"Small, seed 505, turn 1", 7321356542870365750ULL, 5347779370936816491ULL},
+    {"Small, seed 505, turn 2", 3496749446123444353ULL, 8653146153358021014ULL},
+    {"Small, seed 505, turn 3", 10312115248679216268ULL, 6921682450853138817ULL},
+    {"Small, seed 505, turn 4", 4159175582427960986ULL, 9886178104030113465ULL},
+    {"Small, seed 505, turn 5", 7827920403801225056ULL, 15638405571515745021ULL},
+    {"Small, seed 505, turn 6", 1153160542005290099ULL, 8919331740743263365ULL},
+    {"Small, seed 506, turn 1", 6513890339827126349ULL, 3034672837909629813ULL},
+    {"Small, seed 506, turn 2", 3943986878110989207ULL, 6175330347947960219ULL},
+    {"Small, seed 506, turn 3", 8331368428542032991ULL, 9587067797300425780ULL},
+    {"Small, seed 506, turn 4", 2775622602566591478ULL, 9194008836216904179ULL},
+    {"Small, seed 506, turn 5", 8609138655634892129ULL, 3063094514089084835ULL},
+    {"Small, seed 506, turn 6", 4339304549100320539ULL, 5143109140124306527ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 6094032480784089520ULL, 2179631882399185836ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 7851162007559335875ULL, 16340614313441139531ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 11584632708390940564ULL, 17067393250881753497ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 2508292016052396458ULL, 18179301574796034770ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 704222366766745875ULL, 9766042593197683461ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 9691151863393250799ULL, 5533867682693114541ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 133138330727656187ULL, 15691197248419887471ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 15280375571704245201ULL, 6644183194291204125ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 17259845810486006733ULL, 12794690002424386887ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 18029995227556069644ULL, 12591157581357340889ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 3327304741691124949ULL, 3708020648157881007ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 663063536039069404ULL, 117901847926534240ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 10253865605517826067ULL, 340591092608746849ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 9758837802152667444ULL, 12740379526422826791ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 5687898190644410132ULL, 16638441385708316014ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 18357157353103250242ULL, 8896616544080697579ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 13554394545474483129ULL, 16223017924215404426ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 3483516168602671583ULL, 4678824041468710480ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 15597057495588946597ULL, 11278397071874877192ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 9971515447095935831ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 15232868733199348246ULL},
+    {"tempting: no candidate", 4042600669172345614ULL, 13987636859034517770ULL},
+    {"tempting: mated candidates", 3831112135914135317ULL, 13714712186073550805ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+}  // namespace
+
+TEST(heuristics_history_killers_reverse_futility_iir_caps_and_reductions_are_the_reductions_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kHistoryKillersRfpIirCapsLmr), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t reduced = 0;
+  for (const Pos& p : sampled(list, "history, killers, reverse futility, IIR, caps and reductions, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kHistoryKillersRfpIirCapsLmr[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      SearchOptions o = chain_options(k == 0 ? 2 : 0, 6);
+      o.iir_min_depth = 2;
+      Search search(net1(), o);
+      const SearchOutcome out = search.run(at.state, iir_chain_depth(at));
+      got[k] = digest_all(out, at.state.multiverse().even());
+      reduced += out.counters.lmr_reductions;
+    }
+    std::printf("  history, killers, reverse futility, IIR, caps and reductions: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(),
+                static_cast<unsigned long long>(got[0]), static_cast<unsigned long long>(got[1]));
+    if (got[0] != kHistoryKillersRfpIirCapsLmr[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the reductions commit's search");
+    if (got[1] != kHistoryKillersRfpIirCapsLmr[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the reductions commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with history, killers, reverse futility, IIR, the caps and the reductions on under quiescence 2 and 0: "
+              "each the reductions commit's search, node for node, %llu turns reduced\n",
+              compared, static_cast<unsigned long long>(reduced));
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(reduced > 0);
 }
