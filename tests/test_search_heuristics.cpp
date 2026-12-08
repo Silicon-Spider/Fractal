@@ -61,6 +61,10 @@
 //  - killers (section 3): their slots by hand, their model at every node of every ply (recorded where
 //    history is updated, at the node's ply, cleared at each run), in the bands and NM15 (a) cases, and
 //    the chain digest of history and killers on together.
+//  - reverse futility (section 4): where it applies and its value, every condition at its edges; check_h_nodes
+//    holds each cut to its depth, window, check status and value; the sweep's rows far from its defaults
+//    and at them; the mate in two it prunes at the defender's node (the bootstrap net), its proof lost and no
+//    claim false; and the chain digest of history, killers and reverse futility on together.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -149,6 +153,7 @@ struct HTally {
   std::size_t null_children = 0;
   std::size_t mate_threats = 0;
   std::size_t first_turn_cutoffs = 0;  // main-search nodes cut off by the first turn they searched
+  std::size_t read_in_check = 0;       // nodes not asked to restore whose step-3 check status was asked and found in check
 
   void add(const HTally& t) {
     nodes += t.nodes;
@@ -170,6 +175,7 @@ struct HTally {
     null_children += t.null_children;
     mate_threats += t.mate_threats;
     first_turn_cutoffs += t.first_turn_cutoffs;
+    read_in_check += t.read_in_check;
   }
 };
 
@@ -233,6 +239,18 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       if (r.searched != 0) fail("an unproven cut that searched a turn of its own");
       if (r.q >= 0 || r.ply == 0 || r.pv) fail("an unproven cut at a q-node, the root or a PV node");
     }
+    if (r.end == NodeEnd::ReverseFutility) {
+      // Reverse futility (6.1 step 4): its switch on, at a depth of 1 to rfp_depth (the depth it searched
+      // at, the restored one at a child that restored), no mate score in its window, the mover found not in
+      // check, and its value the evaluation less the margin a turn of depth, at or above beta.
+      if (!o.reverse_futility) fail("reverse futility with its switch off");
+      if (r.searched_depth < 1 || r.searched_depth > o.rfp_depth) fail("reverse futility at depth " + std::to_string(r.searched_depth));
+      if (fractal::is_mate_score(r.alpha) || fractal::is_mate_score(r.beta)) fail("reverse futility with a mate score in its window");
+      if (r.in_check != 0) fail("reverse futility at a node whose check status is not 'not in check'");
+      if (!r.evaluated) fail("reverse futility at a node that did not evaluate");
+      if (res.value != fractal::reverse_futility_value(o, r.searched_depth, ref.evaluation(n.state))) fail("reverse futility's value is not e - margin x d");
+      if (res.value < r.beta) fail("reverse futility below beta");
+    }
 
     // ---- the depths: searched, of the result, stored ----
     if (r.iir) ++tally.iir;
@@ -285,7 +303,18 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         }
       }
       if (r.in_check != -1) {
+        if (r.in_check == 1 && !r.asked_reduced) ++tally.read_in_check;
         if (!r.evaluated) fail("a check status asked at a node that did not evaluate");
+        // Asked only when it will be read (the design's section 2): at a node not asked to restore, when
+        // reverse futility's value test passed or the null move's did (e >= beta).
+        if (!r.asked_reduced) {
+          const Value e = ref.evaluation(n.state);
+          // (The depth reverse futility reads is the depth asked, or restored: the result's, before any IIR.)
+          const bool rfp_test = o.reverse_futility && r.result_depth >= 1 && r.result_depth <= o.rfp_depth &&
+                                fractal::reverse_futility_value(o, r.result_depth, e) >= r.beta;
+          const bool null_test = o.null_move && r.depth >= o.null_min_depth && !r.null_child && e >= r.beta;
+          if (!rfp_test && !null_test) fail("a check status asked where no value test of 6.1 step 4 passed");
+        }
         if ((r.in_check == 1) != in_check(n.state)) fail("a check status other than in_check's");
         if (r.check_spared && !fractal::flag_covers_check(n.state, o.evaluator.scope)) fail("the flag spared a call where it does not cover check");
       } else if (r.check_spared) {
@@ -1109,10 +1138,32 @@ std::vector<SweepConfig> sweep_configs() {
                    x.killers = true;
                  },
                  {{"quiet_cutoffs", quiet}, {"killer_hits", hits}}, 2000, 80});
+  // Reverse futility on alone: far from its defaults (every depth, a margin of 0), under quiescence 2 and 0,
+  // and at its defaults; each must cut (its depth-1 nodes below the root are where it fires at depth 2).
+  const auto rfp = [](const fractal::SearchCounters& c) { return c.rfp_cuts; };
+  const auto rfp_far = [](SearchOptions& x) {
+    x.set_heuristics(false);
+    x.reverse_futility = true;
+    x.rfp_depth = fractal::kMaxPly;
+    x.rfp_margin = 0;
+  };
+  out.push_back({"reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 2", 2, true, false, 2, rfp_far, {{"rfp_cuts", rfp}}, 1000, 100});
+  out.push_back({"reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 0, limit off", 0, false, false, 2, rfp_far, {{"rfp_cuts", rfp}},
+                 1000, 800});
+  out.push_back({"reverse futility on alone, its defaults, quiescence 2", 2, true, false, 2,
+                 [](SearchOptions& x) {
+                   x.set_heuristics(false);
+                   x.reverse_futility = true;
+                 },
+                 {{"rfp_cuts", rfp}}, 1000, 100});
+  out.push_back({"reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 4", 4, true, true, 2, rfp_far, {{"rfp_cuts", rfp}}, 2000, 80});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
   out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
-                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}, {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }}},
+                 {{"quiet_cutoffs", quiet},
+                  {"killer_hits", hits},
+                  {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }},
+                  {"rfp_cuts", rfp}},
                  1000, 100});
   return out;
 }
@@ -2461,4 +2512,297 @@ TEST(heuristics_history_and_killers_are_the_killers_commits_search_node_for_node
               compared, static_cast<unsigned long long>(killer_hits));
   CHECK(compared >= floor_of(82, 6));
   CHECK(killer_hits > 0);
+}
+
+// ==== Reverse futility (the design's section 4) ==================================================================
+
+TEST(heuristics_reverse_futility_where_it_applies_and_the_value_it_returns) {
+  // reverse_futility_applies and reverse_futility_value, the two halves of the rule the node reads, over every
+  // condition and its edges: the switch, the root, a PV node, the depths 1 to rfp_depth (0: never), and a window
+  // with a mate score at either edge (the mate guard's extension: alpha's too, which only the window
+  // (-kMateLeast, -kScoreClamp) shows apart from beta's, since a node that is no PV node has a null window).
+  using fractal::kMateLeast;
+  using fractal::kScoreClamp;
+  using fractal::reverse_futility_applies;
+  using fractal::reverse_futility_value;
+  SearchOptions o;
+  o.reverse_futility = true;
+  std::size_t checked = 0;
+  const auto expect = [&checked](bool got, bool want, const std::string& what) {
+    ++checked;
+    if (got != want) t5d_test::record_failure(__FILE__, __LINE__, what + ": " + (got ? "applies" : "does not apply"));
+  };
+  for (int depth = 0; depth <= 6; ++depth) {
+    expect(reverse_futility_applies(o, 1, false, depth, 0, 1), depth >= 1 && depth <= 4, "depth " + std::to_string(depth) + " at the default rfp_depth");
+  }
+  expect(reverse_futility_applies(o, 0, false, 1, 0, 1), false, "the root");
+  expect(reverse_futility_applies(o, 5, true, 1, 0, 1), false, "a PV node");
+  expect(reverse_futility_applies(o, 5, false, 1, 0, 1), true, "a node at ply 5");
+  {
+    SearchOptions off = o;
+    off.reverse_futility = false;
+    expect(reverse_futility_applies(off, 1, false, 1, 0, 1), false, "the switch off");
+  }
+  {
+    SearchOptions never = o;
+    never.rfp_depth = 0;
+    for (const int depth : {1, 2, 4, fractal::kMaxPly}) expect(reverse_futility_applies(never, 1, false, depth, 0, 1), false, "rfp_depth 0");
+    SearchOptions every = o;
+    every.rfp_depth = fractal::kMaxPly;
+    for (const int depth : {1, 2, 4, fractal::kMaxPly}) expect(reverse_futility_applies(every, 1, false, depth, 0, 1), true, "rfp_depth kMaxPly");
+  }
+  // The windows: the null windows at every edge of the clamp, and the open window's.
+  expect(reverse_futility_applies(o, 1, false, 1, kScoreClamp - 1, kScoreClamp), true, "(kScoreClamp - 1, kScoreClamp)");
+  expect(reverse_futility_applies(o, 1, false, 1, kScoreClamp, kMateLeast), false, "beta a mating score");
+  expect(reverse_futility_applies(o, 1, false, 1, kMateLeast, kMateLeast + 1), false, "both mating scores");
+  expect(reverse_futility_applies(o, 1, false, 1, -kScoreClamp, -kScoreClamp + 1), true, "(-kScoreClamp, -kScoreClamp + 1)");
+  expect(reverse_futility_applies(o, 1, false, 1, -kMateLeast, -kScoreClamp), false, "alpha a mated score, beta none");
+  expect(reverse_futility_applies(o, 1, false, 1, -kMateLeast - 1, -kMateLeast), false, "both mated scores");
+  expect(reverse_futility_applies(o, 1, false, 1, -fractal::kInfinity, -fractal::kInfinity + 1), false, "the open window's lower edge");
+  // The value: e less the margin a turn of depth, at the defaults and far from them; within an int at the ranges' ends.
+  CHECK_EQ(reverse_futility_value(o, 1, 500), 380);
+  CHECK_EQ(reverse_futility_value(o, 4, 500), 20);
+  CHECK_EQ(reverse_futility_value(o, 3, -kScoreClamp), -kScoreClamp - 360);
+  SearchOptions zero = o;
+  zero.rfp_margin = 0;
+  CHECK_EQ(reverse_futility_value(zero, fractal::kMaxPly, kScoreClamp), kScoreClamp);
+  SearchOptions widest = o;
+  widest.rfp_margin = kScoreClamp;
+  CHECK_EQ(reverse_futility_value(widest, fractal::kMaxPly, -kScoreClamp), -kScoreClamp - kScoreClamp * fractal::kMaxPly);
+  CHECK_EQ(reverse_futility_value(widest, 1, kScoreClamp), 0);
+  std::printf("  %zu conditions of reverse futility held, and its value at the defaults and the ranges' ends\n", checked);
+  CHECK_EQ(checked, std::size_t{26});
+}
+
+namespace {
+
+// THE MATE IN TWO THAT REVERSE FUTILITY PRUNES (the design's section 10, a). One board, White to move at
+// half-turn 2, the first board of its timeline. White: king g2, knight f4, pawns a5 and b5. Black: king a8
+// walled in by its own rook b8, bishop c8 and pawns a7 and b7 (and a6, b6 behind them, blocked by White's
+// pawns), pawns d7 and h5, and a knight h1. Nf4-d5, then Nd5-c7 mates: no Black piece can reach c7 or cover it
+// in one turn, and on Black's earlier board the king's squares hold its own pieces, so it cannot step into the
+// past either (the reference proves the mate below). Black is far ahead in material: a rook, a bishop and four
+// pawns. With quiescence 0 the mated node is at ply 3, so the mate needs a search of depth 4, and the
+// defender's node after Nf4-d5 is a node of depth 3 at ply 1, which is no PV node when a turn was searched
+// before it.
+GameState mate_in_two_far_behind() {
+  return fractal_test::single_line(
+      2, {board_of({{"g2", pc(PieceKind::King, W)}, {"f4", pc(PieceKind::Knight, W)}, {"a5", pc(PieceKind::Pawn, W)}, {"b5", pc(PieceKind::Pawn, W)},
+                    {"a8", pc(PieceKind::King, B)}, {"b8", pc(PieceKind::Rook, B)}, {"c8", pc(PieceKind::Bishop, B)}, {"a7", pc(PieceKind::Pawn, B)},
+                    {"b7", pc(PieceKind::Pawn, B)}, {"a6", pc(PieceKind::Pawn, B)}, {"b6", pc(PieceKind::Pawn, B)}, {"d7", pc(PieceKind::Pawn, B)},
+                    {"h5", pc(PieceKind::Pawn, B)}, {"h1", pc(PieceKind::Knight, B)}})});
+}
+
+// The position after the root's turn whose text is `turn`.
+std::optional<GameState> after_turn(const GameState& root, const std::string& turn) {
+  const Neutral neutral;
+  TurnGenerator gen(root, neutral, TurnUnit::Successors);
+  while (std::optional<t5d::GeneratedTurn> t = gen.next()) {
+    if (text_of(t->moves, root.multiverse().even()) == turn) return t->result;
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
+TEST(heuristics_reverse_futility_at_the_defenders_node_loses_a_mate_in_two_and_no_claim_is_false) {
+  // The bootstrap net (material must show), quiescence 0, deepening off, depth 4, every switch off but reverse
+  // futility. With it off the root proves the mate. At its defaults it does not reach the defender's node
+  // (Black's evaluation there less 3 x 120 is below the window the first turn set), but it cuts elsewhere and
+  // asks check statuses that are in check. With a margin of 0 it cuts at the defender's node after Nf4-d5
+  // (ply 1, depth 3, no PV node): the proof is lost, the root's result is neither proven nor a mate. Every node
+  // of the three searches is held by check_h_nodes.
+  const GameState root = mate_in_two_far_behind();
+  const std::optional<GameState> defender = after_turn(root, "(0T1)Nf4(0T1)d5");
+  REQUIRE(defender.has_value());
+  const auto options = [](int mode) {
+    SearchOptions o = h_options(0, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.reverse_futility = mode > 0;
+    if (mode == 2) o.rfp_margin = 0;
+    return o;
+  };
+  {
+    QReference& ref = qreference(0, ref_of(options(0)));
+    ref.unlimited();
+    REQUIRE_EQ(ref.value(root, 4, 0), fractal::mating_at(3));
+  }
+  HTally all;
+  SearchResult results[3];
+  std::uint64_t cuts[3] = {0, 0, 0};
+  std::size_t read_in_check = 0;
+  bool at_defender = false;
+  for (int mode = 0; mode < 3; ++mode) {
+    const SearchOptions o = options(mode);
+    const Run run = run_search(boot(), root, 4, o);
+    const std::string where = std::string("the mate in two far behind, ") + (mode == 0 ? "reverse futility off" : mode == 1 ? "its defaults" : "rfp_margin 0");
+    check_outcome(run.out, root, where);
+    const HTally t = check_h_nodes(run.nodes, 0, o, where);
+    all.add(t);
+    results[mode] = run.out.result;
+    cuts[mode] = run.out.counters.rfp_cuts;
+    if (mode == 1) read_in_check = t.read_in_check;
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.ply != 1 || n.state.zobrist() != defender->zobrist() || !t5d::same_position(n.state, *defender)) continue;
+      if (mode == 2) {
+        if (n.rep.end == NodeEnd::ReverseFutility && !n.rep.pv && n.rep.depth == 3) at_defender = true;
+      } else if (n.rep.end == NodeEnd::ReverseFutility) {
+        t5d_test::record_failure(__FILE__, __LINE__, where + ": reverse futility at the defender's node");
+      }
+    }
+  }
+  drop_qreferences();
+  std::printf("  the mate in two, depth 4: off %d %s%s; defaults %d %s%s (%llu cuts, %zu check statuses in check); rfp_margin 0 %d %s%s (%llu "
+              "cuts, the defender's node cut: %s); %zu claims and %zu stored claims held\n",
+              results[0].value, fractal::bound_name(results[0].bound), results[0].proven ? " proven" : "", results[1].value, fractal::bound_name(results[1].bound),
+              results[1].proven ? " proven" : "", static_cast<unsigned long long>(cuts[1]), read_in_check, results[2].value,
+              fractal::bound_name(results[2].bound), results[2].proven ? " proven" : "", static_cast<unsigned long long>(cuts[2]), at_defender ? "yes" : "no",
+              all.claims, all.stored_claims);
+  CHECK(fractal::proves_win(results[0]));
+  CHECK_EQ(results[0].value, fractal::mating_at(3));
+  CHECK(fractal::proves_win(results[1]));
+  CHECK(cuts[0] == 0 && cuts[1] > 0 && cuts[2] > 0);
+  CHECK(read_in_check > 0);
+  CHECK(at_defender);
+  CHECK(!results[2].proven);
+  CHECK(!fractal::is_mate_score(results[2].value));
+  CHECK(all.claims > 0);
+}
+
+// ==== The chain digest: history, killers and reverse futility on (the amendment's item B.6) =======================
+
+namespace {
+
+// The digest_all of the search with HISTORY, KILLERS AND REVERSE FUTILITY ON at their defaults and every other
+// switch off, test net 1, the options of kSwitchesOff, quiescence 2 and 0, on each of positions() at h_depths()'
+// deepest. Recorded on 8 December 2026 from the reverse-futility commit by running this case and copying the
+// `history, killers and reverse futility:` lines it prints. Each later commit's search with these on and its own
+// switch off must reproduce them. (History and killers with reverse futility off are held to kHistoryKillers by
+// heuristics_history_and_killers_are_the_killers_commits_search_node_for_node.)
+const HistoryAlone kHistoryKillersRfp[] = {
+    {"Very Small, start", 16940952704052809069ULL, 16060163215701631721ULL},
+    {"Very Small - Open, start", 6762960389422524787ULL, 15614221338210115044ULL},
+    {"Small, start", 5719245985574854854ULL, 6863258198898140563ULL},
+    {"Focused - Just Kings, start", 9060906113824424776ULL, 6613833073030944896ULL},
+    {"Focused - Just Pawns, start", 12474736729792585102ULL, 5563608334244711027ULL},
+    {"Focused - Just Brawns, start", 3541301719648025228ULL, 16848844319007755822ULL},
+    {"Very Small, seed 501, turn 1", 11905672079836941689ULL, 10016683212436696380ULL},
+    {"Very Small, seed 501, turn 2", 8409342412866611961ULL, 9013971956245800337ULL},
+    {"Very Small, seed 501, turn 3", 1774252366904756175ULL, 2028673395955165867ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 8191713297155385860ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 833299497033460333ULL, 14263365846538222733ULL},
+    {"Very Small, seed 502, turn 2", 2072901908223307530ULL, 13931962425984401234ULL},
+    {"Very Small, seed 502, turn 3", 12130503955149282360ULL, 10864926827535703545ULL},
+    {"Very Small, seed 502, turn 4", 15183113725448986276ULL, 13348392776636548274ULL},
+    {"Very Small, seed 502, turn 5", 17589792844011126941ULL, 8636433723911700229ULL},
+    {"Very Small, seed 502, turn 6", 1160405171692139300ULL, 6411434258343714846ULL},
+    {"Very Small - Open, seed 503, turn 1", 17804298803732968842ULL, 12427154765290928047ULL},
+    {"Very Small - Open, seed 503, turn 2", 8066054126820896509ULL, 3728517012360209345ULL},
+    {"Very Small - Open, seed 503, turn 3", 10391963218800796745ULL, 18127508271459859053ULL},
+    {"Very Small - Open, seed 503, turn 4", 2325854311961002595ULL, 15297808730119929135ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 4080252645818880290ULL, 7547347937287472066ULL},
+    {"Very Small - Open, seed 504, turn 2", 2445324306809875760ULL, 5519339192611062663ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 8156802718670625747ULL},
+    {"Very Small - Open, seed 504, turn 4", 6754753399755967482ULL, 8014086166994592382ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 1654341186141814236ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 856563188086735286ULL},
+    {"Small, seed 505, turn 1", 10766024506330763212ULL, 4538098183170169510ULL},
+    {"Small, seed 505, turn 2", 16920605527250557819ULL, 9740128524148184103ULL},
+    {"Small, seed 505, turn 3", 15993488670908958138ULL, 1935712663757814717ULL},
+    {"Small, seed 505, turn 4", 3739451432260657511ULL, 1893160036050662550ULL},
+    {"Small, seed 505, turn 5", 14944896594456588873ULL, 11426199356949011591ULL},
+    {"Small, seed 505, turn 6", 14013843360253795382ULL, 12553509955681923732ULL},
+    {"Small, seed 506, turn 1", 4144759274685242232ULL, 4984433136868434927ULL},
+    {"Small, seed 506, turn 2", 6343388345669867540ULL, 999536495393513670ULL},
+    {"Small, seed 506, turn 3", 1741600157917413010ULL, 10402012889790550023ULL},
+    {"Small, seed 506, turn 4", 4172263322455174791ULL, 16016153997027370970ULL},
+    {"Small, seed 506, turn 5", 1939603355878561115ULL, 8736149922833221429ULL},
+    {"Small, seed 506, turn 6", 11017918630708059895ULL, 9493057066147452957ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 15376525360652376772ULL, 516244121454030916ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 10177716593800871929ULL, 12853736189790202757ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 15376525360652376772ULL, 516244121454030916ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 10177716593800871929ULL, 12853736189790202757ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 8746311385821558431ULL, 16873727829672388447ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 10362142958672865932ULL, 9470441472263265448ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 7075408776245994059ULL, 7116250447145642534ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 4095892538685020576ULL, 16996556256542800952ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 6330287684114465963ULL, 7830976848019610311ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 6786452505201500023ULL, 2758796939476534723ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 3793227046827660401ULL, 15648529293722704054ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 5317446165878606440ULL, 10490129504910373064ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 9176681197931352309ULL, 11614316695773779391ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 16361287355846026383ULL, 371963739071683687ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 12749891637768303534ULL, 7721776475548364541ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 18086187819862153269ULL, 16711574205162085083ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 8668937037144962030ULL, 15943160441152163915ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 6262016412251933774ULL, 5707657196876580904ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 8563003188816722638ULL, 1919264864606519953ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 1514276840645068331ULL, 8381231650424978119ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 2190979563973419874ULL, 2479876859449578311ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 14955897168781697100ULL, 3541033628725061646ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 2542629512464431403ULL, 8699462395231107393ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 9971515447095935831ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 15232868733199348246ULL},
+    {"tempting: no candidate", 4042837634209353294ULL, 12562173075617845128ULL},
+    {"tempting: mated candidates", 2295884330975436190ULL, 14114354603414511306ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+// The options of the chain digests: history and killers on, and from `devices` 3 reverse futility, every other
+// switch off.
+SearchOptions chain_options(int turns, int devices) {
+  SearchOptions o = with_history(turns, true, true);
+  o.killers = true;
+  o.reverse_futility = devices >= 3;
+  return o;
+}
+
+}  // namespace
+
+TEST(heuristics_history_killers_and_reverse_futility_are_the_reverse_futility_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kHistoryKillersRfp), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t cuts = 0;
+  for (const Pos& p : sampled(list, "history, killers and reverse futility, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kHistoryKillersRfp[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      Search search(net1(), chain_options(k == 0 ? 2 : 0, 3));
+      const SearchOutcome out = search.run(at.state, h_depths(at).back());
+      got[k] = digest_all(out, at.state.multiverse().even());
+      cuts += out.counters.rfp_cuts;
+    }
+    std::printf("  history, killers and reverse futility: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(), static_cast<unsigned long long>(got[0]),
+                static_cast<unsigned long long>(got[1]));
+    if (got[0] != kHistoryKillersRfp[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the reverse-futility commit's search");
+    if (got[1] != kHistoryKillersRfp[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the reverse-futility commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with history, killers and reverse futility on under quiescence 2 and 0: each the reverse-futility "
+              "commit's search, node for node, %llu reverse-futility cuts\n",
+              compared, static_cast<unsigned long long>(cuts));
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(cuts > 0);
 }

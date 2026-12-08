@@ -554,6 +554,16 @@
 // at the verdict, so that every verdict takes its check status from the one function. The
 // unproven fallback and the root's value when cut short reuse the evaluation. With every switch
 // off, no node of depth 1 or more evaluates where the quiescence piece's did not.
+// REVERSE FUTILITY (6.1 step 4; SearchOptions::reverse_futility, rfp_depth, rfp_margin). At a node
+// of depth d, 1 <= d <= rfp_depth, that is not the root nor a PV node, whose window holds no mate
+// score (THE MATE GUARD's extension: neither alpha nor beta), after the probe (a table cut comes
+// first) and before the hint: with e the step-3 evaluation, when e - rfp_margin x d >= beta and the
+// mover is not in check (its check status asked only then), the node returns (e - rfp_margin x d,
+// LOWER, not proven), searches no turn, stores nothing and counts rfp_cuts (NodeEnd::
+// ReverseFutility: AN UNPROVEN CUT). rfp_margin >= 0 and e <= kScoreClamp keep that value in beta ..
+// kScoreClamp: never a mate score. The d read is the depth asked (the restored one at a child that
+// restored). Its claim is weaker than any: an unproven LOWER bound clears the parent's upper_ok, so
+// a proof through such a node is lost, never falsified.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
@@ -1057,6 +1067,14 @@ inline constexpr HeuristicRange kHeuristicRanges[] = {
     {"lmr_deep_r", 0, kMaxPly},
     {"lmr_pv_less", 0, kMaxPly},
 };
+
+/// Whether reverse futility may cut at a node (header comment, "Reverse futility"), before its
+/// evaluation and check status are read: the switch on, not the root (`ply` 0), not a PV node, a
+/// depth of 1 to rfp_depth, and neither `alpha` nor `beta` a mate score.
+bool reverse_futility_applies(const SearchOptions& o, int ply, bool pv, int depth, Value alpha, Value beta) noexcept;
+/// The value reverse futility returns at a node of `depth` whose evaluation is `e`: e - rfp_margin x
+/// depth (it cuts when that reaches beta and the mover is not in check).
+constexpr Value reverse_futility_value(const SearchOptions& o, int depth, Value e) noexcept { return e - o.rfp_margin * depth; }
 
 /// The most turns SearchOptions::quiescence_turns may give a q-node (0, 2 and 4 in play).
 inline constexpr int kMaxQuiescence = 8;

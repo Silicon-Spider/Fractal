@@ -332,7 +332,82 @@ One fault was argued equivalent rather than caught: **KL12, killers ranked with 
 
 ## Reverse futility
 
-To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
+**What it is** (§6.1 step 4 [NA3]): before any generator is built, a node whose static evaluation less a margin a turn of depth already reaches beta returns without searching. The fourth commit of the piece (the design's section 9, item 4) builds it behind `SearchOptions::reverse_futility`, **off by default** until the piece's last commit turns all eight devices on together (the ninth delegate's decision). Its numbers are the fourth delegate's: `rfp_depth` 4 (0 to kMaxPly, 0: never) and `rfp_margin` 120 score units (0 to kScoreClamp), each range-checked and in the table's tag since the machinery's commit.
+
+**As built** (the design's sections 1, 2 and 4; `include/fractal/search.hpp`, "REVERSE FUTILITY"):
+
+- **Where it applies** (`reverse_futility_applies`): the switch on; not the root; not a PV node; a depth of 1 to `rfp_depth`; and neither alpha nor beta a mate score (the design's extension of the mate guard to the two cuts: the window's both edges). A node that is no PV node has a null window, so alpha's test differs from beta's only at the window (−kMateLeast, −kScoreClamp); the unit case holds that window by name.
+- **Its place in the node:** after the probe (a table cut comes first) and after step 3's evaluation, before the hint. The depth read is the depth asked, or the restored one at a child that restored (no child restores before late-move reductions exist).
+- **The test** (`reverse_futility_value`): v = e − `rfp_margin` × d, e the step-3 evaluation. When v ≥ beta the node asks its check status (the quiescence piece's rule: the mover's royal flag where `flag_covers_check` holds, else `in_check`; counted in `inner_checks_asked` or `inner_checks_spared`), and only then; not in check, it returns (v, LOWER, not proven), searches no turn, stores nothing, marks itself skipped and counts `rfp_cuts` (`NodeEnd::ReverseFutility`). In check it goes on as any node. `rfp_margin` ≥ 0 and e ≤ kScoreClamp keep v in beta .. kScoreClamp: never a mate score. At the ranges' ends (−kScoreClamp − kScoreClamp × kMaxPly) v stays within an `int`.
+- **Soundness** (the design's section 1, AN UNPROVEN CUT): the result is unproven, so it clears its parent's `upper_ok`; a proof through such a node is lost, never falsified. Nothing is stored, so no later probe cuts on it.
+- **A check status the royal flag spared** never reaches a verdict under this device: a node whose status is asked and found not in check cuts at once. (The review's R19, a verdict trusting a spared status, stays unreachable until the null move, which asks the status and may go on.)
+
+**The search check with history, killers and reverse futility on** (`--switches history,killers,reverse_futility`): on CI's parameters "findings: 0", checksum **5337023107824995531**; at 10,000 nodes "findings: 0", checksum **10257201554611999217 (467 positions, 2,695,149 nodes; its 10,355.8 s of wall time include about two and a half hours in which the session paused every run while the battery charged)**. Figures, not pins.
+
+**Figures for scale** (the design's section 9, the amendment's item B.7: reverse futility on against off, WITH HISTORY AND KILLERS ON in both arms, every other switch off; the bench's 24 positions on the bootstrap net, each searched to depth 4 and to depth 6 under a cap of 200,000 nodes and under the bench's limit of 5,000 nodes; the history section's method and program, extended with the device's counters, `S/h4/b3/meas/`; thread CPU seconds; Apple clang 15.0.0, Release; load averages 8 to 46, the machine shared; nothing tuned):
+
+| | History, killers and reverse futility | History and killers |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 14 | 14 |
+| Nodes to depth 4, the 14 complete in both | 38,599 | 77,117 |
+| Thread CPU seconds to depth 4 for them | 2.54 | 4.49 |
+| Positions complete at depth 6 (of 24) | 12 | 12 |
+| Nodes to depth 6, the 12 complete in both | 522,565 | 539,125 |
+| Thread CPU seconds to depth 6 for them | 147.89 | 56.70 |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 82 | 80 |
+| `rfp_cuts` (every search of the three) | 38,174 | 0 |
+| Step-3 evaluations (`inner_evaluations`), over all nodes | 187,621 over 5,078,541 | 0 over 5,133,619 |
+| First-turn cut-off share at depth 4, every position | 13,642 / 18,284 = 0.746 | 27,504 / 32,543 = 0.845 |
+| Same root turn at depth 4, of the 14 complete in both | 12 | |
+| Mean absolute difference of exact root values at depth 4 (13 roots) | 41.6 | |
+| Proven wins or losses at depth 4 | 1 | 1 |
+| `generators_built` | 977,918 | 1,015,431 |
+| `generators_stopped_by_nodes` | 417 | 444 |
+| `detector_calls` | 335 | 355 |
+| `detector_stopped_by_nodes` | **118** | 15 |
+
+(The arm with history and killers reproduces the killers section's figures exactly, as it must: the same search.) Reverse futility halves the nodes to depth 4 and takes 3% fewer to depth 6; the first-turn share falls because a node that reverse futility cuts is no longer a node that cuts on its first turn.
+
+**For Fergus: with reverse futility on (history and killers on in both arms), detector calls stopped by their node budget rise from 15 to 118**, and the rise is one position: Very Small - Open, complete to depth 6 in both arms, where stopped generators go from 33 to 243, detector calls from 31 to 239 and stopped detector calls from 13 to 118; its search to depth 6 takes 121.1 thread CPU seconds against 30.0 (the whole rise of the depth-6 time, 147.9 against 56.7), for 33,713 nodes against 31,817. Reverse futility's cuts change which nodes are reached and in what windows, and this tree reaches more positions whose generator spends its budget with no turn found; elsewhere the stopped generators fall (Misc - Timeline Battleground 206 to 20, Strategos 58 to 14, Tactician 23 to 0, all three at the 200,000-node cap in both arms, so trees of one size, not one tree). It is the quiescence piece's cost finding (`docs/MEASUREMENTS.md`, entries 21 and 22) met at other nodes, not a new kind of node; reverse futility proves nothing, so no claim rests on it. Nothing was tuned and no default was decided by it. Same root turn at 12 of 14, with a mean difference of 41.6 at the exact roots: reported, not tuned.
+
+**The tests** (`tests/test_search_heuristics.cpp`, 3 new default cases; the honesty sweep gains 4 rows, 3 of them in the default case; `check_h_nodes` gains reverse futility's rules). No case's hold rests on a default: each sets the switch in `SearchOptions`.
+
+| Case | What it holds |
+| --- | --- |
+| `heuristics_reverse_futility_where_it_applies_and_the_value_it_returns` | `reverse_futility_applies` over 26 conditions: the depths 0 to 6 at the default `rfp_depth`, the root, a PV node, the switch off, `rfp_depth` 0 (never) and kMaxPly (every depth), and seven windows at the clamp's and the mate scores' edges, alpha's mated score with beta none by name; `reverse_futility_value` at the defaults and the ranges' ends |
+| `heuristics_reverse_futility_at_the_defenders_node_loses_a_mate_in_two_and_no_claim_is_false` | The design's (a), on the bootstrap net, quiescence 0, deepening off, depth 4: a mate in two (Nf4-d5, Nd5-c7) against a defender a rook, a bishop and four pawns ahead, its mate proved by the reference first. Off: the root proves the mate (32253, LOWER, proven). At the defaults: the root still proves it (272 cuts elsewhere; at the defender's node Black's evaluation less 3 × 120 is below the window the first turn set), and 13 check statuses are asked and found in check, so the in-check branch is reached. With `rfp_margin` 0: the defender's node after Nf4-d5 (ply 1, depth 3, no PV node) ends in reverse futility, the proof is lost, the root returns −900 not proven. Every node of the three searches held by `check_h_nodes` (1,409 claims and 619 stored claims) |
+| `heuristics_history_killers_and_reverse_futility_are_the_reverse_futility_commits_search_node_for_node` | The chain digest (the amendment's item B.6): history, killers and reverse futility on at their defaults, every other switch off, on the 82 positions under quiescence 2 and 0, recorded from this commit (16 cuts in all). The earlier digests (`kSwitchesOff`, `kHistoryAlone`, `kHistoryKillers`) are reproduced with reverse futility off, unchanged |
+| The honesty sweep (default case) | Three rows to depth 2 over `deep_positions()`: reverse futility on alone far from its defaults (`rfp_depth` kMaxPly, `rfp_margin` 0) under quiescence 2 (22 cuts; 2,501 claims and 786 stored claims held, 156 of the main search's nodes) and quiescence 0 with the limit off (4 cuts; 1,446 and 227, 1,673 of the main search's), and at its defaults under quiescence 2 (14 cuts; 2,517 and 802, 172); each must cut, with floors of 1,000 claims and 100 (800 at quiescence 0) of the main search's. The every-switch-on row now must also cut (`rfp_cuts` among its devices). A long-only row runs the far numbers under quiescence 4 |
+| `check_h_nodes` | At every `ReverseFutility` end: the switch on, a depth of 1 to `rfp_depth`, no mate score in the window, a step-3 evaluation, a check status asked and not in check, the value the reference's evaluation less `rfp_margin` × d, and at or above beta (with the machinery's: no store, an unproven LOWER bound, no mate score, no turn searched, not a q-node, the root or a PV node). At every node not asked to restore that asked its check status: reverse futility's value test (or the null move's, e ≥ beta) passed there, so the status is asked only where it is read. `HTally::read_in_check` counts the statuses found in check |
+
+**Faults** (each planted alone in the builder's own worktree `S/wt-b3`, the suite built, the cases of this commit run in order until one failed, every file restored byte for byte, checked by SHA-256; `S/h4/b3/plant.py`, results `S/h4/b3/faults/c4*.json`). 20 planted, 20 caught:
+
+| Fault | What was planted | Caught by |
+| --- | --- | --- |
+| RF01 | Reverse futility returning proven | the mate in two (`check_h_nodes`: "an unproven cut that is not an unproven LOWER bound") |
+| RF02 | Reverse futility at a PV node | `heuristics_reverse_futility_where_it_applies_and_the_value_it_returns` ("a PV node: applies") |
+| RF03 | Reverse futility in check (no check status asked) | the mate in two (`check_h_nodes`) |
+| RF03b | The check status asked and not read | the mate in two (`check_h_nodes`: a cut whose status is in check) |
+| RF04 | Reverse futility with beta a mate score | the conditions case ("beta a mating score: applies") |
+| RF05 | Reverse futility with ALPHA a mate score | the conditions case ("alpha a mated score, beta none: applies") |
+| RF06 | A reverse-futility cut stored in the table | the mate in two (`check_h_nodes`: "an unproven cut stored an entry") |
+| RF07 | The range check of `rfp_margin` missing (a negative margin accepted) | `heuristics_options_every_switch_off_and_every_number_its_default_and_range` |
+| RF08 | **The default left on** (`reverse_futility = true`) | the options case |
+| RF09 | The margin not multiplied by the depth | the conditions case |
+| RF10 | Reverse futility one depth past `rfp_depth` | the conditions case |
+| RF11 | Reverse futility at the root | the conditions case ("the root: applies") |
+| RF12 | The switch not read | the conditions case |
+| RF13 | The check status asked before the value test | the mate in two (`check_h_nodes`: "a check status asked where no value test of 6.1 step 4 passed") |
+| RF14 | `reverse_futility` left out of the tag | the tag case |
+| RF15 | `rfp_margin` left out of the tag | the tag case |
+| RF16 | The cut returning beta instead of its value | the mate in two (`check_h_nodes`: the value is not e − margin × d) |
+| RF17 | The cut taken one margin early (e − margin × (d − 1)) | the mate in two (`check_h_nodes`) |
+| C19 | An entry stored without the step-3 evaluation (the machinery's C19, the review's R14b) | the mate in two (`check_h_nodes`: "a stored static evaluation where the node made none, or none where it did") |
+| R13b | Step 3 evaluating at PV nodes and with a mate score in the window (the review's R13b) | the mate in two (`check_h_nodes`: "evaluated at step 3 at a PV node") |
+
+The first attempt at RF02, RF04, RF05, RF11 and R13b left a parameter unused and did not build under `-Werror`; each was planted again with the parameter cast to `void`, as listed. The review's R13b, missed while no switch made a node evaluate at a PV node's depth, is caught from this commit on; C19 (R14b), caught from the review's commit on by the every-switch-on row, is caught here by the built position too. The review's R19 (a verdict trusting a spared check status) stays unreachable: a node whose status this device asks and finds not in check cuts at once, so it reaches no verdict; the null move's commit makes it reachable.
+
+**For the tenth commit** (faults only a tree with the default on can show; not planted here): reverse futility's default left off (the inverse of RF08), and `plain()` leaving it on (C14 for this switch).
 
 ## Internal iterative reduction
 
@@ -551,9 +626,18 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 - The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults), "findings: 0" and "checksum as expected" each; `--switches history,killers` 12445899661269530605, and 799350130823785506 at 10,000 nodes, "findings: 0" each (figures).
 - `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
 
+**The reverse-futility commit:**
+
+- `t5d-tests`: "total 366 0 3", "inventory: 29 suites as recorded (t5d-tests.tsv)".
+- Fractal's suites: "total 467 0 0 (467 selected, 10958.9 s)" (the wall time holds about two and a half hours in which the session paused every run while the battery charged; load averages 8 to 70 otherwise), the inventory recorded on purpose by its own command for the three cases added: "24 suites, 467 passed, 0 skipped" (the heuristics suite's 21 default cases). The two thread inventories, recorded by CI's two lines with `--write-inventory`: "24 suites, 147 passed, 320 skipped" and "24 suites, 214 passed, 253 skipped". The split check as CI words it: "24 suites and 467 cases of fractal-tests.tsv, each in exactly one half or named as left out (467 cases held)".
+- `check_provenance` "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing"; `check_docs` "0 problem(s)"; `copy_check` "225 files of this repository", "0 match(es) to settle, 3 waived"; `check_search_calls` "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", "OK"; `shadow_check` "shadow warnings: 0" (search.hpp, search.cpp, the suite). The workflow file parses as YAML, and it and `tools/inventory/bench-signature.txt` are `f05be36`'s.
+- The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults), "findings: 0" and "checksum as expected" each; `--switches history,killers,reverse_futility` 5337023107824995531, and 10257201554611999217 at 10,000 nodes, "findings: 0" each (figures).
+- `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
+- The long cases were not run for this commit; they are run on the IIR commit's tree, which holds this one's rows.
+
 ## Pins
 
-**No pin moved** in the helper's commit, the machinery's, history's, the review's or the killers', and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
+**No pin moved** in the helper's commit, the machinery's, history's, the review's, the killers' or reverse futility's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
 
 **Figures, not pins.** What history alone gave when it was on by default (the bench's signature 3054941862574728927; the default line 974511772856051999; the refused slice 6440511451888719879, 29 verdicts, 10 at the cap, 1 undecided) is in the History section, "With history on by default: figures, not pins". `tools/inventory/bench-signature.txt` and `.github/workflows/ci.yml` were restored from `f05be36` by `git checkout`, not typed. The driver's pins and the quiescence piece's pins take `set_heuristics(false)` (each the earlier piece's search, as the quiescence piece set `quiescence_turns = 0` at the driver's pins); none of their numbers changed.
 

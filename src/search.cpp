@@ -892,6 +892,13 @@ bool Search::inner_evaluation_wanted(int depth, Value alpha, Value beta, int ply
   return false;
 }
 
+bool reverse_futility_applies(const SearchOptions& o, int ply, bool pv, int depth, Value alpha, Value beta) noexcept {
+  // 6.1 step 4, and the mate guard's extension to the cuts (header comment, "Reverse futility").
+  if (!o.reverse_futility || ply == 0 || pv) return false;
+  if (depth < 1 || depth > o.rfp_depth) return false;
+  return !is_mate_score(alpha) && !is_mate_score(beta);
+}
+
 bool Search::inner_check_status(const GameState& s, const StaticEvaluation& ev, NodeReport& rep) {
   const t5d::Colour mover = s.to_move();
   bool checked = false;
@@ -1261,6 +1268,22 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     rep.entry_depth = entry->depth;
   }
   if (inner_evaluation_wanted(depth, alpha, beta, ply, rep.pv, ask)) evaluate_inner();
+
+  // ---- reverse futility (6.1 step 4; header comment, "Reverse futility") --------------------------
+  // Not the root, not a PV node, no mate score in the window, at a depth up to rfp_depth: the
+  // evaluation less the margin a turn of depth, when it reaches beta and the mover is not in check, is
+  // an unproven lower bound. Nothing is stored.
+  if (reverse_futility_applies(options_, ply, rep.pv, depth, alpha, beta)) {
+    evaluate_inner();
+    const Value cut = reverse_futility_value(options_, depth, inner->score);
+    if (cut >= beta && !check_status()) {
+      ++counters_.rfp_cuts;
+      rep.end = NodeEnd::ReverseFutility;
+      rep.skipped = true;
+      rep.best = cut;
+      return done(SearchResult{cut, Bound::Lower, false});
+    }
+  }
   // The static evaluation an entry of this node carries: the one step 3 made, when it made one.
   const std::optional<Value> stored_eval = inner ? std::optional<Value>(inner->score) : std::nullopt;
 
