@@ -603,7 +603,29 @@ The design's (b) asked for a built position where the defender's escape is a qui
 
 **Figures for scale** (the reductions on against off, WITH HISTORY, KILLERS, REVERSE FUTILITY, IIR AND THE LATE-MOVE CAPS ON in both arms, every number at its default; the bench's 24 positions, as for the caps; thread CPU seconds; Apple clang 15.0.0, Release; nothing tuned):
 
-(Written by the next commit: the measurement ran beside this commit's checks.)
+(Added in board-rank pruning's commit: the measurement ran beside this commit's checks.)
+
+| | With the reductions | Without |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 15 | 15 |
+| Nodes to depth 4, the 15 complete in both | 43,910 | 43,081 |
+| Positions complete at depth 6 (of 24) | 13 | 12 |
+| Nodes to depth 6, the 12 complete in both | 157,859 | 405,706 |
+| Thread CPU seconds to depth 6 for them | 150.98 | 170.72 |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 88 | 85 |
+| `lmr_reductions` (every search of the three) | 16,954 | 0 |
+| `lmr_reductions_deep` | 135 | 0 |
+| `lmr_researches` (searched again after a shallower result above alpha: 6.5% of the reductions) | 1,109 | 0 |
+| `lmr_restored` (children in check: 0.4%) | 76 | 0 |
+| Same root turn at depth 4, of the 15 complete in both | 15 | |
+| Mean absolute difference of exact root values at depth 4 (14 roots) | 0.0 | |
+| Proven wins or losses at depth 4 | 1 | 1 |
+| `generators_built` | 992,205 | 1,089,565 |
+| `generators_stopped_by_nodes` | 534 | 652 |
+| `detector_calls` | 390 | 519 |
+| `detector_stopped_by_nodes` | 117 | 117 |
+
+(Load averages 11 to 26 at the run's ends; the run was paused by hand (SIGSTOP) for about an hour so that no more than two long runs went at once, which thread CPU seconds do not count; the arm without the reductions reproduces the caps' arm exactly in every count.) At depth 4 the reductions change little (a reduction needs a node of depth 3 that is no PV node, so a root of depth 4 or more); at depth 6 they cut the nodes of the 12 positions complete in both by 61%, with the same root turns at depth 4. Stopped generators and detector calls fall (Misc - Timeline Strategos 204 to 78 stopped generators); nothing rises, so nothing is reported for Fergus under amendment 1's item B.7.
 
 **The tests** (no case's hold rests on a default):
 
@@ -619,13 +641,103 @@ The design's (g), a reduced child that proves a win at the reduced depth (its ha
 
 **Faults planted** (each alone, Release, the named cases run, every file restored byte for byte and its SHA-256 compared):
 
-(Written by the next commit: the faults ran beside this commit's checks.)
+(Added in board-rank pruning's commit: the faults ran beside this commit's checks; LR05b and LR12b ran on board-rank pruning's tree, whose reductions are this commit's.)
+
+| Fault | What was planted | Caught by |
+| --- | --- | --- |
+| LR01 | A reduced result taken as proven (its depth read as the unreduced one) | `heuristics_late_move_reductions_restored_searched_again_typed_and_cut_short` (check_h_nodes, the first review's F3: "0 results typed as shallower, its children's reports show 24") |
+| LR02 | A reduced EXACT mate taken as proven EXACT (`as_shallower` keeps a proven mate whole: the design's (h) fault) | `heuristics_as_shallower_and_the_take_rule_over_every_kind_of_result` |
+| LR03 | The first turn reduced (the test `searched == 0` dropped) | MISSED: equivalent. `lmr_after` is 1 or more (its range), so no turn is reduced before one has been searched, and the guard ("no turn searched") holds there too |
+| LR04 | A capture reduced | `heuristics_late_move_reductions_where_they_apply_and_how_deep` ("a turn that is not quiet: 3, not -1") |
+| LR05 | A reduction under the mate guard (in `late_move_reduction`) | the where case ("the mate guard") |
+| LR05b | The mate guard not passed at the node (best mated read as no guard) | the built case (check_h_nodes, the guard recomputed from the children: "a turn reduced under the mate guard" at the tempting root, depth 4) |
+| LR06 | Not searched again after a shallower result passed alpha | the reductions' built case (check_h_nodes: "a reduced turn whose shallower result passed alpha not searched again at full depth") |
+| LR07 | A child in check left reduced (no request to restore) | the built case ("27 turns reduced, its children's reports show 0") |
+| LR08 | A restored child reporting the reduced depth (the first review's R17) | the built case ("a restored node whose result is not of more than the reduced depth") |
+| LR09 | The result-depth member left stale: kMaxPly on every return of `node()` (R15) | the built case ("0 results typed as shallower, its children's reports show 24") |
+| LR10 | The reduced result taken when its search again is cut short | the built case, under node limits ("5 quiet turns counted, 6 taken") |
+| LR11 | A reduced child of depth 0 | the where case ("r 8 at depth 3 after one turn: depth 1: 0, not 1") |
+| LR12 | The mate threat ignored by reductions (in `late_move_reduction`) | the where case ("the mate threat") |
+| LR12b | The mate threat not passed at the node | the built case, through the seam (check_h_nodes: "a turn reduced where the mate threat is set") |
+| LR13 | The reductions' default left on | `heuristics_options_every_switch_off_and_every_number_its_default_and_range` |
+| LR14 | `take()` ignores `taken_result` (R06) | `heuristics_every_node_held_at_the_depth_of_its_result_and_of_its_stores`, the DEFAULT honesty case: "a false claim at the depth of its result: exact 502 against 662" at a root of depth 3 |
+| LR15 | `r_depth` not updated after PVS's search again (R18) | MISSED: equivalent. PVS's search again is at d − 1, the depth needed, and every node returns a result of at least the depth asked; the result before it was a full-depth one too, so the take rule takes either whole |
+| LR16 | `lmr` left out of the tag | `heuristics_the_tag_holds_every_switch_and_every_number_by_name` |
+| LR17 | `lmr_r` left out of the tag | the tag case |
+| LR18 | A PV node's reduction not lessened | the where case ("a PV node: r 1 less 1 is 0, not reduced: 3, not -1") |
+| LR19 | The deeper reduction never taken | the where case ("depth 6, 12 searched: 4, not 3 deep") |
+| LR20 | The switch not read | the where case ("the switch off") |
+
+The first review's rows left for this commit (handover 2b): R06 (LR14), R15 (LR09), R17 (LR08) caught; R18 (LR15) equivalent, argued; T01 and T03 were not planted again (the count of typed results and the restore depth: LR01, LR09 and LR08 fail on the same checks).
 
 **Its checks** (Release, Apple clang 15.0.0, load 9 to 25): Fractal's suites "total 478 0 0" (24 suites; the heuristics suite 32 default cases and 2 long; the three inventories recorded again by their own commands: 478 passed; thread-threads 147 passed, 331 skipped; thread-rest 214 passed, 264 skipped; the split check "478 cases held"); t5d-tests "29 suites as recorded"; provenance "0 failing"; check_docs "0 problem(s)"; copy_check "0 match(es) to settle, 3 waived"; check_search_calls "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", OK; shadow_check "shadow warnings: 0"; the workflow file parses and equals `f05be36`'s. The pins, each unchanged, as in the caps' commit (10077710911993804378, 1885327506247645378, 15845254965699778106 twice, "findings: 0" and "checksum as expected"; the bench 15630643317106850130 and the short run 15889321310518509463 "as pinned"). With `--switches history,killers,reverse_futility,iir,late_move_caps,lmr`: 3953747515176712902 on CI's parameters and 7471038124175391987 at 10,000 nodes, "findings: 0", the caps' figures exactly: the search check searches to depth 2, where no node has the depth 3 a reduction needs (figures, not pins).
 
 ## Board-rank pruning
 
-To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
+**Its switch is off by default** (`SearchOptions::rank_pruning`), and the piece's last commit turns it on with the other seven (the ninth delegate's decision). No pin moved in its commit.
+
+**What it does, in the spec's words** (§6.1 step 8): board-rank pruning after 12 turns, a turn skipped when the ranks of its moves sum to (6 + d) × boards or more; the design's reading (section 6): at a node that is no PV node and not the root, after `rank_after` (12) turns searched there, not under the mate guard or the mate threat, a quiet turn of `rank_min_moves` (2) or more sub-moves is skipped (a skip) when the sum of its sub-moves' ranks is at least (`rank_base` (6) + d) × its sub-moves.
+
+**How the code does it** (`Search::node`, `OptionScorer::record_scores`, `::rank`, `::recorded`; the header comment's "Board-rank pruning"):
+
+- **The rank**: a sub-move's rank is the number of options on the board it leaves that scored strictly higher under the node's scorer, leaving the board and the arrivals on it among the options; a jump is one sub-move, ranked on the board it leaves (the design's ruling). At a node where the rule may apply (the switch on, not the root, no PV node) the scorer is told to record: each score the generator asks of it (`leave`, `move`) is kept by the board of its axis, sorted on the first rank asked, and a rank is one binary search (`std::upper_bound`); the sub-move's own score is `move_score` on the board it leaves, with no killer hit counted.
+- **What was found in the copied generator** (engine/src/hypercuboid.cpp, read only, `start_best_first` and the constructor of `TurnGenerator`): the generator builds its axes first (`build()`); if its budget stops it there, it returns before asking any score and queues nothing, so it yields no turn. Otherwise it asks the scorer for every value of every axis once, in one loop with no budget test inside it, and only then queues its first box. So a scorer's record holds every option of every playable board or none. The design's case "a scorer whose generator stopped during its construction recorded an incomplete set" cannot occur; the node still skips nothing by rank when the record is empty (`recorded()`), which is the one state a stop leaves, and the generator then yields no turn to skip. A scorer that throws (the seams' failing generator) destroys the generator before any turn.
+- **The skip**: before a pulled turn is searched (after the hint's copy, the candidate tests and the cap), when the node has searched `rank_after` turns or more, the turn is quiet with `rank_min_moves` sub-moves or more and its ranks sum to the bar: it is skipped (`rank_skips`), unless no turn has been searched, the best is a mated score, or the mate threat is set (`rank_withheld`; the turn is searched).
+- **The report**: `rank_skips`, `rank_withheld`, and, for a hook, the skipped turns' moves and rank sums.
+
+**Figures for scale** (rank pruning on against off, WITH EVERY EARLIER DEVICE ON in both arms (history, killers, reverse futility, IIR, the caps, the reductions), every number at its default; the bench's 24 positions, as before; thread CPU seconds; Apple clang 15.0.0, Release; nothing tuned):
+
+| | With rank pruning | Without |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 15 | 15 |
+| Nodes to depth 4, the 15 complete in both | 44,132 | 43,910 |
+| Positions complete at depth 6 (of 24) | 13 | 13 |
+| Nodes to depth 6, the 13 complete in both | 243,975 | 244,452 |
+| Thread CPU seconds to depth 6 for them | 163.54 | 165.83 |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 88 | 88 |
+| `rank_skips` (every search of the three) | 17,659 | 0 |
+| `rank_withheld` (all at Misc - Timeline Strategos: the mate guard) | 2,310 | 0 |
+| Same root turn at depth 4, of the 15 complete in both | 15 | |
+| Mean absolute difference of exact root values at depth 4 (14 roots) | 0.0 | |
+| Proven wins or losses at depth 4 | 1 | 1 |
+| `generators_built` | 998,456 | 992,205 |
+| `generators_stopped_by_nodes` | 462 | 534 |
+| `detector_calls` | 322 | 390 |
+| `detector_stopped_by_nodes` | 117 | 117 |
+
+(Load averages 13 to 27 at the run's ends; the arm without rank pruning reproduces the reductions' arm exactly in every count.) At the defaults the rule meets few turns: a quiet turn of two sub-moves or more after 12 turns, at a node that is no PV node; its skips fall mostly in the wide positions (Misc - Timeline Strategos's stopped generators fall from 78 to 8). Misc - Timeline Formations' stopped generators rise by one (86 to 87), at the cap of 200,000 nodes in both arms; stopped detector calls do not rise. Reported for Fergus under amendment 1's item B.7: one more stopped generator, at one position, nothing tuned.
+
+**The tests**:
+
+| Case | What it holds |
+| --- | --- |
+| `heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_strictly_higher` | On five positions of one to four boards, the main scorer with no order and with history and killers: given to a generator through a scorer of the test's own that records every score asked, each sub-move of the first 60 turns ranked as the count of its board's options scored strictly higher (372 turns, 851 sub-moves ranked, 494 of them above 0); a scorer no generator asked records nothing and ranks 0; a generator of budget 1 on `wide_position(3, 1, 5)` asked no score |
+| `heuristics_board_rank_pruning_skips_withheld_by_the_guard_and_the_threat_and_at_its_defaults` | Every switch off but rank pruning, on two wide positions and the two positions with optional boards: `rank_after` 0 and `rank_base` 0 at depth 2 under quiescence 2 and 0 (the limit off); the defaults at depth 3; the mate threat through the seam: 464 turns skipped by rank far from the defaults (none kept by the guard: no node of these searches met the rule with its best mated or before its first turn); 6,749 at the defaults on `wide_position(2, 0, 5)` at depth 3; with the threat set, none skipped and 56 kept; 9,274 claims held. Quiescence 2 with the limit off on these positions cost 628 user seconds in Release and was dropped from the case (the sweep holds it) |
+| `heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_for_node` | The chain digest: every device but the null move on (rank pruning at its defaults) on the 82 positions under quiescence 2 and 0: 572 turns met the rank rule. Every earlier digest reproduced with rank pruning off |
+| The honesty sweep (default case) | Two rows to depth 2 with `rank_after` 0 and `rank_base` 0: quiescence 2 and 0, each with the candidate limit off (with it on no turn of two sub-moves met the rule), over the sweep's depth-2 positions with "wide_position(2, 0, 5)" appended to `h_positions()` and `deep_positions()` (index 11, added by name to a sanitiser build's sample; not to the depth-three list): 56 skips each; 3,242 claims and 1,177 stored claims held under quiescence 2 (228 of the main search), 1,646 and 237 under quiescence 0 (1,883); a long row under quiescence 4 |
+| `check_h_nodes` | Each turn skipped by rank: the switch on, not at a q-node, the root or a PV node, the node skipped, no mate threat, at least `rank_after` turns (and one) searched, the turns and sums reported, each turn quiet (the suite's own test), of `rank_min_moves` sub-moves or more, its sum at least (`rank_base` + d) × its sub-moves |
+
+**Faults planted** (each alone, Release, every file restored byte for byte and its SHA-256 compared):
+
+| Fault | What was planted | Caught by |
+| --- | --- | --- |
+| RK01 | Board-rank pruning at a PV node | `heuristics_board_rank_pruning_skips_withheld_by_the_guard_and_the_threat_and_at_its_defaults` (check_h_nodes: "board-rank pruning at a q-node, the root or a PV node") |
+| RK02 | A one-move turn skipped (`rank_min_moves` not read) | the pruning case ("a turn of 1 sub-moves skipped by rank") |
+| RK03 | Ranks counted from below | `heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_strictly_higher` ("a sub-move ranked 7, 0 options of its board scored higher") |
+| RK04 | The mate threat ignored by board-rank pruning | the pruning case, through the seam ("a turn skipped by rank where the mate threat is set") |
+| RK05 | Board-rank pruning under the mate guard | MISSED: no node of the suite's searches meets the rule with its best mated or before its first turn (the pruning case prints 0 kept by the guard), so the fault changes none of them. The bench's positions do meet it: 2,310 turns kept by the guard, all at Misc - Timeline Strategos (figures above), whose search to depth 4 takes 6,757 nodes. The alternative, a case on that position, is the first thing to build next |
+| RK06 | Board-rank pruning at the root (`ply > 0` dropped) | MISSED: equivalent in the suite. The rule also requires a node that is no PV node, and the root's window is wider than one in every search but one whose aspiration window has width one or less (an `aspiration_delta` of 0), which no case sets |
+| RK07 | `rank_after` not read | `heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_for_node` (the chain digest) |
+| RK08 | The bar without the depth (`rank_base` x sub-moves) | the pruning case ("a turn skipped by rank whose ranks sum to 0, below 2") |
+| RK09 | Board-rank pruning's default left on | `heuristics_options_every_switch_off_and_every_number_its_default_and_range` |
+| RK10 | `rank_pruning` left out of the tag | `heuristics_the_tag_holds_every_switch_and_every_number_by_name` |
+| RK11 | `rank_base` left out of the tag | the tag case |
+| RK12 | A turn skipped by rank not a skip | the pruning case ("a turn skipped by rank at a node that did not skip") |
+| RK13 | A capture skipped by rank (quiet not read) | the pruning case ("a turn skipped by rank that is not quiet") |
+| RK14 | The switch not read | `heuristics_history_killers_reverse_futility_and_iir_are_the_iir_commits_search_node_for_node` (an earlier chain digest, with rank pruning off) |
+| RK15 | A sub-move ranked on the board it arrives on | the rank case ("a sub-move ranked 0, 1 options of its board scored higher") |
+
+**Its checks** (Release, Apple clang 15.0.0, load 10 to 27): Fractal's suites "total 481 0 0" (24 suites; the heuristics suite 35 default cases and 2 long; the three inventories recorded again by their own commands: 481 passed; thread-threads 147 passed, 334 skipped; thread-rest 214 passed, 267 skipped; the split check "481 cases held"); t5d-tests "29 suites as recorded"; provenance "0 failing"; check_docs "0 problem(s)"; copy_check "0 match(es) to settle, 3 waived"; check_search_calls "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", OK; shadow_check "shadow warnings: 0"; the workflow file parses and equals `f05be36`'s. The pins, each unchanged, as before. With `--switches history,killers,reverse_futility,iir,late_move_caps,lmr,rank_pruning`: 3953747515176712902 on CI's parameters (no turn of two sub-moves meets the rule at depth 2 there) and 13763012780783584041 at 10,000 nodes, "findings: 0" each (figures, not pins). After the checks, the rank case was made cheaper (its quiescence-2 searches dropped, 628 to 34 user seconds) and run alone: it passed; no case was added or removed by that, so the inventories stand.
 
 ## The null move
 
@@ -760,6 +872,8 @@ The killers' model case first compared every ply's killers at every node and too
 
 **A kind the stride missed.** The first sanitiser run failed the sweep: "reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 0, limit off: rfp_cuts never fired". Over `deep_positions()` that row cuts at one position only, "a mate in one beside optional boards" (index 10; 4 cuts), and the stride takes 0, 3, 6 and 9. That position is added to the depth-2 sample by name (the brief's section 5), which makes it 5 of 11; the row then fired on both paths.
 
+**After the caps, the reductions and rank pruning (builder 4, 9 December 2026): NOT MEASURED under the sanitisers.** The machine's load (11 to 35, the session's runs beside these) and the battery's pause on 8 December left no room for the address and undefined behaviour build. What is known, Release, Apple clang 15.0.0, each case alone at loads of 7 to 30: the late-move caps' cases 0.06 s, about 1 s and 8.1 user s (32.3 x 10^9 instructions for the third); the caps' chain digest 72.5 user s (490.2 x 10^9); the reductions' where case 0.06 s (0.4 x 10^9), their built case 66.2 user s (331.0 x 10^9), their chain digest 69.3 user s (490.0 x 10^9); rank pruning's built case 34.0 user s (168.6 x 10^9); and the honesty sweep's default case, with every row of these commits, 316.8 user s (1,705.2 x 10^9) against builder 3's whole default heuristics suite of 327.4 user s. The three chain digests take `sampled()`'s stride under a sanitiser (6 of 82 positions); the built cases run whole. **The default heuristics cases are now past "about 300 s" in Release**; the session measures them under the sanitisers before the push and divides the scalar-path job if needed (ruling 44 of `G1c-driver.md`), as the brief allows. Nothing was thinned for it.
+
 ## Faults planted
 
 Each fault was planted alone in the builders' worktree, the suite built (Release unless marked A: address and undefined behaviour, RelWithDebInfo), the named cases run, and every file restored byte for byte (a SHA-256 of every source before and after, compared). The design's section 10 asks for at least 50 over the piece; most of its list belongs to the devices' commits. These are the helper's and the machinery's.
@@ -882,7 +996,7 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 
 ## Pins
 
-**No pin moved** in the helper's commit, the machinery's, history's, the review's, the killers', reverse futility's or IIR's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
+**No pin moved** in the helper's commit, the machinery's, history's, the review's, the killers', reverse futility's, IIR's, the second review's, the late-move caps', late-move reductions' or board-rank pruning's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
 
 **Figures, not pins.** What history alone gave when it was on by default (the bench's signature 3054941862574728927; the default line 974511772856051999; the refused slice 6440511451888719879, 29 verdicts, 10 at the cap, 1 undecided) is in the History section, "With history on by default: figures, not pins". `tools/inventory/bench-signature.txt` and `.github/workflows/ci.yml` were restored from `f05be36` by `git checkout`, not typed. The driver's pins and the quiescence piece's pins take `set_heuristics(false)` (each the earlier piece's search, as the quiescence piece set `quiescence_turns = 0` at the driver's pins); none of their numbers changed.
 
@@ -901,3 +1015,4 @@ To be written as the switches go on; each ruling with what was built, the altern
 5. **The caps' guard case holds a kept proof, not an escape (the design's (b)).** As built: the probe over the honesty sweep's depth-three positions met the guard at two nodes, each of whose turns were all mated, so the case requires the guard to keep the cap from them and the node to prove its loss (true of the reference), and prints the escapes it finds (none). The alternative is a built position where the defender's escape is a quiet turn ordered after a quiet turn into mate, which on a timeline's first board needs the mate below the root and so a defender that cannot leave its board for the past. **Recommended:** accept; the escape is a case for the null move's built positions, which need such mates too.
 6. **The reductions' built positions (g), (h) and (j) are not built.** As built: (e) and (f) and the CUT SHORT rule are built and required; (g), a reduced child's proven win at the reduced depth, was met by no probed search, and is printed; (h) and (j) are not built ("Late-move reductions"). `as_shallower`'s own case catches the fault (h) names. The alternative is positions of two or more timelines built so that a mate below the root leaves the defender no move into the past, which the null move's built positions need as well. **Recommended:** build them with the null move's (c), and hold (h) there.
 7. **At the defaults, a PV node reduces nothing below depth 6.** As built: r = `lmr_r` 1 less `lmr_pv_less` 1 is 0, so the root and every PV node search every turn at full depth until the deeper reduction (d >= 6, 12 turns). The design's words give that; nothing is tuned. The alternative is `lmr_pv_less` 0 or `lmr_r` 2, which is a starting value for G3's ablations, not G1's. **Recommended:** accept, and name it for G3.
+8. **Board-rank pruning's guard and root faults are argued, not caught (RK05, RK06).** As built: no search of the suite meets the rank rule under the mate guard, and the root is a PV node in every search the suite makes. The alternative is a case on Misc - Timeline Strategos at depth 4 (the bench's position where the guard kept 2,310 turns) with `check_h_nodes`, and one with an `aspiration_delta` of 0. **Recommended:** build the first with the null move's commit; accept the second as equivalent.

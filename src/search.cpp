@@ -591,7 +591,9 @@ int OptionScorer::capture_key(const Move& m) const noexcept {
   return victim * 12 + attacker;
 }
 
-int OptionScorer::quiet_rank(const Move& m) const noexcept {
+int OptionScorer::quiet_rank(const Move& m) const noexcept { return quiet_rank_counted(m, true); }
+
+int OptionScorer::quiet_rank_counted(const Move& m, bool count) const noexcept {
   // The quiescence scorer never ranks a quiet move (header comment, "Killers and history"): Q
   // depends on no history.
   if (role_ == ScoreRole::Quiescence || !order_ || order_->levels == kQuietLevels) return 0;
@@ -599,7 +601,7 @@ int OptionScorer::quiet_rank(const Move& m) const noexcept {
   if (order_->killers != nullptr) {
     const int k = order_->killers->rank_of(m);
     if (k > 0) {
-      if (order_->killer_hits != nullptr) ++*order_->killer_hits;
+      if (count && order_->killer_hits != nullptr) ++*order_->killer_hits;
       return 2 * most + k;  // the first killer 2 x history_max + 2, the second + 1
     }
   }
@@ -635,7 +637,9 @@ std::int64_t OptionScorer::quiescence_move_score(const Move& m, int timeline) co
   return (d && *d == m) ? 0 : optional_band;
 }
 
-std::int64_t OptionScorer::move_score(const Move& m, int timeline) const {
+std::int64_t OptionScorer::move_score(const Move& m, int timeline) const { return move_score_counted(m, timeline, true); }
+
+std::int64_t OptionScorer::move_score_counted(const Move& m, int timeline, bool count) const {
   if (role_ == ScoreRole::Quiescence) return quiescence_move_score(m, timeline);
   const BandLayout& l = layout();
   // The arrival half of a jump onto another playable board: scored on the board it leaves.
@@ -644,17 +648,50 @@ std::int64_t OptionScorer::move_score(const Move& m, int timeline) const {
   if (m.capture() || m.promotes()) {
     score = l.capture + capture_key(m);
   } else if (optional_board(timeline)) {
-    score = -l.optional + quiet_rank(m);
+    score = -l.optional + quiet_rank_counted(m, count);
   } else {
-    score = 1 + quiet_rank(m);
+    score = 1 + quiet_rank_counted(m, count);
   }
   if (hinted(m)) score += l.hint;
   return score;
 }
 
-double OptionScorer::leave(int timeline) const { return static_cast<double>(leave_score(timeline)); }
+double OptionScorer::leave(int timeline) const {
+  const std::int64_t s = leave_score(timeline);
+  if (record_) record(timeline, s);
+  return static_cast<double>(s);
+}
 
-double OptionScorer::move(const Move& m, int timeline) const { return static_cast<double>(move_score(m, timeline)); }
+double OptionScorer::move(const Move& m, int timeline) const {
+  const std::int64_t s = move_score(m, timeline);
+  if (record_) record(timeline, s);
+  return static_cast<double>(s);
+}
+
+void OptionScorer::record(int timeline, std::int64_t score) const {
+  sorted_ = false;
+  for (auto& [t, v] : scores_) {
+    if (t == timeline) {
+      v.push_back(score);
+      return;
+    }
+  }
+  scores_.push_back({timeline, std::vector<std::int64_t>{score}});
+}
+
+int OptionScorer::rank(const Move& m) const {
+  if (!sorted_) {
+    for (auto& entry : scores_) std::sort(entry.second.begin(), entry.second.end());
+    sorted_ = true;
+  }
+  const std::int64_t s = move_score_counted(m, m.from_timeline, false);
+  for (const auto& [t, v] : scores_) {
+    if (t != m.from_timeline) continue;
+    // The options that scored strictly higher: those after the last one at most s.
+    return static_cast<int>(v.end() - std::upper_bound(v.begin(), v.end(), s));
+  }
+  return 0;
+}
 
 // ==== D. The search ==================================================================
 
@@ -1422,7 +1459,11 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   rep.cap = late_move_cap_of(options_, ply, rep.pv, depth);
 
   // ---- the generator, under the budget rule (5.4) -------------------------------------
-  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order(ply, &rep.killer_hits));
+  OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order(ply, &rep.killer_hits));
+  // Board-rank pruning (6.1 step 8; header comment, "Board-rank pruning"): at a node that is no PV node and not the
+  // root, the scores the generator asks are recorded, for the sub-moves' ranks.
+  const bool rank_node = options_.rank_pruning && ply > 0 && !rep.pv;
+  if (rank_node) scorer.record_scores();
   std::unique_ptr<t5d::TurnGenerator> gen;
   std::uint64_t id = 0;
   const auto failed = [&]() {
@@ -1553,6 +1594,28 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       }
       ++counters_.caps_withheld_by_guard;
       ++rep.caps_withheld;
+    }
+    // Board-rank pruning: after rank_after turns, a quiet turn of rank_min_moves sub-moves or more whose ranks sum to
+    // (rank_base + d) x its sub-moves or more is skipped, unless the mate guard or the mate threat holds.
+    if (rank_node && quiet && searched >= static_cast<std::uint64_t>(options_.rank_after) &&
+        t->moves.size() >= static_cast<std::size_t>(options_.rank_min_moves) && scorer.recorded()) {
+      std::int64_t sum = 0;
+      for (const Move& m : t->moves) sum += scorer.rank(m);
+      const std::int64_t bar = (std::int64_t{options_.rank_base} + depth) * static_cast<std::int64_t>(t->moves.size());
+      if (sum >= bar) {
+        if (searched > 0 && !is_mated_score(best) && !rep.mate_threat) {
+          skipped = true;
+          ++counters_.rank_skips;
+          ++rep.rank_skips;
+          if (seams_.on_node) {
+            rep.rank_skipped.push_back(t->moves);
+            rep.rank_sums.push_back(sum);
+          }
+          continue;
+        }
+        ++counters_.rank_withheld;
+        ++rep.rank_withheld;
+      }
     }
     // The windows (6.1 step 7): PVS. The first turn searched gets (-beta, -a); every later
     // one the null window, searched again with (-beta, -a) when it lands strictly inside.
