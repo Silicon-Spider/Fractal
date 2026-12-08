@@ -66,11 +66,14 @@
 //  - reverse futility (section 4): where it applies and its value, every condition at its edges; check_h_nodes
 //    holds each cut to its depth, window, check status and value; the sweep's rows far from its defaults
 //    and at them; the mate in two it prunes at the defender's node (the bootstrap net), its proof lost and no
-//    claim false; and the chain digest of history, killers and reverse futility on together.
+//    claim false, and its edge (a node whose evaluation less the margin is beta - 1 does not cut); check_h_nodes
+//    holds it wherever it applies too (the review of commits 4 and 5); and the chain digest of history, killers and
+//    reverse futility on together.
 //  - internal iterative reduction (section 5): where it applies, every condition at its edges; check_h_nodes
 //    holds it only and always where it applies; the sweep's rows to depth 3 with deepening off; an IIR node's
 //    entry at one less, proven as found, its result typed by as_shallower (iir_min_depth 2, and the default at
-//    a root of depth 5); and the chain digest with it on too.
+//    a root of depth 5), its unproven fallback stored at one less, history's b at d - 1 there (history's model); and
+//    the chain digest with it on too.
 //  - late-move caps (section 6): where they apply and how many, every condition at its edges; a depth-1 search
 //    unchanged by them (the root is exempt: NM16's mates in one); check_h_nodes holds each node's quiet turns (read
 //    from the turns it took), its cap, its stop and pass-overs; the sweep's rows with every cap 1; the mate guard
@@ -275,6 +278,16 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       if (fractal::is_mate_score(res.value)) fail("an unproven cut whose value is a mate score");
       if (r.searched != 0) fail("an unproven cut that searched a turn of its own");
       if (r.q >= 0 || r.ply == 0 || r.pv) fail("an unproven cut at a q-node, the root or a PV node");
+      // The review of commits 4 and 5, finding 5: the node searched none of its turns, a skip in its report.
+      if (!r.skipped) fail("an unproven cut not marked as a skip");
+    }
+    // The review of commits 4 and 5, finding 3: reverse futility WHEREVER it applies, not only where it fired - at a
+    // node of the main search that was entered and not cut by the table, at the depth it reads (the depth asked, or
+    // restored: the result's), when the rule's conditions hold, its value reaches beta and the mover is not in check.
+    if (o.reverse_futility && r.q < 0 && r.end != NodeEnd::Refused && !r.table_cut && r.end != NodeEnd::ReverseFutility &&
+        fractal::reverse_futility_applies(o, r.ply, r.pv, r.result_depth, r.alpha, r.beta) &&
+        fractal::reverse_futility_value(o, r.result_depth, ref.evaluation(n.state)) >= r.beta && !in_check(n.state)) {
+      fail("no reverse futility where it applies (end " + std::string(fractal::node_end_name(r.end)) + ")");
     }
     if (r.end == NodeEnd::ReverseFutility) {
       // Reverse futility (6.1 step 4): its switch on, at a depth of 1 to rfp_depth (the depth it searched
@@ -2145,6 +2158,34 @@ TEST(heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowher
       all.maluses += tally.maluses;
     }
   }
+  // At an IIR node history's b reads the depth the node SEARCHES at, d - 1 (the design's section 5; the review of
+  // commits 4 and 5, finding 2): internal iterative reduction on with iir_min_depth 2 and deepening off, so that
+  // every node at ply 1 (depth 2, no hint) reduces itself, and the model, which reads each report's searched depth,
+  // holds the table at every node; quiet cut-offs at IIR nodes are reached.
+  {
+    SearchOptions o = with_history(2, true, true);
+    o.iir = true;
+    o.iir_min_depth = 2;
+    o.deepen = false;
+    HistoryTable model;
+    const Search* self = nullptr;
+    ModelTally tally;
+    std::size_t at_iir = 0;
+    const std::string where = "internal iterative reduction on, iir_min_depth 2, deepening off";
+    const std::function<void(const NodeReport&)> model_hook = history_model_hook(self, model, o.history_max, tally, where);
+    SearchSeams seams;
+    seams.on_node = [&model_hook, &at_iir](const NodeReport& r) {
+      if (r.iir && !r.quiet_cut.empty()) ++at_iir;
+      model_hook(r);
+    };
+    Search search(net1(), o, seams);
+    self = &search;
+    for (const Pos& p : model_positions()) (void)search.run(p.state, 3);
+    std::printf("  %s: %zu nodes, %zu quiet cut-offs updated history (%zu at IIR nodes), the table held to the model at every node\n", where.c_str(),
+                tally.nodes, tally.updates, at_iir);
+    CHECK(at_iir > 0);
+    CHECK_EQ(tally.mismatched, std::size_t{0});
+  }
   // History off: nothing is written, and the reports carry no cut-off of history's.
   {
     const SearchOptions o = with_history(2, true, false);
@@ -3009,6 +3050,54 @@ TEST(heuristics_reverse_futility_at_the_defenders_node_loses_a_mate_in_two_and_n
   CHECK(!results[2].proven);
   CHECK(!fractal::is_mate_score(results[2].value));
   CHECK(all.claims > 0);
+
+  // THE EDGE (the review of commits 4 and 5, finding 3; its fault X13, the cut tested against alpha): a node whose
+  // evaluation less the margin is beta - 1 does not cut. Over deep_positions(), test net 1, quiescence 2, deepening
+  // off, depth 2, every switch off: the second turn the root searches reaches its child, a node of depth 1, with the
+  // null window (-a - 1, -a), a the first turn's worth, which reverse futility cannot change (the first child is a PV
+  // node, and its children are q-roots). A margin of e - beta + 1 at that child puts e - margin x 1 at beta - 1. The
+  // search is made again with reverse futility on at that margin (rfp_depth 1): the child is the same node, with the
+  // same window, and it must not cut; check_h_nodes holds every node ("reverse futility below beta" among its rules).
+  std::size_t edges = 0;
+  HTally edge_nodes;
+  for (const Pos& p : deep_positions()) {
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    const auto second_child = [](const Run& run) -> std::optional<std::size_t> {
+      for (std::size_t i = 0; i < run.nodes.size(); ++i) {
+        const NodeReport& r = run.nodes[i].rep;
+        if (r.ply == 1 && r.q < 0 && !r.pv && r.end != NodeEnd::Refused) return i;
+      }
+      return std::nullopt;
+    };
+    const Run before = run_search(net1(), p.state, 2, o);
+    const std::optional<std::size_t> at = second_child(before);
+    if (!at) continue;
+    const NodeLog& x = before.nodes[*at];
+    if (x.rep.depth != 1 || fractal::is_mate_score(x.rep.alpha) || fractal::is_mate_score(x.rep.beta) || in_check(x.state)) continue;
+    const Value e = qreference(1, ref_of(o)).evaluation(x.state);
+    const std::int64_t margin = std::int64_t{e} - x.rep.beta + 1;
+    if (margin < 0 || margin > fractal::kScoreClamp) continue;
+    SearchOptions edge = o;
+    edge.reverse_futility = true;
+    edge.rfp_depth = 1;
+    edge.rfp_margin = static_cast<Value>(margin);
+    const Run run = run_search(net1(), p.state, 2, edge);
+    const std::string where = p.name + ", reverse futility's edge (rfp_margin " + std::to_string(margin) + ")";
+    edge_nodes.add(check_h_nodes(run.nodes, 1, edge, where));
+    const std::optional<std::size_t> again = second_child(run);
+    REQUIRE(again.has_value());
+    const NodeLog& y = run.nodes[*again];
+    if (!(y.state == x.state) || y.rep.beta != x.rep.beta) t5d_test::record_failure(__FILE__, __LINE__, where + ": not the same node with the same window");
+    if (fractal::reverse_futility_value(edge, 1, e) != y.rep.beta - 1) t5d_test::record_failure(__FILE__, __LINE__, where + ": the value is not beta - 1");
+    if (y.rep.end == NodeEnd::ReverseFutility) t5d_test::record_failure(__FILE__, __LINE__, where + ": reverse futility cut at beta - 1");
+    ++edges;
+  }
+  drop_qreferences();
+  std::printf("  reverse futility's edge, e - margin = beta - 1, no cut: at %zu of %zu positions (%zu nodes held)\n", edges, deep_positions().size(),
+              edge_nodes.nodes);
+  CHECK(edges > 0);
 }
 
 // ==== The chain digest: history, killers and reverse futility on (the amendment's item B.6) =======================
@@ -3228,8 +3317,12 @@ IirKinds iir_kinds(const std::vector<NodeLog>& nodes, const std::string& where) 
     } else if (r.stored->depth != r.result_depth - 1) {
       t5d_test::record_failure(__FILE__, __LINE__, where + ": an IIR node's entry not at one less than its depth");
     }
-    if (r.stored->proven) ++k.proven_stored;
-    if (r.stored->proven && !r.result.proven) ++k.typed_away;
+    // A verdict's entry (kMaxPly) is depth-free, and a stalemate's is typed away by as_shallower whether the node
+    // stored it as found or not: the proofs counted here are of entries stored at one less (the review of commits 4
+    // and 5, finding 1).
+    const bool at_one_less = r.stored->depth != fractal::kMaxPly;
+    if (at_one_less && r.stored->proven) ++k.proven_stored;
+    if (at_one_less && r.stored->proven && !r.result.proven) ++k.typed_away;
     if (fractal::proves_win(r.result) || fractal::proves_loss(r.result)) {
       ++k.half_kept;
       // A shallower result keeps its proof only as the half that proves: a win as LOWER, a loss as UPPER.
@@ -3297,11 +3390,35 @@ TEST(heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_ret
     kinds.half_kept += k.half_kept;
     kinds.verdicts += k.verdicts;
   }
+  // THE UNPROVEN FALLBACK at an IIR node (the review of commits 4 and 5, finding 4): every node at ply 1 has its
+  // generator throw and its detector stop (the test seams of unproven_at: no natural position stops a generator at
+  // a chosen node), so each, an IIR node of depth 2 searching at 1, returns its static evaluation unproven and
+  // stores it at the depth it searched, 1 (check_h_nodes: "stored at depth ..., searched at ...").
+  std::size_t fallbacks = 0;
+  HTally fallback_runs;  // apart from `all`, whose IIR count is held to the cases' kinds below
+  for (const int turns : {2, 0}) {
+    const GameState root = start_of("Very Small");
+    SearchOptions o = h_options(turns, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.iir = true;
+    o.iir_min_depth = 2;
+    const Run run = run_search(net1(), root, 3, o, unproven_at(std::make_shared<const std::vector<GameState>>(successors_with_a_turn(root))));
+    const std::string where = "Very Small, start, the unproven fallback at IIR nodes, quiescence " + std::to_string(turns);
+    fallback_runs.add(check_h_nodes(run.nodes, 1, o, where));
+    for (const NodeLog& n : run.nodes) {
+      if (!n.rep.iir || !n.rep.unproven_evaluation) continue;
+      ++fallbacks;
+      if (!n.rep.stored || n.rep.stored->depth != n.rep.result_depth - 1) t5d_test::record_failure(__FILE__, __LINE__, where + ": the fallback not stored at one less");
+    }
+  }
   drop_qreferences();
   std::printf("  %zu searches: %zu IIR nodes (%zu at the default iir_min_depth; %zu nodes that could reduce but for a hint for the band), %zu stored (%zu proven, %zu verdicts), %zu proofs typed away, %zu "
-              "proven halves kept; %zu claims and %zu stored claims held to the reference\n",
-              cases.size(), kinds.nodes, at_default, band_hinted, kinds.stored, kinds.proven_stored, kinds.verdicts, kinds.typed_away, kinds.half_kept, all.claims,
-              all.stored_claims);
+              "proven halves kept; %zu unproven fallbacks at IIR nodes; %zu claims and %zu stored claims held to the reference\n",
+              cases.size() + 2, kinds.nodes, at_default, band_hinted, kinds.stored, kinds.proven_stored, kinds.verdicts, kinds.typed_away, kinds.half_kept, fallbacks,
+              all.claims, all.stored_claims);
+  CHECK(fallbacks > 0);
+  CHECK_EQ(fallback_runs.iir, fallbacks);
   CHECK(at_default > 0);
   CHECK(band_hinted > 0);
   CHECK(kinds.typed_away > 0);
