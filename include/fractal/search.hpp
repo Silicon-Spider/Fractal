@@ -156,9 +156,12 @@
 //    there is one), and clear_heuristics() both alone (the engine's new game: every thread's).
 //  - QUIESCENCE IS UNCHANGED: the quiescence scorer keeps L = 1 and every quiet rank 0, whatever
 //    the switches and history_max, so that its constants, the order of its capture turns and which
-//    of them Q takes depend on no history: Q is a function of the position. A q-node in check
-//    orders its evasions under the main scorer, so by killers and history; its cap is a skip
-//    already, so what it claims does not change.
+//    of them Q takes depend on no history. A q-node in check orders its evasions under the main
+//    scorer, so by killers and history, and its evasion cap (quiescence_evasions) searches the first
+//    of them: under that cap the VALUE of an in-check q-node, and through it the value of a q-root
+//    not in check whose captures give check, can depend on history and killers. The cap is a skip,
+//    so such a node returns LOWER or NONE: what is CLAIMED does not depend on them, and every proven
+//    claim holds of Q. With the evasion cap off, Q's value is a function of the position.
 // C = n x L + 1 also weighs a capture's key against the quiet ranks of a turn's other sub-moves:
 // with L = 1 the keys come first; with L large, among turns with the same number of captures and
 // no quiet move on an optional board, the quiet sub-moves' ranks outweigh the capture keys. The

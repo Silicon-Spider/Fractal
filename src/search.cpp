@@ -853,7 +853,9 @@ void Search::quiet_cutoff(int ply, int depth, const Turn& cut, const std::vector
   if (!options_.history && !options_.killers) return;
   ++counters_.quiet_cutoffs;
   if (cut.size() > static_cast<std::size_t>(options_.killer_moves)) ++counters_.quiet_cutoffs_over_killer_size;
-  rep.quiet_cut = cut;
+  // The report's copies of the turns are made only for a hook that reads them (the review of commits 2 and 3, H3).
+  const bool reported = static_cast<bool>(seams_.on_node);
+  if (reported) rep.quiet_cut = cut;
   if (options_.history) {
     // b = min(d x d, history_max): the cutting turn's sub-moves up, then every quiet turn's before it down.
     const int most = options_.history_max;
@@ -863,7 +865,7 @@ void Search::quiet_cutoff(int ply, int depth, const Turn& cut, const std::vector
     for (const Turn& t : before) {
       for (const Move& m : t) history_.update(mover, m, -b, most);
     }
-    rep.quiet_before = before;
+    if (reported) rep.quiet_before = before;
   }
   // The killers of the node's ply (the same cut-offs as history's, and only those).
   if (options_.killers && ply >= 0 && ply <= kMaxPly) killers_[static_cast<std::size_t>(ply)].record(cut, options_.killer_moves);
