@@ -626,6 +626,20 @@
 // before it was a shallower one (the reduced search itself, or its search again at d - 1), nothing of the turn
 // is taken: it counts as not searched, and the node is cut short as by a first search cut short. Where the
 // result in hand was a full-depth null-window one, PVS's rule holds as before (the null window's result taken).
+// BOARD-RANK PRUNING (SearchOptions::rank_pruning, rank_after, rank_base, rank_min_moves). At a node that is not a
+// PV node and not the root, once rank_after turns have been searched there (the replayed hint among them), not
+// under the mate guard and not where the mate threat is set: a QUIET turn of rank_min_moves or more sub-moves is
+// skipped (a SKIP; rank_skips) when the sum of its sub-moves' ranks is at least (rank_base + d) x the number of
+// its sub-moves (d the depth the node searches at); where only the guard or the threat keeps it, it is searched
+// (rank_withheld). A SUB-MOVE'S RANK is the number of options on the board it leaves that scored strictly higher
+// under the node's scorer, leaving that board and the arrivals on it included among the options; a jump is one
+// sub-move, ranked on the board it leaves ("the boards it moves on" read as the number of the turn's sub-moves: a
+// ruling). HOW THE RANKS ARE KEPT: the generator asks its scorer for every option of every playable board once, at
+// its construction (OptionScorer::leave and ::move); a scorer told to (record_scores) records each score it gives,
+// by board, sorted on the first rank asked, so that a rank is one binary search (OptionScorer::rank). The copied
+// generator scores every option after it has built its axes and before it queues anything, and a budget that stops
+// it while it builds them stops it before any score is asked: so a scorer's record is either every option or none
+// (OptionScorer::recorded), and a node whose record is empty skips nothing by rank.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
@@ -953,6 +967,15 @@ class OptionScorer final : public t5d::TurnScorer {
   /// always 0 in the quiescence scorer and without an order.
   int quiet_rank(const t5d::Move& m) const noexcept;
 
+  /// Board-rank pruning (header comment, "Board-rank pruning"): from now on, each score the generator asks
+  /// (leave, move) is recorded by the board of its axis. Called before the scorer is given to a generator.
+  void record_scores() noexcept { record_ = true; }
+  /// Whether scores were recorded: every option of every playable board, or none (header comment).
+  bool recorded() const noexcept { return !scores_.empty(); }
+  /// A sub-move's RANK: the number of recorded options of the board it leaves (m.from_timeline) that scored
+  /// strictly higher than it (its score as move_score gives it, no killer hit counted). 0 with no record.
+  int rank(const t5d::Move& m) const;
+
  private:
   bool hinted(const t5d::Move& m) const noexcept;
   std::int64_t quiescence_move_score(const t5d::Move& m, int timeline) const;
@@ -970,6 +993,14 @@ class OptionScorer final : public t5d::TurnScorer {
   std::vector<t5d::Move> best_promotions_;
   DefendedSquares defended_;
   bool exchange_test_ = true;
+  // Board-rank pruning's record: each board's scores as the generator asked them (written only by leave() and
+  // move(), the generator's calls, while record_ is set), sorted on the first rank asked.
+  bool record_ = false;
+  mutable std::vector<std::pair<int, std::vector<std::int64_t>>> scores_;
+  mutable bool sorted_ = false;
+  void record(int timeline, std::int64_t score) const;
+  int quiet_rank_counted(const t5d::Move& m, bool count) const noexcept;
+  std::int64_t move_score_counted(const t5d::Move& m, int timeline, bool count) const;
 };
 
 // ==== C. The search's options, counters and hooks ===================================
@@ -1440,6 +1471,13 @@ struct NodeReport {
   std::uint64_t reduced = 0;
   std::uint64_t lmr_researched = 0;
   std::vector<std::vector<t5d::Move>> reduced_turns;
+  /// Board-rank pruning (header comment, "Board-rank pruning"): the quiet turns it skipped by rank, and those
+  /// the mate guard or the mate threat kept; the skipped turns' moves and rank sums, in order, filled only when a
+  /// hook reads the reports.
+  std::uint64_t rank_skips = 0;
+  std::uint64_t rank_withheld = 0;
+  std::vector<std::vector<t5d::Move>> rank_skipped;
+  std::vector<std::int64_t> rank_sums;
   /// The turns it took into its tally, in the order it took them (the replayed hint, the generator's,
   /// the witness), filled only when a hook (SearchSeams::on_node) reads the reports.
   std::vector<std::vector<t5d::Move>> turns;

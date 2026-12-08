@@ -83,6 +83,12 @@
 //    to depth 3 far from the defaults; children restored in check, turns searched again, results typed, nodes cut
 //    short in a reduced turn under node limits, the defaults at a node of depth 3, the mate threat through the test
 //    seam; and the chain digest with the reductions on too.
+//  - board-rank pruning (section 6): a sub-move's rank held to a count of the test's own of its board's options
+//    scored strictly higher (the scorer's record against a scorer that records what the generator asks); check_h_nodes
+//    holds each turn skipped by rank (quiet, of rank_min_moves sub-moves or more, its ranks' sum at its bar, at a
+//    node that is no PV node and not the root, past rank_after turns, not under the threat); the sweep's rows with
+//    rank_after 0 and rank_base 0; skips, the guard's and the threat's withholdings, the defaults at depth 3; and the
+//    chain digest of every device but the null move.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -317,6 +323,24 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       fail("a late-move cap at a q-node or a node not entered");
     }
     if ((r.q >= 0 || r.table_cut || r.end == NodeEnd::Refused) && (r.reduced != 0 || r.lmr_researched != 0)) fail("a reduction at a node that searched no turn of its own");
+    // ---- board-rank pruning (6.1 step 8): each turn skipped by rank ----
+    if (r.rank_skips > 0 || r.rank_withheld > 0) {
+      if (!o.rank_pruning) fail("board-rank pruning with its switch off");
+      if (r.q >= 0 || r.ply == 0 || r.pv) fail("board-rank pruning at a q-node, the root or a PV node");
+    }
+    if (r.rank_skips > 0) {
+      if (!r.skipped) fail("a turn skipped by rank at a node that did not skip");
+      if (r.mate_threat) fail("a turn skipped by rank where the mate threat is set");
+      if (r.searched < 1 || r.searched < static_cast<std::uint64_t>(o.rank_after)) fail("a turn skipped by rank before rank_after turns were searched");
+      if (r.rank_skipped.size() != r.rank_skips || r.rank_sums.size() != r.rank_skips) fail("the turns skipped by rank not reported");
+      for (std::size_t k = 0; k < r.rank_skipped.size() && k < r.rank_sums.size(); ++k) {
+        const std::vector<Move>& turn = r.rank_skipped[k];
+        if (!quiet_turn_here(turn)) fail("a turn skipped by rank that is not quiet");
+        if (turn.size() < static_cast<std::size_t>(o.rank_min_moves)) fail("a turn of " + std::to_string(turn.size()) + " sub-moves skipped by rank");
+        const std::int64_t bar = (std::int64_t{o.rank_base} + r.searched_depth) * static_cast<std::int64_t>(turn.size());
+        if (r.rank_sums[k] < bar) fail("a turn skipped by rank whose ranks sum to " + std::to_string(r.rank_sums[k]) + ", below " + std::to_string(bar));
+      }
+    }
 
     // ---- the depths: searched, of the result, stored ----
     if (r.iir) ++tally.iir;
@@ -571,6 +595,9 @@ const std::vector<Pos>& h_positions() {
   static const std::vector<Pos> all = [] {
     std::vector<Pos> out = positions();
     out.push_back({"a mate in one beside optional boards", mate_in_one_beside_optional_boards()});
+    // Board-rank pruning's: White plays two mandatory boards a turn (the review of commits 2 and 3, H2, found its
+    // multi-sub-move cut-offs).
+    out.push_back({"wide_position(2, 0, 5)", wide_position(2, 0, 5)});
     return out;
   }();
   return all;
@@ -584,7 +611,7 @@ const std::vector<Pos>& deep_positions() {
     std::vector<Pos> out;
     for (const char* name : {"Very Small, start", "Small, start", "Focused - Just Pawns, start", "Very Small, seed 501, turn 4", "Small, seed 505, turn 3",
                              "Focused - Just Brawns, seed 511, turn 2", "tempting: no candidate", "mate in one", "tempting: mated candidates",
-                             "an optional board for each side", "a mate in one beside optional boards"}) {
+                             "an optional board for each side", "a mate in one beside optional boards", "wide_position(2, 0, 5)"}) {
       for (const Pos& p : h_positions()) {
         if (p.name == name) out.push_back(p);
       }
@@ -601,7 +628,9 @@ const std::vector<Pos>& deep_positions() {
 const std::vector<Pos>& depth_three_sweep_positions() {
   static const std::vector<Pos> all = [] {
     std::vector<Pos> out{{"hand-built checkmate", fractal_test::hand_built_checkmate()}};
-    for (const Pos& p : deep_positions()) out.push_back(p);
+    for (const Pos& p : deep_positions()) {
+      if (p.name != "wide_position(2, 0, 5)") out.push_back(p);  // board-rank pruning's, at depth 2 only
+    }
     return out;
   }();
   return all;
@@ -1210,6 +1239,10 @@ void all_on_far(SearchOptions& x) {
 
 // Later commits add their rows here (each device on alone, and all on, with the numbers far from their
 // defaults: the design's section 10), each at a depth where its device can fire in the default case.
+// The floors of board-rank pruning's rows (claims, claims of the main search; quiescence 2 and quiescence 0, each with
+// the limit off), set from the first run of 8 December 2026 (quiescence 2, the limit off: 3,242 claims, 228 of the main search; quiescence 0, the limit off: 1,646 claims, 1,883 of the main search).
+constexpr std::size_t kRankFloors[] = {1500, 110, 800, 900};
+
 // The floors of the late-move reductions' rows (claims, claims of the main search; r 1 under quiescence 2, r 8 under
 // quiescence 0), set from the first run of 8 December 2026 (r 1 under quiescence 2: 3,192 claims, 392 of the main search; r 8 under quiescence 0: 32,609 claims, 33,342 of the main search).
 constexpr std::size_t kLmrFloors[] = {1500, 150, 15000, 15000};
@@ -1340,6 +1373,21 @@ std::vector<SweepConfig> sweep_configs() {
                  {{"lmr_reductions", lmr}, {"lmr_reductions_deep", lmr_deep}}, kLmrFloors[2], kLmrFloors[3]});
   out.push_back({"late-move reductions on alone, the numbers far from their defaults, r 1, quiescence 4", 4, true, true, 3, lmr_far(1),
                  {{"lmr_reductions", lmr}}, 1000, 100});
+  // Board-rank pruning on alone, rank_after 0 and rank_base 0 (far from 12 and 6), to depth 2: a quiet turn of two
+  // sub-moves or more is skipped when its ranks sum to at least d x its sub-moves.
+  const auto rank = [](const fractal::SearchCounters& c) { return c.rank_skips; };
+  const auto rank_far = [](SearchOptions& x) {
+    x.set_heuristics(false);
+    x.rank_pruning = true;
+    x.rank_after = 0;
+    x.rank_base = 0;
+  };
+  // (Both with the candidate limit off: with it on, no turn of two sub-moves met the rule in these positions.)
+  out.push_back({"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 2, limit off", 2, false, false, 2, rank_far, {{"rank_skips", rank}},
+                 kRankFloors[0], kRankFloors[1]});
+  out.push_back({"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 0, limit off", 0, false, false, 2, rank_far, {{"rank_skips", rank}},
+                 kRankFloors[2], kRankFloors[3]});
+  out.push_back({"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 4", 4, true, true, 2, rank_far, {{"rank_skips", rank}}, 1000, 80});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
   out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
@@ -1374,8 +1422,9 @@ void honesty_sweep(bool long_case) {
   std::size_t searches = 0;
   const std::vector<Pos> shallow = long_case ? h_positions() : sampled(h_positions(), "the honesty sweep");
   // (In a sanitiser build the stride's sample is 0, 3, 6 and 9; 10, "a mate in one beside optional boards", is added by
-  // name: it is the one position where reverse futility far from its defaults cuts under quiescence 0.)
-  const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {10}, kSanitiserNe4Stride);
+  // name: it is the one position where reverse futility far from its defaults cuts under quiescence 0; and 11,
+  // "wide_position(2, 0, 5)", the one where board-rank pruning's rows skip.)
+  const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {10, 11}, kSanitiserNe4Stride);
   const std::vector<Pos> three =
       long_case ? depth_three_sweep_positions() : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three", {}, kSanitiserNe4Stride);
   for (const SweepConfig& c : sweep_configs()) {
@@ -3069,6 +3118,7 @@ SearchOptions chain_options(int turns, int devices) {
   // lmr_pv_less 0, far from its default 1: at the default a PV node reduces nothing by lmr_r 1, and the root of these
   // searches (depth 3 at most, a PV node) is the one node of depth 3.
   if (devices >= 6) o.lmr_pv_less = 0;
+  o.rank_pruning = devices >= 7;
   return o;
 }
 
@@ -4104,4 +4154,338 @@ TEST(heuristics_history_killers_reverse_futility_iir_caps_and_reductions_are_the
               compared, static_cast<unsigned long long>(reduced));
   CHECK(compared >= floor_of(82, 6));
   CHECK(reduced > 0);
+}
+
+// ==== Board-rank pruning (the design's section 6) ==================================================================
+
+namespace {
+
+// A scorer of the test's own that forwards every score the generator asks to the search's scorer (which records it,
+// told to) and records it itself, by board: the ranks are then counted here from this record, by brute force.
+class CountingScorer final : public t5d::TurnScorer {
+ public:
+  explicit CountingScorer(const OptionScorer& inner) : inner_(inner) {}
+  double leave(int timeline) const override {
+    const double s = inner_.leave(timeline);
+    seen_.push_back({timeline, static_cast<std::int64_t>(s)});
+    return s;
+  }
+  double move(const Move& m, int timeline) const override {
+    const double s = inner_.move(m, timeline);
+    seen_.push_back({timeline, static_cast<std::int64_t>(s)});
+    return s;
+  }
+  // The options of the board of `timeline` that scored strictly higher than `score`.
+  int above(int timeline, std::int64_t score) const {
+    int n = 0;
+    for (const auto& [t, s] : seen_) {
+      if (t == timeline && s > score) ++n;
+    }
+    return n;
+  }
+  std::size_t asked() const { return seen_.size(); }
+
+ private:
+  const OptionScorer& inner_;
+  mutable std::vector<std::pair<int, std::int64_t>> seen_;
+};
+
+}  // namespace
+
+TEST(heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_strictly_higher) {
+  // OptionScorer::rank against a count of its own: on positions of one to three mandatory boards and with optional
+  // boards, the main scorer (role Below; with no order, and with history full of noise and killers), told to record,
+  // given to a generator through a scorer of the test's that records every score it asks; for every sub-move of the
+  // first 60 turns the generator yields, the rank is the number of recorded options of the board it leaves that
+  // scored strictly higher than it (its own score, from move_score on that board). A scorer no generator asked
+  // records nothing, ranks every move 0 and says so (recorded()); a generator its budget stopped while building its
+  // axes asked nothing and yields nothing.
+  std::size_t ranked = 0;
+  std::size_t nonzero = 0;
+  std::size_t turns = 0;
+  const std::vector<Pos> where = {{"Very Small, start", start_of("Very Small")},
+                                  {"an optional board for each side", optional_for_both()},
+                                  {"a mate in one beside optional boards", mate_in_one_beside_optional_boards()},
+                                  {"wide_position(2, 0, 5)", wide_position(2, 0, 5)},
+                                  {"wide_position(3, 1, 5)", wide_position(3, 1, 5)}};
+  const fractal::OrderingValues ordering = fractal::ordering_values(net1());
+  for (const Pos& p : where) {
+    for (const bool ordered : {false, true}) {
+      std::optional<QuietOrder> order;
+      HistoryTable history;
+      KillerSlots killers;
+      if (ordered) {
+        MoveList moves;
+        generate_moves(p.state, moves);
+        history = noisy_history(moves, p.state.to_move(), 64, 17);
+        const std::vector<Move> quiet = quiet_options(p.state);
+        if (quiet.size() >= 2) {
+          killers.record(std::vector<Move>{quiet[0]}, 1);
+          killers.record(std::vector<Move>{quiet[1]}, 1);
+        }
+        QuietOrder q;
+        q.levels = fractal::quiet_levels(true, 64);
+        q.history_max = 64;
+        q.history = &history;
+        q.killers = &killers;
+        order = q;
+      }
+      OptionScorer scorer(p.state, ordering, fractal::ScoreRole::Below, {}, order);
+      REQUIRE(scorer.fits());
+      CHECK(!scorer.recorded());
+      scorer.record_scores();
+      const CountingScorer counting(scorer);
+      TurnGenerator gen(p.state, counting, TurnUnit::Successors);
+      CHECK(scorer.recorded());
+      for (int k = 0; k < 60; ++k) {
+        const std::optional<t5d::GeneratedTurn> t = gen.next();
+        if (!t) break;
+        ++turns;
+        for (const Move& m : t->moves) {
+          const int want = counting.above(m.from_timeline, scorer.move_score(m, m.from_timeline));
+          const int got = scorer.rank(m);
+          ++ranked;
+          if (got > 0) ++nonzero;
+          if (got != want) {
+            t5d_test::record_failure(__FILE__, __LINE__, p.name + (ordered ? ", ordered" : "") + ": a sub-move ranked " + std::to_string(got) + ", " +
+                                                             std::to_string(want) + " options of its board scored higher");
+          }
+        }
+      }
+    }
+    // Told to record and given to no generator: nothing recorded, every rank 0.
+    OptionScorer idle(p.state, ordering, fractal::ScoreRole::Below);
+    idle.record_scores();
+    CHECK(!idle.recorded());
+    for (const Move& m : quiet_options(p.state)) CHECK_EQ(idle.rank(m), 0);
+  }
+  // A generator whose budget stops it before its axes are scored asks nothing.
+  {
+    const GameState g = wide_position(3, 1, 5);
+    OptionScorer scorer(g, ordering, fractal::ScoreRole::Below);
+    scorer.record_scores();
+    const CountingScorer counting(scorer);
+    TurnGenerator gen(g, counting, TurnUnit::Successors, t5d::SearchBudget::nodes(1));
+    if (counting.asked() == 0) {
+      CHECK(!scorer.recorded());
+      CHECK(!gen.next().has_value());
+    }
+    std::printf("  a generator of budget 1 on wide_position(3, 1, 5): %zu scores asked\n", counting.asked());
+  }
+  std::printf("  %zu turns, %zu sub-moves ranked (%zu above 0), each the count of its board's options scored strictly higher\n", turns, ranked, nonzero);
+  CHECK(ranked > 100);
+  CHECK(nonzero > 0);
+}
+
+namespace {
+
+std::vector<Pos> rank_positions() {
+  return {{"wide_position(2, 0, 5)", wide_position(2, 0, 5)},
+          {"wide_position(2, 0, 6)", wide_position(2, 0, 6)},
+          {"an optional board for each side", optional_for_both()},
+          {"a mate in one beside optional boards", mate_in_one_beside_optional_boards()}};
+}
+
+}  // namespace
+
+TEST(heuristics_board_rank_pruning_skips_withheld_by_the_guard_and_the_threat_and_at_its_defaults) {
+  // Every switch off but board-rank pruning, test net 1, every node held by check_h_nodes (each turn skipped by rank:
+  // quiet, of rank_min_moves sub-moves or more, its ranks' sum at least (rank_base + d) x its sub-moves, at a node
+  // that is no PV node, not the root, past rank_after turns, not under the threat):
+  //  - rank_after 0 and rank_base 0, depth 2, quiescence 0, the limit off, on rank_positions(): turns skipped by rank
+  //    (those the mate guard kept are counted and printed: no node of these searches met the rule with its best mated
+  //    or before its first turn);
+  //  - the defaults (rank_after 12, rank_base 6), depth 3, the limit off, on wide_position(2, 0, 5): turns skipped;
+  //  - rank_after 0 and rank_base 0 with the mate threat set through the test seam at every node below the root, on
+  //    wide_position(2, 0, 5): no turn skipped by rank (check_h_nodes), turns kept by the threat, where without it
+  //    turns are skipped.
+  // (Quiescence 2 with the limit off cost 628 user seconds in Release on these positions: the sweep's rows hold it.)
+  HTally all;
+  std::uint64_t far_skips = 0;
+  std::uint64_t far_withheld = 0;
+  std::uint64_t default_skips = 0;
+  std::uint64_t threat_skips = 0;
+  std::uint64_t threat_withheld = 0;
+  std::size_t searches = 0;
+  const auto rank_options = [](int turns, bool far) {
+    SearchOptions o = h_options(turns, false);
+    o.set_heuristics(false);
+    o.rank_pruning = true;
+    if (far) {
+      o.rank_after = 0;
+      o.rank_base = 0;
+    }
+    return o;
+  };
+  for (const Pos& p : rank_positions()) {
+    const SearchOptions o = rank_options(0, true);
+    const Run run = run_search(net1(), p.state, 2, o);
+    const std::string where = p.name + ", rank_after 0, rank_base 0, quiescence 0";
+    check_outcome(run.out, p.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where));
+    far_skips += run.out.counters.rank_skips;
+    far_withheld += run.out.counters.rank_withheld;
+    ++searches;
+  }
+  const Pos wide{"wide_position(2, 0, 5)", wide_position(2, 0, 5)};
+  {
+    const SearchOptions o = rank_options(2, false);
+    const Run run = run_search(net1(), wide.state, 3, o);
+    const std::string where = wide.name + ", the defaults, depth 3";
+    check_outcome(run.out, wide.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom, false));
+    default_skips += run.out.counters.rank_skips;
+    ++searches;
+  }
+  {
+    const SearchOptions o = rank_options(0, true);
+    SearchSeams seams;
+    seams.mate_threat = [](const GameState&, int, int) { return true; };
+    const Run run = run_search(net1(), wide.state, 2, o, seams);
+    const std::string where = wide.name + ", rank_after 0, rank_base 0, the mate threat set below the root";
+    check_outcome(run.out, wide.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where));
+    threat_skips += run.out.counters.rank_skips;
+    threat_withheld += run.out.counters.rank_withheld;
+    ++searches;
+  }
+  drop_qreferences();
+  std::printf("  %zu searches; rank_after 0, rank_base 0: %llu turns skipped by rank, %llu kept by the guard; the defaults at depth 3: %llu "
+              "skipped; the mate threat set: %llu skipped, %llu kept; %zu claims held\n",
+              searches, static_cast<unsigned long long>(far_skips), static_cast<unsigned long long>(far_withheld),
+              static_cast<unsigned long long>(default_skips), static_cast<unsigned long long>(threat_skips),
+              static_cast<unsigned long long>(threat_withheld), all.claims + all.stored_claims);
+  CHECK(far_skips > 0);
+  CHECK(default_skips > 0);
+  CHECK_EQ(threat_skips, std::uint64_t{0});
+  CHECK(threat_withheld > 0);
+}
+
+// ==== The chain digest: every device built so far on (the amendment's item B.6) =====================================
+
+namespace {
+
+// The digest_all of the search with HISTORY, KILLERS, REVERSE FUTILITY, IIR, THE LATE-MOVE CAPS, LATE-MOVE
+// REDUCTIONS AND BOARD-RANK PRUNING ON (chain_options(turns, 7): rank pruning at its defaults; iir_min_depth 2) and
+// the null move off, test net 1, quiescence 2 and 0, on each of positions() at iir_chain_depth's depth. Recorded on
+// 8 December 2026 from board-rank pruning's commit by running this case and copying the `... and rank pruning:`
+// lines it prints. The null move's commit, with its switch off, must reproduce them. (The same with rank pruning
+// off is held to kHistoryKillersRfpIirCapsLmr.)
+const HistoryAlone kHistoryKillersRfpIirCapsLmrRank[] = {
+    {"Very Small, start", 3318078227641050274ULL, 6746798960796141111ULL},
+    {"Very Small - Open, start", 14614810857848398898ULL, 550303786640698954ULL},
+    {"Small, start", 3117977195421001156ULL, 11228362306595357762ULL},
+    {"Focused - Just Kings, start", 14827576107519361771ULL, 14251024406282405499ULL},
+    {"Focused - Just Pawns, start", 1402493097411348583ULL, 10589322150707215303ULL},
+    {"Focused - Just Brawns, start", 462440730912322740ULL, 17368991594697718712ULL},
+    {"Very Small, seed 501, turn 1", 16874567747374826975ULL, 16834320588455536893ULL},
+    {"Very Small, seed 501, turn 2", 14654652390192517157ULL, 2401769157274913015ULL},
+    {"Very Small, seed 501, turn 3", 14809830570771546872ULL, 17193929191934717835ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 8191713297155385860ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 3314807401044897020ULL, 3120946329016450278ULL},
+    {"Very Small, seed 502, turn 2", 6725771508365211646ULL, 15370852688268865652ULL},
+    {"Very Small, seed 502, turn 3", 11307428436471668534ULL, 12294374204911295037ULL},
+    {"Very Small, seed 502, turn 4", 137911436597916171ULL, 17706737988853555158ULL},
+    {"Very Small, seed 502, turn 5", 17589792844011126941ULL, 7400406681584235780ULL},
+    {"Very Small, seed 502, turn 6", 17647406831678062657ULL, 12937417686960508154ULL},
+    {"Very Small - Open, seed 503, turn 1", 10372474255598235939ULL, 6928371349497483444ULL},
+    {"Very Small - Open, seed 503, turn 2", 2622694832861353058ULL, 10626697773906407021ULL},
+    {"Very Small - Open, seed 503, turn 3", 1255292802583891034ULL, 14647050120685929456ULL},
+    {"Very Small - Open, seed 503, turn 4", 14813727683205983925ULL, 11414788916558794807ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 14960648608317078996ULL, 1080506782180721318ULL},
+    {"Very Small - Open, seed 504, turn 2", 7034901820366478667ULL, 17659900286414481121ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 8156802718670625747ULL},
+    {"Very Small - Open, seed 504, turn 4", 17641760430297656959ULL, 14159652607163510741ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 1315728095275268103ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 9145638259601134924ULL},
+    {"Small, seed 505, turn 1", 7321356542870365750ULL, 5347779370936816491ULL},
+    {"Small, seed 505, turn 2", 3496749446123444353ULL, 8653146153358021014ULL},
+    {"Small, seed 505, turn 3", 10312115248679216268ULL, 6921682450853138817ULL},
+    {"Small, seed 505, turn 4", 4159175582427960986ULL, 9886178104030113465ULL},
+    {"Small, seed 505, turn 5", 7827920403801225056ULL, 16660935282183033079ULL},
+    {"Small, seed 505, turn 6", 1153160542005290099ULL, 8919331740743263365ULL},
+    {"Small, seed 506, turn 1", 6513890339827126349ULL, 3034672837909629813ULL},
+    {"Small, seed 506, turn 2", 3943986878110989207ULL, 14733018340243601274ULL},
+    {"Small, seed 506, turn 3", 8331368428542032991ULL, 9587067797300425780ULL},
+    {"Small, seed 506, turn 4", 2775622602566591478ULL, 9194008836216904179ULL},
+    {"Small, seed 506, turn 5", 8089752457588743117ULL, 9210397465947528311ULL},
+    {"Small, seed 506, turn 6", 4339304549100320539ULL, 5143109140124306527ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 6094032480784089520ULL, 2179631882399185836ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 7851162007559335875ULL, 16340614313441139531ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 11584632708390940564ULL, 17067393250881753497ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 2508292016052396458ULL, 18179301574796034770ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 704222366766745875ULL, 9766042593197683461ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 9691151863393250799ULL, 5533867682693114541ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 133138330727656187ULL, 15691197248419887471ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 15280375571704245201ULL, 6644183194291204125ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 17259845810486006733ULL, 12794690002424386887ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 18029995227556069644ULL, 12591157581357340889ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 3327304741691124949ULL, 3708020648157881007ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 663063536039069404ULL, 117901847926534240ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 10253865605517826067ULL, 340591092608746849ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 9758837802152667444ULL, 2219211836876030377ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 5687898190644410132ULL, 16638441385708316014ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 18357157353103250242ULL, 8896616544080697579ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 13554394545474483129ULL, 16223017924215404426ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 3483516168602671583ULL, 4678824041468710480ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 15597057495588946597ULL, 11278397071874877192ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 9971515447095935831ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 15232868733199348246ULL},
+    {"tempting: no candidate", 4042600669172345614ULL, 13987636859034517770ULL},
+    {"tempting: mated candidates", 3831112135914135317ULL, 13714712186073550805ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+}  // namespace
+
+TEST(heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kHistoryKillersRfpIirCapsLmrRank), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t skips = 0;
+  for (const Pos& p : sampled(list, "every device but the null move, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kHistoryKillersRfpIirCapsLmrRank[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      SearchOptions o = chain_options(k == 0 ? 2 : 0, 7);
+      o.iir_min_depth = 2;
+      Search search(net1(), o);
+      const SearchOutcome out = search.run(at.state, iir_chain_depth(at));
+      got[k] = digest_all(out, at.state.multiverse().even());
+      skips += out.counters.rank_skips + out.counters.rank_withheld;
+    }
+    std::printf("  history, killers, reverse futility, IIR, caps, reductions and rank pruning: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(),
+                static_cast<unsigned long long>(got[0]), static_cast<unsigned long long>(got[1]));
+    if (got[0] != kHistoryKillersRfpIirCapsLmrRank[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the rank commit's search");
+    if (got[1] != kHistoryKillersRfpIirCapsLmrRank[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the rank commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with every device but the null move on under quiescence 2 and 0: each the rank commit's search, node for "
+              "node, %llu turns that met the rank rule (skipped or kept)\n",
+              compared, static_cast<unsigned long long>(skips));
+  CHECK(compared >= floor_of(82, 6));
 }
