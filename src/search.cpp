@@ -914,6 +914,20 @@ std::uint64_t late_move_cap_of(const SearchOptions& o, int ply, bool pv, int dep
   return pv ? cap * static_cast<std::uint64_t>(o.late_move_cap_pv_factor) : cap;
 }
 
+LateMoveReduction late_move_reduction(const SearchOptions& o, bool pv, int depth, std::uint64_t searched, bool quiet, bool guard,
+                                      bool threat) noexcept {
+  // 6.1 step 8: a quiet turn, not the first, after lmr_after turns, at a depth from lmr_min_depth, PVS on, not
+  // under the mate guard or the mate threat.
+  if (!o.lmr || !o.pvs || !quiet || searched == 0 || guard || threat || depth < o.lmr_min_depth) return {};
+  if (searched < static_cast<std::uint64_t>(o.lmr_after)) return {};
+  const bool deep = depth >= o.lmr_deep_depth && searched >= static_cast<std::uint64_t>(o.lmr_deep_after);
+  int r = deep ? o.lmr_deep_r : o.lmr_r;
+  if (pv) r = std::max(r - o.lmr_pv_less, 0);
+  const int reduced = std::max(depth - 1 - r, 1);
+  if (r == 0 || reduced >= depth - 1) return {};
+  return LateMoveReduction{reduced, deep};
+}
+
 bool Search::inner_check_status(const GameState& s, const StaticEvaluation& ev, NodeReport& rep) {
   const t5d::Colour mover = s.to_move();
   bool checked = false;
@@ -1306,6 +1320,9 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       return done(SearchResult{cut, Bound::Lower, false});
     }
   }
+  // The mate threat (6.1 step 4; header comment, "The mate threat"): the null move's search sets it (its own
+  // commit); a test may set it through the seam.
+  if (ply > 0 && seams_.mate_threat && seams_.mate_threat(s, ply, depth)) rep.mate_threat = true;
   // The static evaluation an entry of this node carries: the one step 3 made, when it made one.
   const std::optional<Value> stored_eval = inner ? std::optional<Value>(inner->score) : std::nullopt;
 
@@ -1541,15 +1558,50 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     // one the null window, searched again with (-beta, -a) when it lands strictly inside.
     const Value a = std::max(alpha, best);
     const bool null_window = options_.pvs && searched > 0 && beta - a > 1;
+    // Late-move reductions (6.1 step 8; header comment, "Late-move reductions").
+    const LateMoveReduction reduction =
+        late_move_reduction(options_, rep.pv, depth, searched, quiet, searched == 0 || is_mated_score(best), rep.mate_threat);
     Line child_line;
-    SearchResult r = node(t->result, depth - 1, null_window ? -a - 1 : -beta, -a, ply + 1, child_line);
-    int r_depth = result_depth_;
-    if (aborted_) {  // the child was cut short: its result is not used
-      skipped = true;
-      end = NodeEnd::Aborted;
-      break;
+    SearchResult r;
+    int r_depth = 0;
+    bool full_null = null_window;  // the result in hand is a full-depth null-window one
+    if (reduction.depth >= 0) {
+      ++counters_.lmr_reductions;
+      if (reduction.deep) ++counters_.lmr_reductions_deep;
+      ++rep.reduced;
+      if (seams_.on_node) rep.reduced_turns.push_back(t->moves);
+      r = node(t->result, reduction.depth, -a - 1, -a, ply + 1, child_line, NodeAsk{depth - 1, false});
+      r_depth = result_depth_;
+      if (aborted_) {  // cut short with a shallower result in hand: nothing of the turn is taken
+        skipped = true;
+        end = NodeEnd::Aborted;
+        break;
+      }
+      if (r_depth < depth - 1 && -r.value > a) {
+        // A shallower result above alpha: the turn again at full depth with the null window.
+        ++counters_.lmr_researches;
+        ++rep.lmr_researched;
+        Line again;
+        r = node(t->result, depth - 1, -a - 1, -a, ply + 1, again);
+        r_depth = result_depth_;
+        if (aborted_) {  // cut short with a shallower result in hand: nothing of the turn is taken
+          skipped = true;
+          end = NodeEnd::Aborted;
+          break;
+        }
+        child_line = std::move(again);
+      }
+      full_null = r_depth >= depth - 1;
+    } else {
+      r = node(t->result, depth - 1, null_window ? -a - 1 : -beta, -a, ply + 1, child_line);
+      r_depth = result_depth_;
+      if (aborted_) {  // the child was cut short: its result is not used
+        skipped = true;
+        end = NodeEnd::Aborted;
+        break;
+      }
     }
-    if (null_window && -r.value > a && -r.value < beta) {
+    if (full_null && beta - a > 1 && -r.value > a && -r.value < beta) {
       ++rep.researched;
       ++counters_.pvs_researches;
       Line again;
@@ -1558,6 +1610,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       if (aborted_) {
         // The second search cut short: the first result, a lower bound on the turn, is taken,
         // and the node, cut short, returns at most a lower bound.
+        // (The quiet turns counted include this one: the late-move caps' count missed it until this commit.)
+        if (quiet) ++rep.quiet_searched;
         took(t->moves);
         (void)take(tally, r, r_depth, depth - 1, t->moves, child_line, line, beta);
         rep.research_cut = true;

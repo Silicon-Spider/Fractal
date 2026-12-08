@@ -599,6 +599,33 @@
 // quiet. A turn left that captures and also plays a quiet move on an optional board (only with the
 // candidate set off, or widened) is left unsearched by the stop: a skip, sound. Capped implies skipped: the
 // node then returns LOWER or NONE and never proves a loss.
+// THE MATE THREAT (6.1 step 4). A node whose null search proves a win for the opponent (the null move, built
+// in a commit of its own) sets NodeReport::mate_threat; so does a node at which the test seam
+// SearchSeams::mate_threat answers true. Where it is set, no turn is reduced and none is skipped by board
+// rank (caps stay: 6.1 step 4 names those two).
+// LATE-MOVE REDUCTIONS (SearchOptions::lmr, lmr_min_depth, lmr_after, lmr_deep_depth, lmr_deep_after, lmr_r,
+// lmr_deep_r, lmr_pv_less; late_move_reduction()). A QUIET turn that is not the node's first, at a node of depth
+// d >= lmr_min_depth (the root and PV nodes included; the first turn is never reduced), after lmr_after turns
+// of any kind have been searched there (the replayed hint included), with PVS on (with it off, a test seam, no
+// turn is reduced), not under the mate guard and not where the mate threat is set: r = lmr_r, or lmr_deep_r at
+// d >= lmr_deep_depth once lmr_deep_after turns have been searched (counted, lmr_reductions_deep); lmr_pv_less
+// less at a PV node, never below 0. The REDUCED DEPTH is max(d - 1 - r, 1), so that the child is a node of the
+// main search with a step 3; where that is not below d - 1 (r = 0 among them) the turn is not reduced: it is
+// searched as any later turn and keeps its proof. A reduced turn (counted, lmr_reductions) is searched at the
+// reduced depth with the null window (-a - 1, -a), a = max(alpha, best), the child asked to restore the
+// unreduced depth d - 1 if it is in check (NodeAsk; "Static evaluation at a node of depth 1 or more": it learns
+// its check status after the probe and before any table cut). Its result's depth (result_depth) is read at
+// once:
+//  - at least d - 1 (FULL: the child restored, or a deep enough entry cut it): the result is a full-depth
+//    null-window one, and PVS's rule holds: searched again with (-beta, -a) when its worth w has a < w < beta;
+//  - less (SHALLOWER) and w > a: searched again at d - 1 with the null window (counted, lmr_researches), then
+//    as PVS does; only the last result is taken;
+//  - shallower and w <= a: taken by the take rule, so as_shallower of it (A SHALLOWER RESULT), and the node's
+//    UPPER and EXACT claims are then not proven.
+// CUT SHORT: when the node limit or the stop predicate cuts a search of the turn short, and the result in hand
+// before it was a shallower one (the reduced search itself, or its search again at d - 1), nothing of the turn
+// is taken: it counts as not searched, and the node is cut short as by a first search cut short. Where the
+// result in hand was a full-depth null-window one, PVS's rule holds as before (the null window's result taken).
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
@@ -1119,6 +1146,19 @@ bool internal_iterative_reduction_applies(const SearchOptions& o, int ply, int d
 /// node - with the switch on, not at the root (`ply` 0), at a depth of 1 to 4; 0, no cap (from depth 5,
 /// at the root, the switch off). `depth` is the depth the node searches at.
 std::uint64_t late_move_cap_of(const SearchOptions& o, int ply, bool pv, int depth) noexcept;
+/// A late-move reduction (header comment, "Late-move reductions"): the depth a turn is searched at, -1 when it is
+/// not reduced; and whether the deeper reduction gave it.
+struct LateMoveReduction {
+  int depth = -1;
+  bool deep = false;
+};
+/// The reduction of a turn at a node of `depth` (the depth it searches at) that has searched `searched` turns: the
+/// switch and PVS on, a `quiet` turn, not the first, depth >= lmr_min_depth, searched >= lmr_after, not under the
+/// mate `guard` (no turn searched, or the best a mated score) nor the mate `threat`; r = lmr_r, or lmr_deep_r at
+/// depth >= lmr_deep_depth with searched >= lmr_deep_after, lmr_pv_less less at a `pv` node, never below 0; the
+/// reduced depth max(depth - 1 - r, 1) when that is below depth - 1, else not reduced.
+LateMoveReduction late_move_reduction(const SearchOptions& o, bool pv, int depth, std::uint64_t searched, bool quiet, bool guard,
+                                      bool threat) noexcept;
 
 /// The most turns SearchOptions::quiescence_turns may give a q-node (0, 2 and 4 in play).
 inline constexpr int kMaxQuiescence = 8;
@@ -1394,6 +1434,12 @@ struct NodeReport {
   bool cap_reached = false;
   std::uint64_t cap_skips = 0;
   std::uint64_t caps_withheld = 0;
+  /// Late-move reductions (header comment, "Late-move reductions"): the turns it searched reduced, and of them
+  /// the ones searched again at full depth after a shallower result above alpha; the reduced turns' moves, in
+  /// order, filled only when a hook reads the reports.
+  std::uint64_t reduced = 0;
+  std::uint64_t lmr_researched = 0;
+  std::vector<std::vector<t5d::Move>> reduced_turns;
   /// The turns it took into its tally, in the order it took them (the replayed hint, the generator's,
   /// the witness), filled only when a hook (SearchSeams::on_node) reads the reports.
   std::vector<std::vector<t5d::Move>> turns;
@@ -1432,6 +1478,10 @@ struct SearchSeams {
   /// search. Polled where the node limit is tested; true stops the search as the node limit
   /// does. It must be cheap. Empty: never polled.
   std::function<bool()> should_stop;
+  /// The mate threat (header comment, "The mate threat"): a test's way to set it at a node of the main search
+  /// below the root, which the null move's own search sets otherwise. Called once at each such node that
+  /// searches, after reverse futility and before the hint, with the node's state, ply and depth. Empty: never.
+  std::function<bool(const t5d::GameState&, int, int)> mate_threat;
 };
 
 /// Where the root's turn came from.
