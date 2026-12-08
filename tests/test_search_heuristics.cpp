@@ -71,6 +71,11 @@
 //    holds it only and always where it applies; the sweep's rows to depth 3 with deepening off; an IIR node's
 //    entry at one less, proven as found, its result typed by as_shallower (iir_min_depth 2, and the default at
 //    a root of depth 5); and the chain digest with it on too.
+//  - late-move caps (section 6): where they apply and how many, every condition at its edges; a depth-1 search
+//    unchanged by them (the root is exempt: NM16's mates in one); check_h_nodes holds each node's quiet turns (read
+//    from the turns it took), its cap, its stop and pass-overs; the sweep's rows with every cap 1; the mate guard
+//    keeping a proven loss, the default caps reached on a wide position, the stop and pass-over with a band hint and
+//    with the candidate limit off, a capture searched past the cap; and the chain digest with the caps on too.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -185,6 +190,19 @@ struct HTally {
   }
 };
 
+// A QUIET turn (the design's section 6), written out again here: none of its sub-moves captures or promotes.
+bool quiet_turn_here(const std::vector<Move>& moves) {
+  return std::none_of(moves.begin(), moves.end(), [](const Move& m) { return m.capture() || m.promotes(); });
+}
+
+// The late-move cap of a node, written out again from the design's section 6: late_move_cap[d - 1] at d = 1 .. 4,
+// late_move_cap_pv_factor times that at a PV node, none at the root or with the switch off.
+std::uint64_t cap_here(const SearchOptions& o, int ply, bool pv, int d) {
+  if (!o.late_move_caps || ply == 0 || d < 1 || d > 4) return 0;
+  const auto c = static_cast<std::uint64_t>(o.late_move_cap[static_cast<std::size_t>(d - 1)]);
+  return pv ? c * static_cast<std::uint64_t>(o.late_move_cap_pv_factor) : c;
+}
+
 bool q_end_no_skip(NodeEnd e) {
   return e == NodeEnd::QLeaf || e == NodeEnd::StandPatCut || e == NodeEnd::NoCapture || e == NodeEnd::CaptureBandEnd || e == NodeEnd::CaptureCap;
 }
@@ -223,7 +241,7 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     if (res.bound == Bound::Exact && r.skipped) fail("exact after a skipped turn");
     if (r.skipped && res.bound != Bound::Lower && res.bound != Bound::None) fail("an upper or exact bound after a skipped turn");
     if ((r.end == NodeEnd::Refused || r.end == NodeEnd::Aborted || r.end == NodeEnd::Stopped || r.end == NodeEnd::Failed ||
-         r.end == NodeEnd::CandidateLimit || r.end == NodeEnd::EvasionCap) &&
+         r.end == NodeEnd::CandidateLimit || r.end == NodeEnd::EvasionCap || r.end == NodeEnd::LateMoveCap) &&
         !r.skipped && !r.verdict) {
       fail("pulling ended early without a skipped turn");
     }
@@ -269,6 +287,27 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       if (applies && !r.iir) fail("no IIR at a node of depth " + std::to_string(r.result_depth) + " with no hint");
     } else if (r.iir) {
       fail("IIR at a node that searched nothing of its own");
+    }
+
+    // ---- late turns (6.1 step 8): the quiet turns taken, the late-move cap ----
+    if (r.q < 0 && r.end != NodeEnd::Refused) {
+      if (r.turns.size() != r.searched) fail(std::to_string(r.turns.size()) + " turns reported taken, the node searched " + std::to_string(r.searched));
+      std::uint64_t quiet_taken = 0;
+      for (const std::vector<Move>& turn : r.turns) {
+        if (quiet_turn_here(turn)) ++quiet_taken;
+      }
+      if (quiet_taken != r.quiet_searched) fail(std::to_string(r.quiet_searched) + " quiet turns counted, " + std::to_string(quiet_taken) + " taken");
+      const std::uint64_t want_cap = cap_here(o, r.ply, r.pv, r.searched_depth);
+      if ((r.cap != 0 || r.cap_reached || r.cap_skips != 0 || r.caps_withheld != 0) && r.cap != want_cap) {
+        fail("a late-move cap of " + std::to_string(r.cap) + " where the rules give " + std::to_string(want_cap));
+      }
+      if (r.cap > 0 && r.quiet_searched > r.cap + r.caps_withheld) fail("more quiet turns searched than the late-move cap and the mate guard allow");
+      if (r.cap_reached && r.quiet_searched < r.cap) fail("the late-move cap reached below the cap");
+      if (r.caps_withheld > 0 && r.end != NodeEnd::Aborted && r.quiet_searched < r.cap + r.caps_withheld) fail("the guard withheld the cap from a turn it did not search");
+      if (r.cap_skips > 0 && (!r.skipped || !r.cap_reached)) fail("a turn the late-move cap left that is not a skip");
+      if (r.end == NodeEnd::LateMoveCap && r.cap_skips == 0) fail("a stop by the late-move cap not counted");
+    } else if (r.cap != 0 || r.cap_reached || r.cap_skips != 0 || r.caps_withheld != 0) {
+      fail("a late-move cap at a q-node or a node not entered");
     }
 
     // ---- the depths: searched, of the result, stored ----
@@ -1121,6 +1160,10 @@ void all_on_far(SearchOptions& x) {
 
 // Later commits add their rows here (each device on alone, and all on, with the numbers far from their
 // defaults: the design's section 10), each at a depth where its device can fire in the default case.
+// The floors of the late-move caps' rows (claims, claims of the main search): every cap 1 makes most results LOWER or
+// NONE, so they hold fewer claims than the other rows; set from the first run of 8 December 2026 (every cap 1 under quiescence 2: 2,369 claims, 184 of the main search; under quiescence 0, the limit off: 1,208 claims, 1,422 of the main search).
+constexpr std::size_t kCapsFloors[] = {1000, 80, 600, 700};
+
 std::vector<SweepConfig> sweep_configs() {
   std::vector<SweepConfig> out;
   const auto off = [](SearchOptions& x) { x.set_heuristics(false); };
@@ -1205,13 +1248,26 @@ std::vector<SweepConfig> sweep_configs() {
                  {{"iir_nodes", iir}}, 2000, 2000});
   out.push_back({"internal iterative reduction on alone, iir_min_depth 2, deepening off, quiescence 4", 4, true, true, 3, iir_far, {{"iir_nodes", iir}},
                  1000, 100});
+  // Late-move caps on alone, every cap 1 (far from 20, 32, 44, 56): at depth 2 every node at ply 1 is of depth 1,
+  // where the cap is late_move_cap[0].
+  const auto caps = [](const fractal::SearchCounters& c) { return c.cap_skips; };
+  const auto caps_far = [](SearchOptions& x) {
+    x.set_heuristics(false);
+    x.late_move_caps = true;
+    x.late_move_cap = {1, 1, 1, 1};
+  };
+  out.push_back({"late-move caps on alone, every cap 1, quiescence 2", 2, true, false, 2, caps_far, {{"cap_skips", caps}}, kCapsFloors[0], kCapsFloors[1]});
+  out.push_back({"late-move caps on alone, every cap 1, quiescence 0, limit off", 0, false, false, 2, caps_far, {{"cap_skips", caps}}, kCapsFloors[2],
+                 kCapsFloors[3]});
+  out.push_back({"late-move caps on alone, every cap 1, quiescence 4", 4, true, true, 2, caps_far, {{"cap_skips", caps}}, 1000, 80});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
   out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
                  {{"quiet_cutoffs", quiet},
                   {"killer_hits", hits},
                   {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }},
-                  {"rfp_cuts", rfp}},
+                  {"rfp_cuts", rfp},
+                  {"cap_skips", caps}},
                  1000, 100});
   // The same to depth 3 with deepening off, where internal iterative reduction reduces every node at ply 1.
   out.push_back({"every switch on, the numbers far from their defaults, deepening off, quiescence 2", 2, true, false, 3,
@@ -2922,12 +2978,13 @@ const HistoryAlone kHistoryKillersRfp[] = {
 };
 
 // The options of the chain digests: history and killers on, from `devices` 3 reverse futility, from 4 internal
-// iterative reduction, every other switch off.
+// iterative reduction, from 5 the late-move caps, every other switch off.
 SearchOptions chain_options(int turns, int devices) {
   SearchOptions o = with_history(turns, true, true);
   o.killers = true;
   o.reverse_futility = devices >= 3;
   o.iir = devices >= 4;
+  o.late_move_caps = devices >= 5;
   return o;
 }
 
@@ -3253,4 +3310,370 @@ TEST(heuristics_history_killers_reverse_futility_and_iir_are_the_iir_commits_sea
               compared, static_cast<unsigned long long>(reduced));
   CHECK(compared >= floor_of(82, 6));
   CHECK(reduced > 0);
+}
+
+// ==== Late-move caps (the design's section 6) =====================================================================
+
+TEST(heuristics_late_move_caps_where_they_apply_and_how_many) {
+  // late_move_cap_of over every condition and its edges: the switch, the root, the depths 0 to 6 (a cap at 1 to 4
+  // alone), a PV node (late_move_cap_pv_factor times the cap), and the numbers at their ends.
+  using fractal::late_move_cap_of;
+  SearchOptions o;
+  o.late_move_caps = true;
+  std::size_t checked = 0;
+  const auto expect = [&checked](std::uint64_t got, std::uint64_t want, const std::string& what) {
+    ++checked;
+    if (got != want) {
+      t5d_test::record_failure(__FILE__, __LINE__, what + ": " + std::to_string(got) + ", not " + std::to_string(want));
+    }
+  };
+  const std::uint64_t defaults[] = {20, 32, 44, 56};
+  for (int depth = 0; depth <= 6; ++depth) {
+    const std::uint64_t want = depth >= 1 && depth <= 4 ? defaults[depth - 1] : 0;
+    expect(late_move_cap_of(o, 1, false, depth), want, "depth " + std::to_string(depth));
+    expect(late_move_cap_of(o, 3, true, depth), want * 4, "depth " + std::to_string(depth) + " at a PV node");
+    expect(late_move_cap_of(o, 0, false, depth), 0, "depth " + std::to_string(depth) + " at the root");
+    expect(late_move_cap_of(o, 0, true, depth), 0, "depth " + std::to_string(depth) + " at the root, a PV node");
+  }
+  SearchOptions off = o;
+  off.late_move_caps = false;
+  expect(late_move_cap_of(off, 1, false, 1), 0, "the switch off");
+  SearchOptions ends = o;
+  ends.late_move_cap = {1, 1000000, 7, 1};
+  ends.late_move_cap_pv_factor = 1000;
+  expect(late_move_cap_of(ends, 2, false, 1), 1, "late_move_cap[0] 1");
+  expect(late_move_cap_of(ends, 2, true, 2), 1000000000ull, "late_move_cap[1] 1,000,000 at a PV node, factor 1,000");
+  expect(late_move_cap_of(ends, 2, true, 3), 7000, "late_move_cap[2] 7 at a PV node, factor 1,000");
+  expect(late_move_cap_of(ends, 2, false, 4), 1, "late_move_cap[3] 1");
+  expect(late_move_cap_of(ends, 2, false, 5), 0, "depth 5 with every cap set");
+  std::printf("  %zu conditions of the late-move caps held\n", checked);
+  CHECK_EQ(checked, std::size_t{34});
+}
+
+TEST(heuristics_late_move_caps_a_depth_one_search_is_unchanged) {
+  // The design's question of NM16 (mates in one at depth one): at depth 1 the root is the one node of the main
+  // search, and the root is exempt (5.5), so the caps leave a depth-1 search as it was, node for node, whatever
+  // the caps: a quiet mating turn at the root is searched however late it is ordered. Every cap 1, on the
+  // positions of the honesty sweep (a sanitiser build's sample), quiescence 2 and 0: the outcome and every
+  // counter equal with the caps on and off.
+  std::size_t compared = 0;
+  std::size_t mates = 0;
+  for (const Pos& p : sampled(h_positions(), "a depth-1 search with the caps")) {
+    for (const int turns : {2, 0}) {
+      SearchOptions off = h_options(turns, true);
+      off.set_heuristics(false);
+      SearchOptions on = off;
+      on.late_move_caps = true;
+      on.late_move_cap = {1, 1, 1, 1};
+      Search a(net1(), off);
+      Search b(net1(), on);
+      const SearchOutcome x = a.run(p.state, 1);
+      const SearchOutcome y = b.run(p.state, 1);
+      if (!same(x, y)) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": a depth-1 search with every cap 1 differs");
+      if (y.counters.caps_reached != 0 || y.counters.cap_skips != 0) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": a cap at depth 1");
+      if (fractal::proves_win(y.result)) ++mates;
+      ++compared;
+    }
+  }
+  std::printf("  %zu depth-1 searches with every cap 1 equal to the same with the caps off, %zu proven wins among them\n", compared, mates);
+  CHECK(compared >= floor_of(166, 12));
+  CHECK(mates > 0);
+}
+
+namespace {
+
+// The nodes of a log by what the late-move cap did there.
+struct CapKinds {
+  std::size_t reached = 0;        // nodes that reached their cap
+  std::size_t stops = 0;          // ... and stopped (NodeEnd::LateMoveCap)
+  std::size_t passed_over = 0;    // ... and passed a quiet turn over before any stop
+  std::size_t withheld = 0;       // nodes where the mate guard kept the cap from a quiet turn
+  std::size_t escaped = 0;        // ... whose best is then no mated score (the escape searched)
+  std::size_t loss_kept = 0;      // ... that proved a loss, every turn searched (the guard kept the proof)
+  std::size_t band = 0;           // nodes that reached their cap with a hint for the band
+  std::size_t limit_off = 0;      // nodes that reached their cap with no candidate limit
+  std::size_t captures_past = 0;  // nodes that searched a turn that is not quiet after their cap was reached
+  std::size_t captures_unhinted = 0;  // ... with no hint for the band (so a capture the stop read as left, no hinted one)
+  std::array<std::size_t, 5> by_depth{};  // nodes that reached their cap, by the depth they searched at (1 .. 4)
+};
+
+// The positions of the caps' built case, chosen by a probe on 8 December 2026 (every cap 1, deepening off, depth 3,
+// over the honesty sweep's depth-three positions; hints to the band and no candidate limit over deep_positions()):
+// the guard withheld the cap at two nodes of "a mate in one beside optional boards" under quiescence 2 and nowhere
+// else; "tempting: no candidate" passed quiet turns over with a band hint in play (5 nodes) at 382 nodes, the
+// cheapest that did. And the one wide position whose default caps are reached at depth 2 cheaply (2,566 nodes;
+// seeds 1 to 4 reach none, seed 6 costs 53,068 nodes).
+std::vector<Pos> cap_guard_positions() {
+  return {{"mate in one", mate_in_one()}, {"a mate in one beside optional boards", mate_in_one_beside_optional_boards()}};
+}
+constexpr std::uint64_t kCapWideSeeds[] = {5};
+std::vector<Pos> cap_band_positions() {
+  return {{"tempting: no candidate", tempting_no_candidate()}, {"tempting: mated candidates", tempting_mated_candidates()}};
+}
+
+CapKinds cap_kinds(const std::vector<NodeLog>& nodes, const std::string& where) {
+  CapKinds k;
+  for (const NodeLog& n : nodes) {
+    const NodeReport& r = n.rep;
+    if (r.caps_withheld > 0) {
+      ++k.withheld;
+      if (!fractal::is_mated_score(r.best)) ++k.escaped;
+      if (fractal::proves_loss(r.result)) {
+        // Every quiet turn past the cap was searched under the guard, so nothing was skipped and the loss is proven.
+        if (r.cap_skips > 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": a proven loss at a node the cap skipped a turn of");
+        ++k.loss_kept;
+      }
+    }
+    if (!r.cap_reached) continue;
+    ++k.reached;
+    if (r.searched_depth >= 1 && r.searched_depth <= 4) ++k.by_depth[static_cast<std::size_t>(r.searched_depth)];
+    const std::uint64_t stop = r.end == NodeEnd::LateMoveCap ? 1 : 0;
+    if (stop == 1) ++k.stops;
+    if (r.cap_skips > stop) ++k.passed_over;
+    if (r.hint == fractal::HintUse::Band) ++k.band;
+    if (!r.candidate_limited) ++k.limit_off;
+    // A turn that is not quiet, searched after the cap's count of quiet turns was reached (the stop reads a capture left).
+    std::uint64_t quiet_so_far = 0;
+    bool past = false;
+    for (const std::vector<Move>& turn : r.turns) {
+      if (quiet_so_far >= r.cap && !quiet_turn_here(turn)) past = true;
+      if (quiet_turn_here(turn)) ++quiet_so_far;
+    }
+    if (past) ++k.captures_past;
+    if (past && r.hint != fractal::HintUse::Band) ++k.captures_unhinted;
+    // Capped implies skipped: no UPPER or EXACT, and no proven loss.
+    if (r.cap_skips > 0 && (r.result.bound == Bound::Upper || r.result.bound == Bound::Exact || fractal::proves_loss(r.result))) {
+      t5d_test::record_failure(__FILE__, __LINE__, where + ": a capped node returned " + fractal::bound_name(r.result.bound));
+    }
+  }
+  return k;
+}
+
+}  // namespace
+
+TEST(heuristics_late_move_caps_the_guard_the_defaults_a_band_and_no_candidate_limit) {
+  // The design's section 10, (b), and the cap's stop and pass-over with a hint band in play and with the
+  // candidate limit off; every switch off but the caps, test net 1, every node held by check_h_nodes.
+  //  - Every cap 1, deepening off, depth 3, on two mates in one, quiescence 2 and 0: caps reached at nodes of depth
+  //    1 and 2; at some node the best was mated when the cap was reached and the guard withheld the cap from a later
+  //    quiet turn, which was searched: where every turn was mated the node searched them all and proved its loss
+  //    (the guard kept the proof the cap would have taken; held true of the reference), and a node the cap skipped a
+  //    turn of never proves one. (Escapes, a best that is then no mated score, are counted: the probe found none
+  //    in these positions, so that is printed, not required.)
+  //  - The default caps (20, 32, 44, 56) on a wide position of three mandatory boards and one optional
+  //    (wide_position(3, 1, 5)), depth 2: caps reached at nodes of depth 1, each capped node no UPPER or EXACT and
+  //    no proven loss.
+  //  - Every cap 1 with deepening on, the candidate limit off, depth 3, hint_replay off (a node's table turn goes to
+  //    the band) and on: caps reached with a hint for the band, caps that passed a quiet turn over, caps that stopped,
+  //    caps at nodes with no candidate limit, and nodes with no band hint that searched a capture after their cap
+  //    was reached (a replayed quiet hint reached it; the stop read a capture left).
+  HTally all;
+  CapKinds guard;
+  CapKinds wide;
+  CapKinds band;
+  const auto add = [](CapKinds& to, const CapKinds& k) {
+    to.reached += k.reached;
+    to.stops += k.stops;
+    to.passed_over += k.passed_over;
+    to.withheld += k.withheld;
+    to.escaped += k.escaped;
+    to.loss_kept += k.loss_kept;
+    to.band += k.band;
+    to.limit_off += k.limit_off;
+    to.captures_past += k.captures_past;
+    to.captures_unhinted += k.captures_unhinted;
+    for (std::size_t d = 0; d < k.by_depth.size(); ++d) to.by_depth[d] += k.by_depth[d];
+  };
+  std::size_t searches = 0;
+  for (const Pos& p : cap_guard_positions()) {
+    for (const int turns : {2, 0}) {
+      SearchOptions o = h_options(turns, true);
+      o.set_heuristics(false);
+      o.late_move_caps = true;
+      o.late_move_cap = {1, 1, 1, 1};
+      o.deepen = false;
+      const Run run = run_search(net1(), p.state, 3, o);
+      const std::string where = p.name + ", every cap 1, quiescence " + std::to_string(turns);
+      check_outcome(run.out, p.state, where);
+      all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom));
+      add(guard, cap_kinds(run.nodes, where));
+      ++searches;
+    }
+  }
+  for (const std::uint64_t seed : kCapWideSeeds) {
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.late_move_caps = true;
+    const GameState g = wide_position(3, 1, seed);
+    const Run run = run_search(net1(), g, 2, o);
+    const std::string where = "wide_position(3, 1, " + std::to_string(seed) + "), the default caps";
+    check_outcome(run.out, g, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom, false));
+    add(wide, cap_kinds(run.nodes, where));
+    ++searches;
+  }
+  for (const Pos& p : cap_band_positions()) {
+   for (const bool replay : {false, true}) {
+    SearchOptions o = h_options(2, false);
+    o.set_heuristics(false);
+    o.late_move_caps = true;
+    o.late_move_cap = {1, 1, 1, 1};
+    o.hint_replay = replay;
+    const Run run = run_search(net1(), p.state, 3, o);
+    const std::string where = p.name + ", every cap 1, the candidate limit off, " + (replay ? "hints replayed" : "hints to the band");
+    check_outcome(run.out, p.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom));
+    add(band, cap_kinds(run.nodes, where));
+    ++searches;
+   }
+  }
+  drop_qreferences();
+  std::printf("  %zu searches; every cap 1: %zu nodes capped, %zu where the guard withheld the cap (%zu escaped, %zu proved their loss); the default caps on wide "
+              "position: %zu capped (%zu at depth 1, %zu at depth 2), %zu stops, %zu passed a turn over; hints to the band, no candidate "
+              "limit: %zu capped, %zu with a band hint, %zu passed a turn over, %zu stopped, %zu with no limit, %zu searched a capture past the cap (%zu with no band hint); %zu claims "
+              "held\n",
+              searches, guard.reached, guard.withheld, guard.escaped, guard.loss_kept, wide.reached, wide.by_depth[1], wide.by_depth[2], wide.stops, wide.passed_over,
+              band.reached, band.band, band.passed_over, band.stops, band.limit_off, band.captures_past, band.captures_unhinted, all.claims + all.stored_claims);
+  CHECK(guard.withheld > 0);
+  CHECK(guard.loss_kept > 0);
+  CHECK(guard.by_depth[1] > 0);
+  CHECK(guard.by_depth[2] > 0);
+  CHECK(wide.by_depth[1] > 0);
+  CHECK(band.band > 0);
+  CHECK(band.passed_over > 0);
+  CHECK(band.stops > 0);
+  CHECK(band.limit_off > 0);
+  CHECK(band.captures_unhinted > 0);
+  CHECK(all.claims + all.stored_claims > 0);
+}
+
+// ==== The chain digest: history, killers, reverse futility, IIR and the late-move caps on (the amendment's item B.6) ==
+
+namespace {
+
+// The digest_all of the search with HISTORY, KILLERS, REVERSE FUTILITY, INTERNAL ITERATIVE REDUCTION AND THE
+// LATE-MOVE CAPS ON (chain_options(turns, 5): the caps at their defaults; iir_min_depth 2 as in
+// kHistoryKillersRfpIir) and every other switch off, test net 1, quiescence 2 and 0, on each of positions() at
+// iir_chain_depth's depth. Recorded on 8 December 2026 from the late-move caps' commit by running this case and
+// copying the `history, killers, reverse futility, IIR and caps:` lines it prints. Each later commit's search with
+// these on and its own switch off must reproduce them. (The same with the caps off is held to
+// kHistoryKillersRfpIir.)
+const HistoryAlone kHistoryKillersRfpIirCaps[] = {
+    {"Very Small, start", 3318078227641050274ULL, 6746798960796141111ULL},
+    {"Very Small - Open, start", 969562884234471821ULL, 2875083143159925012ULL},
+    {"Small, start", 10690889328428390524ULL, 5001572155603979310ULL},
+    {"Focused - Just Kings, start", 14827576107519361771ULL, 14251024406282405499ULL},
+    {"Focused - Just Pawns, start", 2821590301115655692ULL, 338117344986681124ULL},
+    {"Focused - Just Brawns, start", 18008856647913724650ULL, 17804516734533891490ULL},
+    {"Very Small, seed 501, turn 1", 16874567747374826975ULL, 16834320588455536893ULL},
+    {"Very Small, seed 501, turn 2", 2177544788069093239ULL, 12450019262060045853ULL},
+    {"Very Small, seed 501, turn 3", 904976401837061130ULL, 8847220762974135125ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 8191713297155385860ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 12620396084872848992ULL, 1528789680734946734ULL},
+    {"Very Small, seed 502, turn 2", 6725771508365211646ULL, 15370852688268865652ULL},
+    {"Very Small, seed 502, turn 3", 8911213446511836776ULL, 9466476914611241107ULL},
+    {"Very Small, seed 502, turn 4", 8412918075156712031ULL, 2656944422725158970ULL},
+    {"Very Small, seed 502, turn 5", 17589792844011126941ULL, 10246511938060144026ULL},
+    {"Very Small, seed 502, turn 6", 17647406831678062657ULL, 12937417686960508154ULL},
+    {"Very Small - Open, seed 503, turn 1", 10913528012021172169ULL, 928821521211626164ULL},
+    {"Very Small - Open, seed 503, turn 2", 9520536841828541490ULL, 10175061076455579437ULL},
+    {"Very Small - Open, seed 503, turn 3", 16917454425125351580ULL, 1990447675088643700ULL},
+    {"Very Small - Open, seed 503, turn 4", 6955489057744755924ULL, 18401361672472268171ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 14960648608317078996ULL, 1080506782180721318ULL},
+    {"Very Small - Open, seed 504, turn 2", 536572519387903697ULL, 11353674828467707329ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 8156802718670625747ULL},
+    {"Very Small - Open, seed 504, turn 4", 6443892036798639406ULL, 17293265304596799141ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 16180494364652525083ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 9145638259601134924ULL},
+    {"Small, seed 505, turn 1", 11360190418925053838ULL, 15833571592817832123ULL},
+    {"Small, seed 505, turn 2", 9717165947442066979ULL, 4404744749401044110ULL},
+    {"Small, seed 505, turn 3", 3568066868380145665ULL, 17255893526410790174ULL},
+    {"Small, seed 505, turn 4", 15010168225271704054ULL, 10044629106292506080ULL},
+    {"Small, seed 505, turn 5", 7542870238045575900ULL, 5465790661063024428ULL},
+    {"Small, seed 505, turn 6", 9856703180319814134ULL, 18360826523977902711ULL},
+    {"Small, seed 506, turn 1", 7639358711286147218ULL, 13206989934152206596ULL},
+    {"Small, seed 506, turn 2", 13987635551057158729ULL, 994723772268194829ULL},
+    {"Small, seed 506, turn 3", 16843898144359646009ULL, 14535216649032529417ULL},
+    {"Small, seed 506, turn 4", 10948353583445611078ULL, 3870588489656809600ULL},
+    {"Small, seed 506, turn 5", 3233053974685364259ULL, 3396729241856847065ULL},
+    {"Small, seed 506, turn 6", 9019493113439547342ULL, 419325912953560998ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 2593268721742399848ULL, 10117323374836063072ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 7851162007559335875ULL, 16340614313441139531ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 17229221402303455390ULL, 15633645019173059202ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 1580330717363605007ULL, 6460305254130037936ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 3281962839944940000ULL, 15979536000777682107ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 10443052154705402413ULL, 4491035050035192824ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 17094041331183377183ULL, 6528002751918840191ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 14331352373703941760ULL, 9915273799338308861ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 8893811677947566341ULL, 5725407274569573519ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 9483074310644333969ULL, 13035135019381421951ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 2593741654020849698ULL, 3008900606349086927ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 9052671454218909960ULL, 725644230387590581ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 6429409556866103707ULL, 14546007769126235743ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 3984527301896436346ULL, 11523346919556732357ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 18178279309190547730ULL, 275735055562290022ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 13799268345328702218ULL, 17111740991134373795ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 17105567344604193540ULL, 2575738258668360084ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 10251415371359070943ULL, 3544438152308822601ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 13622949574748626365ULL, 14856474437958662092ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 9971515447095935831ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 15232868733199348246ULL},
+    {"tempting: no candidate", 17986196925927465038ULL, 9306230456303046866ULL},
+    {"tempting: mated candidates", 2227757614072270102ULL, 17402851611017967906ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+}  // namespace
+
+TEST(heuristics_history_killers_reverse_futility_iir_and_caps_are_the_caps_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kHistoryKillersRfpIirCaps), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t capped = 0;
+  for (const Pos& p : sampled(list, "history, killers, reverse futility, IIR and caps, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kHistoryKillersRfpIirCaps[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      SearchOptions o = chain_options(k == 0 ? 2 : 0, 5);
+      o.iir_min_depth = 2;
+      Search search(net1(), o);
+      const SearchOutcome out = search.run(at.state, iir_chain_depth(at));
+      got[k] = digest_all(out, at.state.multiverse().even());
+      capped += out.counters.cap_skips;
+    }
+    std::printf("  history, killers, reverse futility, IIR and caps: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(), static_cast<unsigned long long>(got[0]),
+                static_cast<unsigned long long>(got[1]));
+    if (got[0] != kHistoryKillersRfpIirCaps[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the caps commit's search");
+    if (got[1] != kHistoryKillersRfpIirCaps[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the caps commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with history, killers, reverse futility, IIR and the late-move caps on under quiescence 2 and 0: each the "
+              "caps commit's search, node for node, %llu turns the caps left\n",
+              compared, static_cast<unsigned long long>(capped));
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(capped > 0);
 }

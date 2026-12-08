@@ -178,6 +178,7 @@ const char* node_end_name(NodeEnd e) noexcept {
     case NodeEnd::EvasionCap: return "evasion cap";
     case NodeEnd::ReverseFutility: return "reverse futility";
     case NodeEnd::NullCut: return "null cut";
+    case NodeEnd::LateMoveCap: return "late-move cap";
   }
   return "?";
 }
@@ -906,6 +907,13 @@ bool internal_iterative_reduction_applies(const SearchOptions& o, int ply, int d
   return o.iir && ply > 0 && !hint && depth >= o.iir_min_depth;
 }
 
+std::uint64_t late_move_cap_of(const SearchOptions& o, int ply, bool pv, int depth) noexcept {
+  // 6.1 step 8: d = 1 .. 4, not the root (5.5), times the PV factor at a PV node.
+  if (!o.late_move_caps || ply == 0 || depth < 1 || depth > 4) return 0;
+  const auto cap = static_cast<std::uint64_t>(o.late_move_cap[static_cast<std::size_t>(depth - 1)]);
+  return pv ? cap * static_cast<std::uint64_t>(o.late_move_cap_pv_factor) : cap;
+}
+
 bool Search::inner_check_status(const GameState& s, const StaticEvaluation& ev, NodeReport& rep) {
   const t5d::Colour mover = s.to_move();
   bool checked = false;
@@ -1172,6 +1180,10 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   // (header comment, "The depth a claim is of"), which the caller reads at once. `typed`: the node's
   // tally once it has one, for the count of results the take rule typed.
   const Tally* typed = nullptr;
+  // The turns the node takes into its tally, in order, kept for a hook alone (NodeReport::turns).
+  const auto took = [&](const Turn& moves) {
+    if (seams_.on_node) rep.turns.push_back(moves);
+  };
   const auto done = [&](const SearchResult& found) {
     // A node that reduced itself (internal iterative reduction) returns as_shallower of what it found,
     // which it stored at the depth it searched.
@@ -1376,14 +1388,21 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     if (aborted_) {
       skipped = true;
       end = NodeEnd::Aborted;
-    } else if (take(tally, r, r_depth, depth - 1, hint_turn, child_line, line, beta)) {
-      end = NodeEnd::HintCut;
-      ++counters_.hint_cuts;
-      ++counters_.first_turn_cutoffs;
-    } else if (options_.history && quiet_turn(hint_turn)) {
-      quiet_searched.push_back(hint_turn);  // a quiet turn searched before any cut-off: history's malus
+    } else {
+      const bool quiet = quiet_turn(hint_turn);
+      if (quiet) ++rep.quiet_searched;  // late turns count the replayed hint when it is quiet (6.1 step 8)
+      took(hint_turn);
+      if (take(tally, r, r_depth, depth - 1, hint_turn, child_line, line, beta)) {
+        end = NodeEnd::HintCut;
+        ++counters_.hint_cuts;
+        ++counters_.first_turn_cutoffs;
+      } else if (options_.history && quiet) {
+        quiet_searched.push_back(hint_turn);  // a quiet turn searched before any cut-off: history's malus
+      }
     }
   }
+  // The late-move cap (6.1 step 8; header comment, "Late-move caps"), of the depth the node searches at.
+  rep.cap = late_move_cap_of(options_, ply, rep.pv, depth);
 
   // ---- the generator, under the budget rule (5.4) -------------------------------------
   const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order(ply, &rep.killer_hits));
@@ -1430,6 +1449,26 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
         ++counters_.candidate_stops;
         end = NodeEnd::CandidateLimit;
         break;
+      }
+    }
+    // The late-move cap reached, the mate guard not holding: before each pull, the generator's bound read.
+    // Turns are pulled while a hinted sub-move, or a capture with no quiet move on an optional board, may be
+    // left; otherwise the node stops, a skip (header comment, "Late-move caps").
+    if (rep.cap > 0 && rep.quiet_searched >= rep.cap && searched > 0 && !is_mated_score(best)) {
+      if (!rep.cap_reached) {
+        rep.cap_reached = true;
+        ++counters_.caps_reached;
+      }
+      const std::optional<std::int64_t> b = exact_integer(gen->bound());
+      if (b) {
+        const SumReading r = scorer.layout().read(*b);
+        if (r.hinted == 0 && (r.optional_quiet > 0 || !r.capture)) {
+          skipped = true;
+          ++counters_.cap_skips;
+          ++rep.cap_skips;
+          end = NodeEnd::LateMoveCap;
+          break;
+        }
       }
     }
     std::optional<t5d::GeneratedTurn> t;
@@ -1486,6 +1525,18 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
         widened = true;
       }
     }
+    const bool quiet = quiet_turn(t->moves);
+    // At the late-move cap a quiet turn is passed over, a skip, unless the mate guard holds.
+    if (quiet && rep.cap > 0 && rep.quiet_searched >= rep.cap) {
+      if (searched > 0 && !is_mated_score(best)) {
+        skipped = true;
+        ++counters_.cap_skips;
+        ++rep.cap_skips;
+        continue;
+      }
+      ++counters_.caps_withheld_by_guard;
+      ++rep.caps_withheld;
+    }
     // The windows (6.1 step 7): PVS. The first turn searched gets (-beta, -a); every later
     // one the null window, searched again with (-beta, -a) when it lands strictly inside.
     const Value a = std::max(alpha, best);
@@ -1507,6 +1558,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       if (aborted_) {
         // The second search cut short: the first result, a lower bound on the turn, is taken,
         // and the node, cut short, returns at most a lower bound.
+        took(t->moves);
         (void)take(tally, r, r_depth, depth - 1, t->moves, child_line, line, beta);
         rep.research_cut = true;
         skipped = true;
@@ -1517,15 +1569,17 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       r_depth = second_depth;
       child_line = std::move(again);
     }
+    if (quiet) ++rep.quiet_searched;
+    took(t->moves);
     if (take(tally, r, r_depth, depth - 1, t->moves, child_line, line, beta)) {
       end = NodeEnd::Cutoff;
       ++counters_.cutoffs;
       if (searched == 1) ++counters_.first_turn_cutoffs;
       // A quiet turn the generator yielded reached beta: history and the killers (5.3).
-      if (quiet_turn(t->moves)) quiet_cutoff(ply, depth, t->moves, quiet_searched, s, rep);
+      if (quiet) quiet_cutoff(ply, depth, t->moves, quiet_searched, s, rep);
       break;
     }
-    if (options_.history && quiet_turn(t->moves)) quiet_searched.push_back(t->moves);
+    if (options_.history && quiet) quiet_searched.push_back(t->moves);
   }
   // What it spent, read before it is destroyed (a generator that threw is not read: it may only
   // be destroyed).
@@ -1620,7 +1674,10 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
         Line child_line;
         const SearchResult r = node(child, depth - 1, -beta, -alpha, ply + 1, child_line);
         const int r_depth = result_depth_;
-        if (!aborted_) (void)take(tally, r, r_depth, depth - 1, mr.witness, child_line, line, beta);
+        if (!aborted_) {
+          took(mr.witness);
+          (void)take(tally, r, r_depth, depth - 1, mr.witness, child_line, line, beta);
+        }
       } else {
         ++counters_.witnesses_rejected;
       }

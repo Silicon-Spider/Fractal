@@ -510,7 +510,81 @@ QPROBE (H1) is the new comparison and found no difference; no fault of the revie
 
 ## Late-move caps
 
-To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
+**Its switch is off by default** (`SearchOptions::late_move_caps`), and the piece's last commit turns it on with the other seven (the ninth delegate's decision). No pin moved in its commit.
+
+**What it does, in the spec's words** (§6.1 step 8): "late-move caps (20 / 32 / 44 / 56 quiet turns at d = 1 / 2 / 3 / 4, × 4 at PV nodes; none from d = 5)". §6.3: "While a node's best score is a mated score, nothing is skipped".
+
+**How the code does it** (`src/search.cpp`, `Search::node`; the header comment's "Late turns" and "Late-move caps"):
+
+- **The cap of a node** is `late_move_cap_of(options, ply, pv, d)`: `late_move_cap[d − 1]` at d = 1 to 4, `late_move_cap_pv_factor` times that at a PV node, 0 (none) at the root (5.5: "At the root: every legal turn", the design's ruling), from d = 5 and with the switch off. The d read is the depth the node searches at (one less at an IIR node, the restored one at a child that restored). It is computed after the hint, so that a node the hint cut off has none to reach.
+- **The quiet turns counted** are those the node took into its tally, the replayed hint among them when it is quiet (`NodeReport::quiet_searched`); a turn is QUIET when none of its sub-moves captures or promotes, read from its moves.
+- **At the cap**, the mate guard not holding (a turn searched and the best no mated score), the node reads `layout.read(bound())` before each pull when `bound()` is an exact integer: while it shows a hinted sub-move may be left, or a capture with no quiet move on an optional board, the node pulls, searches a turn that is not quiet and PASSES OVER a quiet one (a skip, `cap_skips`); otherwise it STOPS (`NodeEnd::LateMoveCap`, a skip, counted once in `cap_skips`). Where the guard holds the quiet turn is searched (`caps_withheld_by_guard`). The header comment proves that the stop leaves no turn but quiet ones and quiet-on-optional ones (WHAT A SUM TELLS: a sum with no hinted sub-move and no capture bounds every turn left). Capped implies skipped, so the node returns LOWER or NONE and never proves a loss.
+- **What a depth-1 search does with the caps on (NM16's mates in one at depth one).** At depth 1 the root is the one node of the main search, and the root is exempt: the caps change nothing at depth 1, node for node, whatever their numbers. So a quiet mating turn at the root is searched however late the generator orders it, and a depth-1 search finds every mate in one it found before. Below the root, a node of depth 1 in a deeper search can pass a quiet mate in one over once its cap is reached; that is a skip (the node returns LOWER or NONE, so its parent proves nothing from it), never a false claim. `heuristics_late_move_caps_a_depth_one_search_is_unchanged` holds the first statement on the honesty sweep's 83 positions (every cap 1, quiescence 2 and 0: 166 searches equal, outcome and every counter, 7 proven wins among them). This is the finding NM16 asked for: the caps cannot cost a depth-one search its mate in one.
+- **The report** (`NodeReport`): `quiet_searched`, `cap`, `cap_reached`, `cap_skips`, `caps_withheld`, and `turns`, the turns the node took into its tally in order (filled only when a hook reads the reports), which `check_h_nodes` reads to count the quiet turns itself.
+
+**Figures for scale** (the caps on against off, WITH HISTORY, KILLERS, REVERSE FUTILITY AND IIR ON in both arms, every other switch off; the bench's 24 positions, the bootstrap net, to depth 4 and 6 under a cap of 200,000 nodes and to the bench's limit of 5,000 nodes; builder 3's program extended with the late turns' counters, `S/h4/b4/meas/`; thread CPU seconds; Apple clang 15.0.0, Release; nothing tuned):
+
+| | With the caps | Without |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 15 | 14 |
+| Nodes to depth 4, the 14 complete in both | 31,834 | 38,599 |
+| Positions complete at depth 6 (of 24) | 12 | 12 |
+| Nodes to depth 6, the 12 complete in both | 405,706 | 464,709 |
+| Thread CPU seconds to depth 6 for them | 171.19 | 174.59 |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 85 | 82 |
+| `caps_reached` (every search of the three) | 14,669 | 0 |
+| `cap_skips` | 1,175,970 | 0 |
+| `caps_withheld_by_guard` | 589 | 0 |
+| Same root turn at depth 4, of the 14 complete in both | 13 | |
+| Mean absolute difference of exact root values at depth 4 (13 roots) | 15.8 | |
+| Proven wins or losses at depth 4 | 1 | 1 |
+| First-turn cut-off share (nodes of the main search, depth-4 searches) | 0.880 | 0.746 |
+| `generators_built` | 1,089,565 | 945,857 |
+| `generators_stopped_by_nodes` | **652** | 419 |
+| `detector_calls` | **519** | 337 |
+| `detector_stopped_by_nodes` | 117 | 120 |
+
+(Load averages 11 to 23 at the run's ends, the machine shared with the session's runs; the arm without the caps reproduces IIR's arm exactly in every count.) The 1,175,970 cap skips are mostly the stops' one each and the passed-over turns of the wide positions' capped trees; one root turn of the 14 changed (Misc - Timeline Strategos at depth 4 reads 607 against 401). Misc - Timeline Formations completes depth 4 with the caps (11,247 nodes) and does not without them.
+
+**For Fergus: with the caps on (history, killers, reverse futility and IIR on in both arms), generators stopped by their node budget rise from 419 to 652 and detector calls from 337 to 519** (stopped detector calls fall, 120 to 117). The rise is at Misc - Timeline Strategos (14 to 204 stopped generators) and Misc - Timeline Formations (16 to 72), both left at the cap of 200,000 nodes at depth 6 in both arms: with the caps the same node budget reaches more of those trees' nodes, and more of them hold generators that their budget stops. Nothing is tuned for it.
+
+**The tests** (`tests/test_search_heuristics.cpp`; no case's hold rests on a default: each sets the switch in `SearchOptions`):
+
+| Case | What it holds |
+| --- | --- |
+| `heuristics_late_move_caps_where_they_apply_and_how_many` | `late_move_cap_of` over 34 conditions: depths 0 to 6 at a node, at a PV node (× 4), at the root and at the root as a PV node; the switch off; each of the four numbers and the factor at their ends (1, 1,000,000, 1,000) |
+| `heuristics_late_move_caps_a_depth_one_search_is_unchanged` | See above (NM16) |
+| `heuristics_late_move_caps_the_guard_the_defaults_a_band_and_no_candidate_limit` | The design's (b), and the stop and pass-over with a band hint and with the candidate limit off; every node held by `check_h_nodes` (every cap 1, deepening off, depth 3 on the mate in one and the mate in one beside optional boards under quiescence 2 and 0: 176 nodes capped, caps at depths 1 and 2, the guard at work at 2 nodes, each of which then proved its loss; the default caps on `wide_position(3, 1, 5)` at depth 2: 29 nodes capped at depth 1, 29 stops; every cap 1 with deepening on, the limit off, hints to the band and replayed, on the two tempting positions: 158 capped, 31 with a band hint, 6 that passed a turn over, 156 stops, 4 that searched a capture past the cap, 2 of them with no band hint; 1,604 claims held) |
+| `heuristics_history_killers_reverse_futility_iir_and_caps_are_the_caps_commits_search_node_for_node` | The chain digest: history, killers, reverse futility, IIR (`iir_min_depth` 2) and the caps at their defaults on the 82 positions under quiescence 2 and 0 at IIR's chain depths: 57 quiet turns the caps left. The four earlier digests (every switch off, history alone, history and killers, with reverse futility, with IIR) reproduced with the caps off |
+| The honesty sweep (default case) | Two rows to depth 2 over `deep_positions()`: every cap 1 under quiescence 2 (19 cap skips; 2,369 claims and 783 stored claims held, 184 of the main search) and under quiescence 0 with the limit off (42 cap skips; 1,208 claims and 214 stored, 1,422 of the main search); a long row under quiescence 4; the every-switch-on row now also requires `cap_skips` above 0 |
+| `check_h_nodes` | At every node of the main search: the turns reported taken equal the turns searched; the quiet turns counted equal the quiet turns among them (the suite's own test of quiet); a cap, wherever one is reported, equal to the design's (written out again: `cap_here`); no more quiet turns searched than the cap and the turns the guard kept; a cap reached only at the cap; a turn the cap left only at a node that skipped; a stop counted; no cap at a q-node or a node not entered; `LateMoveCap` among the ends that must skip |
+
+The design's (b) asked for a built position where the defender's escape is a quiet turn ordered after its first. The probe over the honesty sweep's depth-three positions found the guard at work at two nodes of "a mate in one beside optional boards" under quiescence 2, each with every turn mated: there the guard kept the cap from every quiet turn past the first, the node searched them all and PROVED ITS LOSS, true of the reference; no node in those positions escaped (a best then no mated score). The case requires the guard's work and the proven loss it keeps, and a node the cap skipped a turn of never proving a loss; it prints the escapes. A departure, with its alternative under "Rulings needed".
+
+**Faults planted** (each alone, Release, the named cases run, every file restored byte for byte and its SHA-256 compared):
+
+| Fault | What was planted | Caught by |
+| --- | --- | --- |
+| CP01 | A pass-over at the cap not a skip (`skipped` not set) | MISSED: equivalent on every search of the suite; see below |
+| CP02 | The cap's stop not a skip | `heuristics_late_move_caps_the_guard_the_defaults_a_band_and_no_candidate_limit` (check_h_nodes: "pulling ended early without a skipped turn") |
+| CP03 | The cap applied under the mate guard | the same ("guard.withheld > 0") |
+| CP04 | A cap at the root | `heuristics_late_move_caps_where_they_apply_and_how_many` ("depth 1 at the root: 20, not 0") |
+| CP05 | The cap counting captures (every turn counted as quiet) | the guard case (check_h_nodes: "1 quiet turns counted, 0 taken") |
+| CP06 | The PV factor not applied | the where case ("depth 1 at a PV node: 20, not 80") |
+| CP07 | A cap at depth 5 | the where case ("depth 5: 56, not 0") |
+| CP08 | The caps' default left on | `heuristics_options_every_switch_off_and_every_number_its_default_and_range` |
+| CP09 | `late_move_caps` left out of the tag | `heuristics_the_tag_holds_every_switch_and_every_number_by_name` |
+| CP10 | `late_move_cap`'s numbers left out of the tag | the tag case ("late_move_cap[0]: the tag does not hold it") |
+| CP11 | The range check of `late_move_cap` missing | the options case |
+| CP12 | The stop not reading a hinted sub-move left | the guard case ("band.passed_over > 0") |
+| CP13 | The stop not reading a capture left | the guard case ("band.captures_unhinted > 0"), after the case gained the count of captures searched past the cap; first MISSED (a stop that leaves captures unsearched is still a skip: weaker, never false) |
+| CP14 | The replayed hint not counted among the quiet turns | the guard case ("4 quiet turns counted, 5 taken") |
+| CP15 | The switch not read | the where case ("the switch off: 20, not 0") |
+| CP16 | A pass-over counted as a quiet turn searched | the guard case ("2 quiet turns counted, 1 taken") |
+
+**CP01, argued.** A pass-over happens only while the generator's bound shows a hinted sub-move or a capture left; in every search of the suite each node that passed a quiet turn over went on to the cap's stop, which sets the skip itself, or to a cut-off, which returns a LOWER bound whatever the skip says (the full default suite ran with the fault planted and no case failed, and `check_h_nodes` fails any node whose cap left a turn without a skip). A node that passes a quiet turn over and then finds its generator exhausted would need every turn after the passed one to be a capture or a hinted turn, which the order of sums (captures and hinted turns before quiet ones) makes possible only under a loose bound. No such node was met. The alternative, a built position with that shape, is left open.
+
+**Its checks** (Release, Apple clang 15.0.0, load 7 to 23): Fractal's suites "total 475 0 0" (24 suites; the heuristics suite 29 default cases and 2 long; the three inventories recorded again by their own commands: 475 passed; thread-threads 147 passed, 328 skipped; thread-rest 214 passed, 261 skipped; the split check "475 cases held"); t5d-tests "29 suites as recorded"; provenance "0 failing"; check_docs "0 problem(s)"; copy_check "0 match(es) to settle, 3 waived"; check_search_calls "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", OK; shadow_check "shadow warnings: 0"; the workflow file parses and equals `f05be36`'s. The pins, each unchanged: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off` and the defaults), "findings: 0" and "checksum as expected" each; the bench 15630643317106850130 "as pinned"; the short run 15889321310518509463 "as pinned". With `--switches history,killers,reverse_futility,iir,late_move_caps`: 3953747515176712902 on CI's parameters and 7471038124175391987 at 10,000 nodes, "findings: 0" each (figures, not pins).
 
 ## Late-move reductions
 
@@ -791,3 +865,4 @@ To be written as the switches go on; each ruling with what was built, the altern
 2. **An IIR node types every result it returns, a verdict's among them.** As built: a node that reduced itself returns as_shallower of whatever it found, so a mated verdict found there is returned as a proven UPPER bound (the loss half, still proven) and a stalemate's 0 as unproven, though both hold at every depth; its entry stores the verdict as found (EXACT, proven, at kMaxPly), so a later probe still reads it whole. The alternative returns a verdict as found, since a node with no legal turn has none at any depth; it is one more case in the one place the typing is made. **Recommended:** confirm: the design's section 1 has the reduced node return as_shallower of its result without exception, the loss is only a stalemate's proof through the reduced node and the distance half of a mate, and the entry keeps both.
 3. **Reverse futility's mate guard reads both edges of the window.** As built: no cut when alpha or beta is a mate score (the design's extension of 6.3's guard to the two cuts). A node that is no PV node has a null window, so alpha's test differs from beta's only at the window (−kMateLeast, −kScoreClamp), where the parent's best is exactly kScoreClamp. The alternative reads beta alone, as the cut's test does. **Recommended:** confirm: it keeps the guard one rule for every device, and it costs one comparison.
 4. **The search at 4,096 playable boards is held at the layout, not searched (the review of commits 2 and 3, H4).** As built: `heuristics_the_layouts_limit_with_killers_or_history_on` holds that with killers or history on and the default `history_max` a position of 4,095 playable boards has a layout and one of 4,096 has none; a position past the limit builds no generator and goes to the detector (header comment, "The budget rule"), as any unfit layout does with every switch off. No search of a position of 4,096 playable boards was made: no built position has that many, and the tiny set-ups' reach no more than a few dozen. The alternative is a case that builds such a position (`wide_position` with 4,096 boards) and searches it to depth 1 with killers or history on, asserting the end Unfit at the root and the detector's answer. **Recommended:** accept, and build that case with the sizing of the budgets, where positions of that width are first measured.
+5. **The caps' guard case holds a kept proof, not an escape (the design's (b)).** As built: the probe over the honesty sweep's depth-three positions met the guard at two nodes, each of whose turns were all mated, so the case requires the guard to keep the cap from them and the node to prove its loss (true of the reference), and prints the escapes it finds (none). The alternative is a built position where the defender's escape is a quiet turn ordered after a quiet turn into mate, which on a timeline's first board needs the mate below the root and so a defender that cannot leave its board for the past. **Recommended:** accept; the escape is a case for the null move's built positions, which need such mates too.
