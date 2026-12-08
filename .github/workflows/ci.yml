@@ -77,7 +77,7 @@ jobs:
         # Each of the two jobs leaves out the other's suites. Named here: the suites both leave
         # out on purpose (docs/gates/G1c-driver.md, ruling 37). Any other suite that neither
         # runs, or that both run, fails this step.
-        run: $PY tools/check_inventory_split.py --whole tools/inventory/fractal-tests.tsv --half tools/inventory/fractal-tests-thread-threads.tsv --half tools/inventory/fractal-tests-thread-rest.tsv --neither test_search_driver.cpp --neither test_tt.cpp --neither test_search_quiescence.cpp
+        run: $PY tools/check_inventory_split.py --whole tools/inventory/fractal-tests.tsv --half tools/inventory/fractal-tests-thread-threads.tsv --half tools/inventory/fractal-tests-thread-rest.tsv --neither test_search_driver.cpp --neither test_tt.cpp --neither test_search_quiescence.cpp --neither test_mates_in_one.cpp
       - name: The search calls neither per-move exact legality nor the unbudgeted verdicts (spec 6.3, NF13)
         run: |
           $PY tools/check_search_calls.py
@@ -96,6 +96,9 @@ jobs:
         # or the search depends on the target (NE4). A number moves only with the search, and is
         # written here again on purpose, with the reason in the gate report.
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
+      # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
+      # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
+      # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
       - name: The search check's --expect, held by its unit test against the built tool
         run: $PY -m unittest tools/tests/test_searchcheck_expect.py
       - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
@@ -217,6 +220,9 @@ jobs:
         # or the search depends on the target (NE4). A number moves only with the search, and is
         # written here again on purpose, with the reason in the gate report.
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
+      # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
+      # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
+      # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
       - name: The search check's --expect, held by its unit test against the built tool
         run: $PY -m unittest tools/tests/test_searchcheck_expect.py
       - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
@@ -315,6 +321,9 @@ jobs:
         # or the search depends on the target (NE4). A number moves only with the search, and is
         # written here again on purpose, with the reason in the gate report.
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
+      # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
+      # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
+      # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
       - name: The search check's --expect, held by its unit test against the built tool
         run: $PY -m unittest tools/tests/test_searchcheck_expect.py
       - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
@@ -542,7 +551,9 @@ jobs:
     # Left out of both: the single-thread search suites added after the base of the search,
     # tests/test_search_driver.cpp, tests/test_tt.cpp and tests/test_search_quiescence.cpp
     # (docs/gates/G1c-driver.md, ruling 37, a delegate's decision of 5 December 2026; the third
-    # by that ruling's rule, docs/gates/G1c-quiescence.md). They start no thread, so this sanitiser has no
+    # by that ruling's rule, docs/gates/G1c-quiescence.md), and the suite of the search check's
+    # mates in one, tests/test_mates_in_one.cpp, whose cases run that search on one thread (by
+    # the same rule, docs/gates/G1c-mates.md, ruling 6). They start no thread, so this sanitiser has no
     # race to find in them, and they run under address and undefined behaviour on both kernel
     # paths in the two jobs above. A suite that starts a thread is never left out of both, the
     # Lazy SMP suite above all (NM17): the check's step names the suites that are, and no other
@@ -589,7 +600,7 @@ jobs:
         run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's suites that start threads, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -641,7 +652,7 @@ jobs:
         run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's other suites but the single-thread search suites added after the base, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_engine.cpp --skip-suite test_inline_vector.cpp --skip-suite test_legality.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_selfplay.cpp --skip-suite test_threads.cpp --inventory tools/inventory/fractal-tests-thread-rest.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_engine.cpp --skip-suite test_inline_vector.cpp --skip-suite test_legality.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_selfplay.cpp --skip-suite test_threads.cpp --inventory tools/inventory/fractal-tests-thread-rest.tsv
       - name: Sanitiser reports
         if: always()
         run: |

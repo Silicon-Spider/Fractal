@@ -356,6 +356,7 @@ add_executable(fractal-tests
   tests/test_inline_vector.cpp
   tests/test_kernels.cpp
   tests/test_legality.cpp
+  tests/test_mates_in_one.cpp
   tests/test_net_file.cpp
   tests/test_notation.cpp
   tests/test_pool.cpp
@@ -375,7 +376,7 @@ add_executable(fractal-tests
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
 # test_legality runs generators on threads of their own (a search's tables are kept per thread).
 find_package(Threads REQUIRED)
-target_link_libraries(fractal-tests PRIVATE fractal_selfplay fractal_core t5d_core t5d_tools Threads::Threads)
+target_link_libraries(fractal-tests PRIVATE fractal_mates fractal_selfplay fractal_core t5d_core t5d_tools Threads::Threads)
 # test_selfplay reads the repository's split of t0database (data/splits) and its set-up table.
 target_compile_definitions(fractal-tests PRIVATE "FRACTAL_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 
@@ -414,9 +415,10 @@ target_compile_definitions(fractal-evalcost PRIVATE
   "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
 
 # Spec 5.4, 6.3 (NA6, NA9), NM16: the search on every t0database turn start under a node limit,
-# held to the rules engine, with what its generators spent.
+# held to the rules engine, with what its generators spent; with --mates, NM16's mates in one
+# (fractal_mates, below).
 add_executable(fractal-searchcheck tools/bench/fractal_searchcheck.cpp)
-target_link_libraries(fractal-searchcheck PRIVATE fractal_core t5d_core)
+target_link_libraries(fractal-searchcheck PRIVATE fractal_mates fractal_selfplay fractal_core t5d_core)
 
 # Spec 11 (NE1): every t0database game written as 5DUCI's `position` and read back.
 add_executable(fractal-notation tools/bench/fractal_notation.cpp)
@@ -430,6 +432,13 @@ target_include_directories(fractal_selfplay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/t
 target_link_libraries(fractal_selfplay PUBLIC fractal_core t5d_core)
 add_executable(fractal-selfplay tools/bench/fractal_selfplay.cpp)
 target_link_libraries(fractal-selfplay PRIVATE fractal_selfplay fractal_core t5d_core)
+
+# NM16's first clause (spec 12.1): every mate in one in the start games found at depth one, the
+# mode `fractal-searchcheck --mates`. Its library (tools/bench/mates_in_one.cpp) reads the start
+# games through the self-play tool's library; Fractal's suite links it too (tests/test_mates_in_one.cpp).
+add_library(fractal_mates STATIC tools/bench/mates_in_one.cpp)
+target_include_directories(fractal_mates PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
+target_link_libraries(fractal_mates PUBLIC fractal_selfplay fractal_core t5d_core)
 
 # ---- MinGW: no dependence on the toolchain's runtime DLLs ---------------------------
 #
