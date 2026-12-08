@@ -575,6 +575,30 @@
 // d - 1 with the proof as found (its entry is honest there), and it RETURNS as_shallower of its
 // result (A SHALLOWER RESULT), whose depth (NodeReport::result_depth) is the d it was asked for. A
 // node searched reduced by its parent that has no hint reduces again: the two add.
+// LATE TURNS (6.1 step 8). A turn is QUIET when none of its sub-moves captures or promotes (read from
+// its moves, so that a turn of the hint's band is classed right; en passant is a capture; castling and a
+// jump are quiet unless they capture). A node counts the quiet turns it has searched, the replayed hint
+// among them when it is quiet. The depth d these rules read is the depth the node searches at (one less
+// at an IIR node, the restored one at a child that restored).
+// LATE-MOVE CAPS (SearchOptions::late_move_caps, late_move_cap, late_move_cap_pv_factor). A node of
+// depth d = 1 .. 4 that is not the root searches at most late_move_cap[d - 1] quiet turns,
+// late_move_cap_pv_factor times that at a PV node (late_move_cap_of); from d = 5, and at the root (5.5:
+// "At the root: every legal turn"), nothing is capped. The cap does not apply while the MATE GUARD holds
+// (the node has searched no turn, or its best is a mated score). Once the node has searched its cap of
+// quiet turns (counted, caps_reached), it reads r = layout.read(bound()) before each further pull, when
+// bound() is an exact integer (at -infinity the generator is exhausted and nothing is left; at +infinity
+// it goes on pulling). While r shows that a hinted sub-move may be left (r.hinted > 0), or no quiet move on
+// an optional board and a capture (r.optional_quiet == 0 and r.capture), it pulls: a turn that is not
+// quiet is searched; a quiet one is PASSED OVER, a SKIP (cap_skips), the guard read before each (where it
+// holds, the turn is searched: caps_withheld_by_guard). Otherwise it STOPS (NodeEnd::LateMoveCap; a SKIP,
+// counted once in cap_skips). Why the stop leaves no turn but quiet ones and non-candidates (proof, by
+// WHAT A SUM TELLS): every turn not yet emitted sums at most bound(); a sum with fewer hinted sub-moves is
+// below every sum with more, so r.hinted = 0 leaves no turn with a hinted sub-move; with r.hinted = 0 and
+// r.optional_quiet = k >= 1 every turn left plays a quiet move on an optional board; with r.hinted = 0, k =
+// 0 and no capture, every turn left with k = 0 has P <= r's P < C, so holds no capture or promotion: it is
+// quiet. A turn left that captures and also plays a quiet move on an optional board (only with the
+// candidate set off, or widened) is left unsearched by the stop: a skip, sound. Capped implies skipped: the
+// node then returns LOWER or NONE and never proves a loss.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
@@ -1090,6 +1114,11 @@ constexpr Value reverse_futility_value(const SearchOptions& o, int depth, Value 
 /// root (`ply` 0), a depth of iir_min_depth or more, and no table turn at all (`hint`: one replayed whole
 /// or one for the band).
 bool internal_iterative_reduction_applies(const SearchOptions& o, int ply, int depth, bool hint) noexcept;
+/// The late-move cap of a node (header comment, "Late-move caps"): the most quiet turns it searches while
+/// the mate guard does not hold - late_move_cap[depth - 1], late_move_cap_pv_factor times that at a PV
+/// node - with the switch on, not at the root (`ply` 0), at a depth of 1 to 4; 0, no cap (from depth 5,
+/// at the root, the switch off). `depth` is the depth the node searches at.
+std::uint64_t late_move_cap_of(const SearchOptions& o, int ply, bool pv, int depth) noexcept;
 
 /// The most turns SearchOptions::quiescence_turns may give a q-node (0, 2 and 4 in play).
 inline constexpr int kMaxQuiescence = 8;
@@ -1235,6 +1264,7 @@ enum class NodeEnd : std::uint8_t {
   // own and returns an unproven LOWER bound that is no mate score, and stores nothing.
   ReverseFutility,  // 6.1 step 4: the evaluation less the margin reached beta
   NullCut,          // 6.1 step 4: the null move's search reached beta
+  LateMoveCap,      // 6.1 step 8: the late-move cap stopped the pulling, turns maybe left (a skip)
 };
 
 const char* node_end_name(NodeEnd e) noexcept;
@@ -1356,6 +1386,17 @@ struct NodeReport {
   std::vector<t5d::Move> quiet_cut;
   std::vector<std::vector<t5d::Move>> quiet_before;
   std::uint64_t killer_hits = 0;
+  /// Late turns (header comment, "Late-move caps"): the quiet turns it searched (the replayed hint
+  /// included when quiet); its late-move cap (0: none); whether it reached it; the quiet turns the cap
+  /// passed over or left (its stop counts one); and the quiet turns the mate guard kept the cap from.
+  std::uint64_t quiet_searched = 0;
+  std::uint64_t cap = 0;
+  bool cap_reached = false;
+  std::uint64_t cap_skips = 0;
+  std::uint64_t caps_withheld = 0;
+  /// The turns it took into its tally, in the order it took them (the replayed hint, the generator's,
+  /// the witness), filled only when a hook (SearchSeams::on_node) reads the reports.
+  std::vector<std::vector<t5d::Move>> turns;
 };
 
 /// The points at which a test may make a generator fail (SearchSeams::on_generator).
