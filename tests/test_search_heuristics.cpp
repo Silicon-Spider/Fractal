@@ -65,6 +65,10 @@
 //    holds each cut to its depth, window, check status and value; the sweep's rows far from its defaults
 //    and at them; the mate in two it prunes at the defender's node (the bootstrap net), its proof lost and no
 //    claim false; and the chain digest of history, killers and reverse futility on together.
+//  - internal iterative reduction (section 5): where it applies, every condition at its edges; check_h_nodes
+//    holds it only and always where it applies; the sweep's rows to depth 3 with deepening off; an IIR node's
+//    entry at one less, proven as found, its result typed by as_shallower (iir_min_depth 2, and the default at
+//    a root of depth 5); and the chain digest with it on too.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -250,6 +254,19 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       if (!r.evaluated) fail("reverse futility at a node that did not evaluate");
       if (res.value != fractal::reverse_futility_value(o, r.searched_depth, ref.evaluation(n.state))) fail("reverse futility's value is not e - margin x d");
       if (res.value < r.beta) fail("reverse futility below beta");
+    }
+
+    // ---- internal iterative reduction (6.1 step 6): only where it applies, and wherever it applies ----
+    if (r.q < 0 && r.end != NodeEnd::Refused && !r.table_cut && r.end != NodeEnd::ReverseFutility && r.end != NodeEnd::NullCut) {
+      // The depth it reads is the depth asked, or restored: the result's.
+      const bool applies = o.iir && r.ply > 0 && r.hint == fractal::HintUse::None && r.result_depth >= o.iir_min_depth;
+      if (r.iir && !o.iir) fail("IIR with its switch off");
+      if (r.iir && r.ply == 0) fail("IIR at the root");
+      if (r.iir && r.hint != fractal::HintUse::None) fail("IIR at a node with a hint");
+      if (r.iir && r.result_depth < o.iir_min_depth) fail("IIR below iir_min_depth");
+      if (applies && !r.iir) fail("no IIR at a node of depth " + std::to_string(r.result_depth) + " with no hint");
+    } else if (r.iir) {
+      fail("IIR at a node that searched nothing of its own");
     }
 
     // ---- the depths: searched, of the result, stored ----
@@ -482,6 +499,19 @@ const std::vector<Pos>& deep_positions() {
         if (p.name == name) out.push_back(p);
       }
     }
+    return out;
+  }();
+  return all;
+}
+
+// The positions of the honesty sweep's rows of depth 3: the hand-built checkmate first, then deep_positions(). At
+// depth 3 under quiescence 2 the reference's cap (kHRefCap) passes over every proven root claim of
+// deep_positions() (the mates in one among them), so that the root's verdict of the checkmate is the root claim
+// such a row holds; it is first so that a sanitiser build's sample, which takes the first, keeps it.
+const std::vector<Pos>& depth_three_sweep_positions() {
+  static const std::vector<Pos> all = [] {
+    std::vector<Pos> out{{"hand-built checkmate", fractal_test::hand_built_checkmate()}};
+    for (const Pos& p : deep_positions()) out.push_back(p);
     return out;
   }();
   return all;
@@ -1157,6 +1187,22 @@ std::vector<SweepConfig> sweep_configs() {
                  },
                  {{"rfp_cuts", rfp}}, 1000, 100});
   out.push_back({"reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 4", 4, true, true, 2, rfp_far, {{"rfp_cuts", rfp}}, 2000, 80});
+  // Internal iterative reduction on alone, iir_min_depth 2 (far from its default 4), deepening off (with it on a
+  // node below the root has its hint from the iteration before), to depth 3: every node at ply 1 has depth 2 and
+  // no hint, so it reduces.
+  const auto iir = [](const fractal::SearchCounters& c) { return c.iir_nodes; };
+  const auto iir_far = [](SearchOptions& x) {
+    x.set_heuristics(false);
+    x.iir = true;
+    x.iir_min_depth = 2;
+    x.deepen = false;
+  };
+  out.push_back({"internal iterative reduction on alone, iir_min_depth 2, deepening off, quiescence 2", 2, true, false, 3, iir_far, {{"iir_nodes", iir}},
+                 1000, 100});
+  out.push_back({"internal iterative reduction on alone, iir_min_depth 2, deepening off, quiescence 0, limit off", 0, false, false, 3, iir_far,
+                 {{"iir_nodes", iir}}, 2000, 2000});
+  out.push_back({"internal iterative reduction on alone, iir_min_depth 2, deepening off, quiescence 4", 4, true, true, 3, iir_far, {{"iir_nodes", iir}},
+                 1000, 100});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
   out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
@@ -1165,6 +1211,13 @@ std::vector<SweepConfig> sweep_configs() {
                   {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }},
                   {"rfp_cuts", rfp}},
                  1000, 100});
+  // The same to depth 3 with deepening off, where internal iterative reduction reduces every node at ply 1.
+  out.push_back({"every switch on, the numbers far from their defaults, deepening off, quiescence 2", 2, true, false, 3,
+                 [](SearchOptions& x) {
+                   all_on_far(x);
+                   x.deepen = false;
+                 },
+                 {{"rfp_cuts", rfp}, {"iir_nodes", iir}}, 1000, 100});
   return out;
 }
 
@@ -1174,21 +1227,28 @@ namespace {
 
 // The sweep: in the default case every row not long_only, a row of depth 1 over h_positions() (a
 // sanitiser build's sample) at depth 1, a row of depth 2 over deep_positions() (every
-// kSanitiserNe4Stride-th in a sanitiser build: each element is two searches a row) at depths 1 and 2; in
-// the long case every row over every position of h_positions() at depths 1 and 2.
+// kSanitiserNe4Stride-th in a sanitiser build: each element is two searches a row) at depths 1 and 2, a
+// row of depth 3 over depth_three_sweep_positions() (every kSanitiserNe4Stride-th from the first in a
+// sanitiser build) at depth 3 alone; in the long case every row of depth 1 or 2 over every position of
+// h_positions() at depths 1 and 2, and every row of depth 3 over every position of
+// depth_three_sweep_positions() at depth 3.
 void honesty_sweep(bool long_case) {
   std::size_t searches = 0;
   const std::vector<Pos> shallow = long_case ? h_positions() : sampled(h_positions(), "the honesty sweep");
-  const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {}, kSanitiserNe4Stride);
+  // (In a sanitiser build the stride's sample is 0, 3, 6 and 9; 10, "a mate in one beside optional boards", is added by
+  // name: it is the one position where reverse futility far from its defaults cuts under quiescence 0.)
+  const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {10}, kSanitiserNe4Stride);
+  const std::vector<Pos> three =
+      long_case ? depth_three_sweep_positions() : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three", {}, kSanitiserNe4Stride);
   for (const SweepConfig& c : sweep_configs()) {
     if (c.long_only && !long_case) continue;
-    const int deepest = long_case ? 2 : c.depth;
-    const std::vector<Pos>& sample = deepest >= 2 ? deep : shallow;
+    const int deepest = long_case ? std::max(2, c.depth) : c.depth;
+    const std::vector<Pos>& sample = deepest >= 3 ? three : deepest >= 2 ? deep : shallow;
     HTally all;
     fractal::SearchCounters summed;
     std::vector<std::uint64_t> fired(c.fired.size(), 0);
     for (const Pos& p : sample) {
-      for (const int depth : h_depths(p, deepest)) {
+      for (const int depth : deepest >= 3 ? std::vector<int>{deepest} : h_depths(p, deepest)) {
         SearchOptions o = h_options(c.turns, c.limit);
         c.set(o);
         const Run run = run_search(net1(), p.state, depth, o);
@@ -2765,12 +2825,13 @@ const HistoryAlone kHistoryKillersRfp[] = {
     {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
 };
 
-// The options of the chain digests: history and killers on, and from `devices` 3 reverse futility, every other
-// switch off.
+// The options of the chain digests: history and killers on, from `devices` 3 reverse futility, from 4 internal
+// iterative reduction, every other switch off.
 SearchOptions chain_options(int turns, int devices) {
   SearchOptions o = with_history(turns, true, true);
   o.killers = true;
   o.reverse_futility = devices >= 3;
+  o.iir = devices >= 4;
   return o;
 }
 
@@ -2805,4 +2866,295 @@ TEST(heuristics_history_killers_and_reverse_futility_are_the_reverse_futility_co
               compared, static_cast<unsigned long long>(cuts));
   CHECK(compared >= floor_of(82, 6));
   CHECK(cuts > 0);
+}
+
+// ==== Internal iterative reduction (the design's section 5) ======================================================
+
+TEST(heuristics_internal_iterative_reduction_where_it_applies) {
+  // internal_iterative_reduction_applies over every condition and its edges: the switch, the root, a hint of
+  // any kind (replayed whole or for the band), and the depths about iir_min_depth (2 and its default 4).
+  using fractal::internal_iterative_reduction_applies;
+  SearchOptions o;
+  o.iir = true;
+  std::size_t checked = 0;
+  const auto expect = [&checked](bool got, bool want, const std::string& what) {
+    ++checked;
+    if (got != want) t5d_test::record_failure(__FILE__, __LINE__, what + ": " + (got ? "applies" : "does not apply"));
+  };
+  for (int depth = 0; depth <= 6; ++depth) {
+    expect(internal_iterative_reduction_applies(o, 1, depth, false), depth >= 4, "depth " + std::to_string(depth) + " at the default iir_min_depth");
+  }
+  expect(internal_iterative_reduction_applies(o, 0, 6, false), false, "the root");
+  expect(internal_iterative_reduction_applies(o, 1, 6, true), false, "a node with a hint");
+  expect(internal_iterative_reduction_applies(o, 7, fractal::kMaxPly, false), true, "a node at ply 7, depth kMaxPly");
+  {
+    SearchOptions off = o;
+    off.iir = false;
+    expect(internal_iterative_reduction_applies(off, 1, 6, false), false, "the switch off");
+  }
+  {
+    SearchOptions least = o;
+    least.iir_min_depth = 2;
+    for (int depth = 0; depth <= 3; ++depth) {
+      expect(internal_iterative_reduction_applies(least, 1, depth, false), depth >= 2, "depth " + std::to_string(depth) + " at iir_min_depth 2");
+    }
+    expect(internal_iterative_reduction_applies(least, 1, 2, true), false, "iir_min_depth 2, a node with a hint");
+    SearchOptions most = o;
+    most.iir_min_depth = fractal::kMaxPly;
+    expect(internal_iterative_reduction_applies(most, 1, fractal::kMaxPly - 1, false), false, "iir_min_depth kMaxPly, one less");
+    expect(internal_iterative_reduction_applies(most, 1, fractal::kMaxPly, false), true, "iir_min_depth kMaxPly");
+  }
+  // Its range keeps a child's depth d - 2 at 0 or more: iir_min_depth 1 is refused.
+  SearchOptions one = h_options(2, true);
+  one.table_entries = 0;
+  one.iir_min_depth = 1;
+  CHECK_THROWS_AS(Search(net1(), one), std::invalid_argument);
+  std::printf("  %zu conditions of internal iterative reduction held, and iir_min_depth 1 refused\n", checked);
+  CHECK_EQ(checked, std::size_t{18});
+}
+
+namespace {
+
+// The IIR nodes of a search's log, by kind: the stored entry proven and the result it returned not (the proof
+// typed away), the result a proven win or loss (the half as_shallower keeps), and every IIR node's entry
+// stored at one less than the depth it was asked for.
+struct IirKinds {
+  std::size_t nodes = 0;
+  std::size_t stored = 0;
+  std::size_t proven_stored = 0;
+  std::size_t typed_away = 0;
+  std::size_t half_kept = 0;
+  std::size_t verdicts = 0;
+};
+
+IirKinds iir_kinds(const std::vector<NodeLog>& nodes, const std::string& where) {
+  IirKinds k;
+  for (const NodeLog& n : nodes) {
+    const NodeReport& r = n.rep;
+    if (!r.iir) continue;
+    ++k.nodes;
+    if (r.searched_depth != r.result_depth - 1) t5d_test::record_failure(__FILE__, __LINE__, where + ": an IIR node not searched at one less");
+    if (!r.stored) continue;
+    ++k.stored;
+    if (r.stored->depth == fractal::kMaxPly) {
+      ++k.verdicts;
+    } else if (r.stored->depth != r.result_depth - 1) {
+      t5d_test::record_failure(__FILE__, __LINE__, where + ": an IIR node's entry not at one less than its depth");
+    }
+    if (r.stored->proven) ++k.proven_stored;
+    if (r.stored->proven && !r.result.proven) ++k.typed_away;
+    if (fractal::proves_win(r.result) || fractal::proves_loss(r.result)) {
+      ++k.half_kept;
+      // A shallower result keeps its proof only as the half that proves: a win as LOWER, a loss as UPPER.
+      if (r.result.bound != (fractal::proves_win(r.result) ? Bound::Lower : Bound::Upper)) {
+        t5d_test::record_failure(__FILE__, __LINE__, where + ": an IIR node's proven mate not typed to its half");
+      }
+    }
+  }
+  return k;
+}
+
+}  // namespace
+
+TEST(heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_returns_as_shallower) {
+  // The design's section 10, (i). Every switch off but internal iterative reduction, test net 1, deepening off:
+  // with iir_min_depth 2, depth 3 on three positions under quiescence 2 and 0, every node below the root has
+  // depth 2 and no hint, so it reduces; and at the default iir_min_depth 4, a root of depth 5 on the mate in one
+  // (a king and queen against a king), quiescence 2. Each IIR node stores what it found at one less than its
+  // depth, proven as found, and returns as_shallower of it (check_h_nodes holds both, and every claim to the
+  // reference): an entry proven and a result that is not (the proof typed away), and a mated verdict
+  // returned as a proven UPPER bound (the half kept), are each reached.
+  // The last two search with deepening on and hint_replay off, so that a node below the root whose entry
+  // holds a turn from the iteration before gives it to the band: such a node has a hint and must not reduce
+  // (check_h_nodes); in both every node at ply 1 has one, and none reduces.
+  struct Case {
+    Pos pos;
+    int turns;
+    int depth;
+    int least;
+    bool band;
+  };
+  const std::vector<Case> cases = {{{"mate in one", mate_in_one()}, 2, 3, 2, false},
+                                   {{"mate in one", mate_in_one()}, 0, 3, 2, false},
+                                   {{"Very Small, start", start_of("Very Small")}, 2, 3, 2, false},
+                                   {{"tempting: mated candidates", tempting_mated_candidates()}, 0, 3, 2, false},
+                                   {{"mate in one, the default iir_min_depth", mate_in_one()}, 2, 5, 4, false},
+                                   {{"Very Small, start, hints to the band", start_of("Very Small")}, 2, 3, 2, true},
+                                   {{"tempting: mated candidates, hints to the band", tempting_mated_candidates()}, 0, 3, 2, true}};
+  HTally all;
+  IirKinds kinds;
+  std::size_t at_default = 0;
+  std::size_t band_hinted = 0;  // nodes below the root of depth 2 or more with a hint for the band
+  for (const Case& c : cases) {
+    SearchOptions o = h_options(c.turns, true);
+    o.set_heuristics(false);
+    o.deepen = c.band;
+    o.hint_replay = !c.band;
+    o.iir = true;
+    o.iir_min_depth = c.least;
+    const Run run = run_search(net1(), c.pos.state, c.depth, o);
+    const std::string where = c.pos.name + ", quiescence " + std::to_string(c.turns) + ", depth " + std::to_string(c.depth) + ", iir_min_depth " +
+                              std::to_string(c.least);
+    check_outcome(run.out, c.pos.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where));
+    const IirKinds k = iir_kinds(run.nodes, where);
+    if (k.nodes == 0 && !c.band) t5d_test::record_failure(__FILE__, __LINE__, where + ": no node reduced itself");
+    if (c.least == 4) at_default += k.nodes;
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.q < 0 && n.rep.ply > 0 && n.rep.hint == fractal::HintUse::Band && n.rep.result_depth >= c.least) ++band_hinted;
+    }
+    kinds.nodes += k.nodes;
+    kinds.stored += k.stored;
+    kinds.proven_stored += k.proven_stored;
+    kinds.typed_away += k.typed_away;
+    kinds.half_kept += k.half_kept;
+    kinds.verdicts += k.verdicts;
+  }
+  drop_qreferences();
+  std::printf("  %zu searches: %zu IIR nodes (%zu at the default iir_min_depth; %zu nodes that could reduce but for a hint for the band), %zu stored (%zu proven, %zu verdicts), %zu proofs typed away, %zu "
+              "proven halves kept; %zu claims and %zu stored claims held to the reference\n",
+              cases.size(), kinds.nodes, at_default, band_hinted, kinds.stored, kinds.proven_stored, kinds.verdicts, kinds.typed_away, kinds.half_kept, all.claims,
+              all.stored_claims);
+  CHECK(at_default > 0);
+  CHECK(band_hinted > 0);
+  CHECK(kinds.typed_away > 0);
+  CHECK(kinds.half_kept > 0);
+  CHECK(all.stored_claims > 0);
+  CHECK_EQ(all.iir, kinds.nodes);
+}
+
+// ==== The chain digest: history, killers, reverse futility and IIR on (the amendment's item B.6) ==================
+
+namespace {
+
+// The digest_all of the search with HISTORY, KILLERS, REVERSE FUTILITY AND INTERNAL ITERATIVE REDUCTION ON
+// (reverse futility at its defaults; iir_min_depth 2, since at its default of 4 no node below a root of depth 2
+// or 3 reduces) and every other switch off, test net 1, the options of kSwitchesOff, quiescence 2 and 0, on each
+// of positions() at depth 3 where h_depths() reaches 2, and at depth 1 elsewhere (iir_chain_depth: a node below the
+// root reaches depth 2 only at a root of depth 3; where the full-width tree to depth 2 is past kTreeCap, depth 2
+// would cost the most and no node could reduce).
+// Recorded on 8 December 2026 from the IIR commit by running this case and copying the `history, killers,
+// reverse futility and IIR:` lines it prints. Each later commit's search with these on and its own switch off
+// must reproduce them. (The same with IIR off is held to kHistoryKillersRfp by
+// heuristics_history_killers_and_reverse_futility_are_the_reverse_futility_commits_search_node_for_node.)
+const HistoryAlone kHistoryKillersRfpIir[] = {
+    {"Very Small, start", 3318078227641050274ULL, 6746798960796141111ULL},
+    {"Very Small - Open, start", 969562884234471821ULL, 2875083143159925012ULL},
+    {"Small, start", 10690889328428390524ULL, 5001572155603979310ULL},
+    {"Focused - Just Kings, start", 14827576107519361771ULL, 14251024406282405499ULL},
+    {"Focused - Just Pawns, start", 2821590301115655692ULL, 338117344986681124ULL},
+    {"Focused - Just Brawns, start", 18008856647913724650ULL, 17804516734533891490ULL},
+    {"Very Small, seed 501, turn 1", 16874567747374826975ULL, 16834320588455536893ULL},
+    {"Very Small, seed 501, turn 2", 2177544788069093239ULL, 12450019262060045853ULL},
+    {"Very Small, seed 501, turn 3", 904976401837061130ULL, 8847220762974135125ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 8191713297155385860ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 12620396084872848992ULL, 1528789680734946734ULL},
+    {"Very Small, seed 502, turn 2", 6725771508365211646ULL, 15370852688268865652ULL},
+    {"Very Small, seed 502, turn 3", 8911213446511836776ULL, 9466476914611241107ULL},
+    {"Very Small, seed 502, turn 4", 8412918075156712031ULL, 2656944422725158970ULL},
+    {"Very Small, seed 502, turn 5", 17589792844011126941ULL, 10246511938060144026ULL},
+    {"Very Small, seed 502, turn 6", 17647406831678062657ULL, 12937417686960508154ULL},
+    {"Very Small - Open, seed 503, turn 1", 10913528012021172169ULL, 928821521211626164ULL},
+    {"Very Small - Open, seed 503, turn 2", 9520536841828541490ULL, 10175061076455579437ULL},
+    {"Very Small - Open, seed 503, turn 3", 16917454425125351580ULL, 1990447675088643700ULL},
+    {"Very Small - Open, seed 503, turn 4", 4865570567663202604ULL, 18401361672472268171ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 14960648608317078996ULL, 1080506782180721318ULL},
+    {"Very Small - Open, seed 504, turn 2", 536572519387903697ULL, 11353674828467707329ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 8156802718670625747ULL},
+    {"Very Small - Open, seed 504, turn 4", 6443892036798639406ULL, 17293265304596799141ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 16180494364652525083ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 9145638259601134924ULL},
+    {"Small, seed 505, turn 1", 11360190418925053838ULL, 15833571592817832123ULL},
+    {"Small, seed 505, turn 2", 9717165947442066979ULL, 4404744749401044110ULL},
+    {"Small, seed 505, turn 3", 12359200213393328770ULL, 6912758622144409285ULL},
+    {"Small, seed 505, turn 4", 15010168225271704054ULL, 4357354771776058325ULL},
+    {"Small, seed 505, turn 5", 7542870238045575900ULL, 10500615705996481258ULL},
+    {"Small, seed 505, turn 6", 15710585620397167860ULL, 16130253577900386943ULL},
+    {"Small, seed 506, turn 1", 7639358711286147218ULL, 13206989934152206596ULL},
+    {"Small, seed 506, turn 2", 13987635551057158729ULL, 5657375045392865544ULL},
+    {"Small, seed 506, turn 3", 15594820289239751529ULL, 9965833202857586245ULL},
+    {"Small, seed 506, turn 4", 10948353583445611078ULL, 3870588489656809600ULL},
+    {"Small, seed 506, turn 5", 15151997685544967955ULL, 1702125816065814113ULL},
+    {"Small, seed 506, turn 6", 9019493113439547342ULL, 419325912953560998ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 2593268721742399848ULL, 10117323374836063072ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 15305873861155992671ULL, 12402079800298035759ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 17229221402303455390ULL, 15633645019173059202ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 1580330717363605007ULL, 6460305254130037936ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 3281962839944940000ULL, 15979536000777682107ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 10443052154705402413ULL, 4491035050035192824ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 1759225337219873474ULL, 6528002751918840191ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 17812357643586741247ULL, 12569415832338008428ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 9480387115621572941ULL, 12494770674344099938ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 10960927223641722114ULL, 10777475638837989500ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 2593741654020849698ULL, 3008900606349086927ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 17265679087128541417ULL, 725644230387590581ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 10159143411604343362ULL, 14546007769126235743ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 16135991437979760748ULL, 7361638676059739619ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 15249172479489799179ULL, 7140224070731672757ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 13799268345328702218ULL, 8890684840605242794ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 17105567344604193540ULL, 2575738258668360084ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 10251415371359070943ULL, 17879610950520469438ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 13622949574748626365ULL, 14856474437958662092ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 9971515447095935831ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 15232868733199348246ULL},
+    {"tempting: no candidate", 17986196925927465038ULL, 9306230456303046866ULL},
+    {"tempting: mated candidates", 2227757614072270102ULL, 17402851611017967906ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+int iir_chain_depth(const Pos& p) { return h_depths(p).back() == 2 ? 3 : 1; }
+
+}  // namespace
+
+TEST(heuristics_history_killers_reverse_futility_and_iir_are_the_iir_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kHistoryKillersRfpIir), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t reduced = 0;
+  for (const Pos& p : sampled(list, "history, killers, reverse futility and IIR, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kHistoryKillersRfpIir[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      SearchOptions o = chain_options(k == 0 ? 2 : 0, 4);
+      o.iir_min_depth = 2;
+      Search search(net1(), o);
+      const SearchOutcome out = search.run(at.state, iir_chain_depth(at));
+      got[k] = digest_all(out, at.state.multiverse().even());
+      reduced += out.counters.iir_nodes;
+    }
+    std::printf("  history, killers, reverse futility and IIR: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(), static_cast<unsigned long long>(got[0]),
+                static_cast<unsigned long long>(got[1]));
+    if (got[0] != kHistoryKillersRfpIir[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the IIR commit's search");
+    if (got[1] != kHistoryKillersRfpIir[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the IIR commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with history, killers, reverse futility and IIR on under quiescence 2 and 0: each the IIR commit's "
+              "search, node for node, %llu IIR nodes\n",
+              compared, static_cast<unsigned long long>(reduced));
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(reduced > 0);
 }
