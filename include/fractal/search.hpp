@@ -564,6 +564,14 @@
 // kScoreClamp: never a mate score. The d read is the depth asked (the restored one at a child that
 // restored). Its claim is weaker than any: an unproven LOWER bound clears the parent's upper_ok, so
 // a proof through such a node is lost, never falsified.
+// INTERNAL ITERATIVE REDUCTION (6.1 step 6; SearchOptions::iir, iir_min_depth). A node of depth d >=
+// iir_min_depth that is not the root and has no hint - no table turn at all: none replayed whole and
+// none for the band - SEARCHES AS A NODE OF DEPTH d - 1 (counted, iir_nodes; NodeReport::iir).
+// The probe's depth test and reverse futility read d; from the generator on the node is a node of
+// depth d - 1 in every rule: its children get d - 2, history's b reads d - 1, it stores at depth
+// d - 1 with the proof as found (its entry is honest there), and it RETURNS as_shallower of its
+// result (A SHALLOWER RESULT), whose depth (NodeReport::result_depth) is the d it was asked for. A
+// node searched reduced by its parent that has no hint reduces again: the two add.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
@@ -1075,6 +1083,10 @@ bool reverse_futility_applies(const SearchOptions& o, int ply, bool pv, int dept
 /// The value reverse futility returns at a node of `depth` whose evaluation is `e`: e - rfp_margin x
 /// depth (it cuts when that reaches beta and the mover is not in check).
 constexpr Value reverse_futility_value(const SearchOptions& o, int depth, Value e) noexcept { return e - o.rfp_margin * depth; }
+/// Whether a node reduces itself (header comment, "Internal iterative reduction"): the switch on, not the
+/// root (`ply` 0), a depth of iir_min_depth or more, and no table turn at all (`hint`: one replayed whole
+/// or one for the band).
+bool internal_iterative_reduction_applies(const SearchOptions& o, int ply, int depth, bool hint) noexcept;
 
 /// The most turns SearchOptions::quiescence_turns may give a q-node (0, 2 and 4 in play).
 inline constexpr int kMaxQuiescence = 8;

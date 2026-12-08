@@ -411,7 +411,79 @@ The first attempt at RF02, RF04, RF05, RF11 and R13b left a parameter unused and
 
 ## Internal iterative reduction
 
-To be written by its commit. Its switch is committed off by default, and the piece's last commit turns it on with the other seven (the ninth delegate's decision).
+**What it is** (§6.1 step 6 [NA3]): a node of depth 4 or more with no hint searches one turn shallower. The fifth commit of the piece (the design's section 9, item 5) builds it behind `SearchOptions::iir`, **off by default** until the piece's last commit turns all eight devices on together (the ninth delegate's decision). Its number is the spec's: `iir_min_depth` 4 (2 to kMaxPly, so that a child's depth d − 2 is never negative), range-checked and in the table's tag since the machinery's commit.
+
+**As built** (the design's sections 1 and 5; `include/fractal/search.hpp`, "INTERNAL ITERATIVE REDUCTION"):
+
+- **Where it applies** (`internal_iterative_reduction_applies`): the switch on; not the root (a ruling of the design's: moot while deepening gives the root a record, and with deepening off the root is exempt by this rule); a depth of `iir_min_depth` or more; and no table turn at all: none replayed whole and none given to the band (a replay that failed goes to the band and so counts as a hint).
+- **Its place in the node:** after the hint is decided and before the generator. The probe's depth test and reverse futility read the depth asked (d). From the generator on the node is a node of depth d − 1 in every rule: its children get d − 2, history's b reads d − 1, the cut-off and every later rule read d − 1, and it stores at depth d − 1 with the proof as found (`NodeReport::searched_depth` and `claim_depth` d − 1, `iir` set, `iir_nodes` counted). A node searched reduced by its parent with no hint reduces again: the two add.
+- **What it returns:** as_shallower of its result, in the node's one return path (`done`), whatever the end: a proven win as a proven LOWER bound, a proven loss (a mated verdict among them) as a proven UPPER bound, everything else unproven (a stalemate's 0 too: weaker, never false). Its result's depth (`result_depth`) is the d it was asked for, so the parent takes it as it is: the typing is made once, at the node (the design's section 1: "a node that reduced ITSELF ... RETURNS as_shallower of it").
+- **Soundness:** the entry is true of the depth it is stored at (a full search to d − 1 by the proof rules). The returned result keeps only the halves that hold at every greater depth (the header comment's proof).
+
+**The search check with history, killers, reverse futility and IIR on** (`--switches history,killers,reverse_futility,iir`): on CI's parameters "findings: 0", checksum **5337023107824995531**, the same as without IIR: at depth 2 no node below the root has depth 4, so nothing reduces (the default `iir_min_depth` is 4); at 10,000 nodes "findings: 0", **10257201554611999217**, again the same; and at depth 5 and 10,000 nodes "findings: 0", **12270707674112734234**, the same checksum as with IIR off (the 467 positions, 4,378,936 nodes either way): under the driver every node of depth 4 or more is a child of the root, and each has a hint from the iteration before, so `fractal-searchcheck`, which has no flag for deepening, does not reach the device; the suite's searches with deepening off do. Figures, not pins.
+
+**Figures for scale** (IIR on against off, WITH HISTORY, KILLERS AND REVERSE FUTILITY ON in both arms, every other switch off; the method, positions and program of reverse futility's figures, `S/h4/b3/meas/c5.tsv`; thread CPU seconds; Apple clang 15.0.0, Release; load averages 9 to 32, the machine shared; nothing tuned):
+
+| | With IIR | Without |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 14 | 14 |
+| Nodes to depth 4, the 14 complete in both | 38,599 | 38,599 |
+| Positions complete at depth 6 (of 24) | 12 | 12 |
+| Nodes to depth 6, the 12 complete in both | 464,709 | 522,565 |
+| Thread CPU seconds to depth 6 for them | 177.36 | 169.29 |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 82 | 82 |
+| `iir_nodes` (every search of the three) | 40 | 0 |
+| `rfp_cuts` | 37,247 | 38,174 |
+| Same root turn at depth 4, of the 14 complete in both | 14 | |
+| Mean absolute difference of exact root values at depth 4 (13 roots) | 0.0 | |
+| Proven wins or losses at depth 4 | 1 | 1 |
+| `generators_built` | 945,857 | 977,918 |
+| `generators_stopped_by_nodes` | **419** | 417 |
+| `detector_calls` | 337 | 335 |
+| `detector_stopped_by_nodes` | **120** | 118 |
+
+(The arm without IIR reproduces reverse futility's arm exactly in every count; only its CPU seconds differ, 169.29 here against 147.89 there, the machine's load.) At depth 4 nothing reduces (no node below the root has depth 4 with no hint while deepening gives each a hint from the iteration before); at depth 6, 40 nodes reduce over the 24 positions and the 12 complete take 11% fewer nodes, the Standard set-ups most (Turn Zero 101,858 to 80,509).
+
+**For Fergus: with IIR on (history, killers and reverse futility on in both arms), generators stopped by their node budget rise by 2 (417 to 419), and so do detector calls (335 to 337) and stopped detector calls (118 to 120)**, all at Very Small - Open (243 to 245, 239 to 241, 118 to 120), complete to depth 6 in both arms, where one node reduces and the tree to depth 6 grows from 33,713 to 34,857 nodes. Nothing was tuned and no default was decided by it.
+
+**The tests** (`tests/test_search_heuristics.cpp`, 3 new default cases; the honesty sweep gains rows of depth 3, 3 of them in the default case and 1 long; `check_h_nodes` gains the rule's where and wherever). No case's hold rests on a default: each sets the switch in `SearchOptions`.
+
+| Case | What it holds |
+| --- | --- |
+| `heuristics_internal_iterative_reduction_where_it_applies` | `internal_iterative_reduction_applies` over 18 conditions: the depths 0 to 6 at the default `iir_min_depth`, the root, a node with a hint, a node at ply 7 of depth kMaxPly, the switch off, the depths 0 to 3 at `iir_min_depth` 2 and a hint there, `iir_min_depth` kMaxPly and one less; and `iir_min_depth` 1 refused by the constructor |
+| `heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_returns_as_shallower` | The design's (i), test net 1, deepening off: with `iir_min_depth` 2, depth 3 on the mate in one (quiescence 2 and 0), Very Small's start (quiescence 2) and "tempting: mated candidates" (quiescence 0), every node at ply 1 reduces; at the default `iir_min_depth` 4, a root of depth 5 on the mate in one (quiescence 2), the nodes at ply 1 reduce (29 IIR nodes); and two searches with deepening on and `hint_replay` off (Very Small's start, quiescence 2; "tempting: mated candidates", quiescence 0), where every node at ply 1 has a hint for the band from the iteration before and none reduces (18 such nodes of depth 2 or more, asserted above 0). Each IIR node is searched at one less than its depth, its entry stored there proven as found, and its result is as_shallower of that entry (`check_h_nodes`); 105 IIR nodes, 104 entries proven, 97 proofs typed away (an entry proven, a result not), 7 proven halves kept (a mated verdict returned as a proven UPPER bound), every claim and stored claim of the seven searches held to the reference (3,191 and 2,365) |
+| `heuristics_history_killers_reverse_futility_and_iir_are_the_iir_commits_search_node_for_node` | The chain digest: history, killers and reverse futility at their defaults and IIR with `iir_min_depth` 2, every other switch off, on the 82 positions under quiescence 2 and 0, at depth 3 where `h_depths()` reaches 2 and at depth 1 elsewhere (a node below the root reaches depth 2 only below a root of depth 3; where the tree to depth 2 is past `kTreeCap`, depth 2 cost the most and reduces nothing); 45 IIR nodes in all (deepening gives most nodes a hint from the iteration before). Recorded from this commit; the earlier digests (`kSwitchesOff`, `kHistoryAlone`, `kHistoryKillers`, `kHistoryKillersRfp`) are reproduced with IIR off, unchanged |
+| The honesty sweep (default case) | Rows of depth 3 with deepening off over `depth_three_sweep_positions()` (the hand-built checkmate, then `deep_positions()`): IIR on alone with `iir_min_depth` 2 under quiescence 2 (340 IIR nodes; 2,931 claims and 1,152 stored claims held, 286 of the main search's nodes) and quiescence 0 with the limit off (340; 5,152 and 433, 5,585 of the main search's); and every switch on, far from the defaults (195 reverse-futility cuts, 145 IIR nodes; 2,374 and 724, 213). Floors of 1,000 claims and 100 of the main search's (2,000 and 2,000 at quiescence 0). A long-only row runs IIR alone under quiescence 4 |
+| `check_h_nodes` | IIR only where it applies (its switch on, not the root, no hint of any kind, the depth asked at least `iir_min_depth`), and at every node of the main search where it applies (no table cut, no reverse-futility or null cut, no refusal); never at a node that searched nothing of its own. With the machinery's: searched at the result's depth less one, stored there, the result as_shallower of the entry |
+
+**Why the depth-3 rows hold the hand-built checkmate.** At depth 3 under quiescence 2 the reference's cap of 5,000 expansions a claim (`kHRefCap`) passes over every proven root claim of `deep_positions()`, the mates in one included (a probe on this commit's tree: 0 root claims held, 1 to 145 root claims too big a position), and the sweep requires each row to hold a root claim. The checkmate's root verdict is the root claim such a row holds (2 under quiescence 2, 4 under 0); it is the list's first element, so that a sanitiser build's sample keeps it. The alternative is a larger cap for root claims, which would cost every row more.
+
+**Faults** (each planted alone in `S/wt-b3`, as reverse futility's; results `S/h4/b3/faults/c5*.json`). 15 planted, 15 caught:
+
+| Fault | What was planted | Caught by |
+| --- | --- | --- |
+| IR01 | **An IIR node returning proven** (its result as found, not typed by as_shallower) | `heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_returns_as_shallower` (`check_h_nodes`: "an IIR node returned a proven result that is no win or loss") |
+| IR02 | **An IIR entry stored at d**, the depth it was asked for | the (i) case ("stored at depth 2, searched at 1") |
+| IR03 | **IIR at the root** | `heuristics_internal_iterative_reduction_where_it_applies` ("the root: applies") |
+| IR04 | **IIR with a band hint present** (only a replayed hint counted) | the (i) case's searches with hints to the band ("IIR at a node with a hint"); first MISSED, before those searches were added (below) |
+| IR05 | The range check of `iir_min_depth` missing | the options case |
+| IR06 | **The default left on** (`iir = true`) | the options case |
+| IR07 | Marked as reduced and not reduced | the (i) case ("searched at 2, not 1") |
+| IR07b | Searched at d, reported and stored at d − 1 (the children not reduced) | the (i) case (a false stored claim at its depth 1: "exact −32253 against 430") |
+| IR08 | The result's depth left at d − 1 | the (i) case ("IIR below iir_min_depth") |
+| IR09 | The switch not read | the conditions case |
+| IR10 | IIR only from one above `iir_min_depth` | the conditions case |
+| IR11 | `iir` left out of the tag | the tag case |
+| IR12 | `iir_min_depth` left out of the tag | the tag case |
+| IR13 | as_shallower applied at every node | `heuristics_every_switch_off_is_the_quiescence_pieces_search_node_for_node` |
+| IR14 | `iir_nodes` not counted | the chain digest (its counters) |
+
+IR04 was first missed: no search of the suite met a node below the root, of depth 2 or more, whose hint went to the band, since with `hint_replay` on a hint goes to the band only when its replay fails or its entry is not whole. The (i) case gained two searches with deepening on and `hint_replay` off, where every node at ply 1 has a hint for the band (18 such nodes, asserted above 0), and `check_h_nodes` then fails on the fault.
+
+**Left for later commits** (nothing of this commit can show them): the review's R06 (take bypassing `taken_result`), R15 (`result_depth_` = kMaxPly on every return), R17, R18, T01 and T03 stay equivalent: an IIR node types its own result and reports the depth it was asked for, so its parent never takes a result of less depth than it needs, and every `taken_result` call still takes its result whole. The design's (h), the reduced tree's EXACT mate not taken as proven EXACT, is left whole to the late-move reductions' builder: its IIR half needs a position, under quiescence 4, where a capture line mates later than a quiet mate in one beside it and the node that sees it is an IIR node; with the typing made at the node (as_shallower of everything it returns), such a node returns a mate's EXACT claim as LOWER whatever its line, so the case's teeth are the planted replacement "proven if a mate score" in as_shallower itself, which the machinery's as_shallower case already holds value by value.
+
+**For the tenth commit** (not planted here): IIR's default left off (the inverse of IR06), and `plain()` leaving it on (C14 for this switch).
+
 
 ## Late-move caps
 
@@ -524,6 +596,40 @@ The honesty sweep grew by history's two rows and the every-switch-on row at dept
 
 The killers' model case first compared every ply's killers at every node and took every position in a sanitiser build: 101.77 and 286.51 user s, 821.1 and 2,123.3 x 10^9 instructions, which put the suite past the guide (2,146 and 5,332 x 10^9). It now compares the node's own ply at each node and every ply at each run's end (a killer recorded at another ply is then caught at the run's end: KL02c, KL05), and its seven positions are a short list of seven searches an element, of which a sanitiser build takes every kSanitiserNe4Stride-th (3), the short-list rule; it was timed again alone (the line above). In instructions the suite is within the guide on both paths (seven tenths and a little under it); NM15 (a) is half of it. In seconds, at loads past 20, it is past the guide (162.7 against about 75 on the widest path, 398.0 against about 150 on the scalar one); its instructions are a better measure here, and the session's projection of CI's job should be made from them.
 
+**Its cost, the IIR commit** (the reverse-futility and IIR commits measured together on the IIR commit's tree, in `S/wt-b3`: address and undefined behaviour, RelWithDebInfo, `-DFRACTAL_WERROR=ON`, Apple clang 15.0.0; each case alone, `/usr/bin/time -l`, the committed sample; load averages 15 to 109, the machine shared, so the seconds are larger than the instructions say; `S/h4/b3/asan-c5/`, the sweep's row from `S/h4/b3/asan-c5b/` after the fix below):
+
+| Case | Widest path: user s | x 10^9 instructions | `FRACTAL_SIMD=scalar`: user s | x 10^9 instructions |
+| --- | ---: | ---: | ---: | ---: |
+| options | 0.21 | 1.9 | 0.21 | 1.7 |
+| the tag | 5.59 | 22.3 | 5.59 | 22.3 |
+| as_shallower and the take rule | 0.01 | 0.3 | 0.01 | 0.2 |
+| every switch off, node for node (6 of 82) | 1.80 | 14.2 | 3.13 | 23.6 |
+| the honesty sweep (6 of 83 at depth 1; 5 of 11 at depth 2, eight rows; 4 of 12 at depth 3, three rows) | 117.37 | 581.8 | 215.87 | 1,442.1 |
+| every switch on at depth three (4 of 5) | 5.78 | 37.8 | 15.86 | 116.5 |
+| a table cut from a deeper entry | 1.67 | 11.2 | 4.37 | 33.0 |
+| a cleared Search (24 comparisons) | 5.10 | 31.8 | 17.52 | 134.6 |
+| history's arithmetic | 0.57 | 4.9 | 0.57 | 4.9 |
+| history's index | 0.02 | 0.3 | 0.02 | 0.3 |
+| the layout's limit | 0.19 | 1.6 | 0.19 | 1.6 |
+| quiet ranks and bands | 0.25 | 2.0 | 0.26 | 2.0 |
+| history's model | 34.38 | 221.1 | 75.84 | 563.8 |
+| NM15 (a) with killers and history (4 of 11, five arms) | 101.93 | 715.6 | 216.08 | 1,660.4 |
+| history alone, node for node (6 of 82) | 1.95 | 14.3 | 3.35 | 23.8 |
+| killers by hand | 0.01 | 0.2 | 0.01 | 0.3 |
+| the killers' model (3 of 7) | 5.74 | 41.4 | 20.90 | 158.4 |
+| history and killers, node for node (6 of 82) | 1.96 | 14.2 | 2.93 | 23.7 |
+| **reverse futility's conditions** | 0.01 | 0.2 | 0.01 | 0.2 |
+| **the mate in two** (three searches, whole) | 25.23 | 170.4 | 80.99 | 634.0 |
+| **history, killers and reverse futility, node for node** (6 of 82) | 1.97 | 14.3 | 3.18 | 24.1 |
+| **IIR's conditions** | 0.19 | 1.6 | 0.19 | 1.6 |
+| **IIR's entry and result** (seven searches, whole) | 55.02 | 393.4 | 100.15 | 764.7 |
+| **history, killers, reverse futility and IIR, node for node** (6 of 82) | 7.36 | 47.7 | 13.00 | 103.5 |
+| **The suite** | **374.31** | **2,344.5** | **780.23** | **5,741.3** |
+
+**The suite is past the guide on both paths** (1,900 and 3,500 x 10^9 instructions; the killers commit's 1,367.7 and 3,366.5). The new cases are on built positions and run whole in every build (the brief's section 5): the mate in two (three searches to depth 4 on the bootstrap net, every node held to the reference) and IIR's entry and result (seven searches) are 1,398.7 x 10^9 instructions of the scalar path's rise, and the sweep's three rows of depth 3 most of the rest. Nothing was thinned further to fit (the brief: the session divides the scalar-path job by suite before the merge, ruling 44 of `G1c-driver.md`). Every "at least one of this kind" assertion holds in the sanitiser build: each device's row fired in the sample.
+
+**A kind the stride missed.** The first sanitiser run failed the sweep: "reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 0, limit off: rfp_cuts never fired". Over `deep_positions()` that row cuts at one position only, "a mate in one beside optional boards" (index 10; 4 cuts), and the stride takes 0, 3, 6 and 9. That position is added to the depth-2 sample by name (the brief's section 5), which makes it 5 of 11; the row then fired on both paths.
+
 ## Faults planted
 
 Each fault was planted alone in the builders' worktree, the suite built (Release unless marked A: address and undefined behaviour, RelWithDebInfo), the named cases run, and every file restored byte for byte (a SHA-256 of every source before and after, compared). The design's section 10 asks for at least 50 over the piece; most of its list belongs to the devices' commits. These are the helper's and the machinery's.
@@ -635,9 +741,18 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 - `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
 - The long cases were not run for this commit; they are run on the IIR commit's tree, which holds this one's rows.
 
+**The IIR commit:**
+
+- `t5d-tests`: "total 366 0 3", "inventory: 29 suites as recorded (t5d-tests.tsv)".
+- Fractal's suites: "total 470 0 0 (470 selected, 2169.1 s)" at load averages 16 to 90, the inventory recorded on purpose by its own command for the three cases added: "24 suites, 470 passed, 0 skipped" (the heuristics suite's 24 default cases). The two thread inventories, recorded by CI's two lines with `--write-inventory`: "24 suites, 147 passed, 323 skipped" and "24 suites, 214 passed, 256 skipped". The split check: "24 suites and 470 cases of fractal-tests.tsv, each in exactly one half or named as left out (470 cases held)". (The sanitiser sample's extra index, added after, changes no case.) The heuristics suite's 24 default cases alone: 327.4 user s, 1,858.3 x 10^9 instructions, 166 MB at most, load averages near 12: a little past the design's "about 300 s"; its two dearest are the honesty sweep (158.4 user s) and the IIR chain digest (69.0).
+- `check_provenance` "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing"; `check_docs` "0 problem(s)"; `copy_check` "225 files of this repository", "0 match(es) to settle, 3 waived"; `check_search_calls` "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", "OK"; `shadow_check` "shadow warnings: 0" (search.hpp, search.cpp, the suite). The workflow file parses as YAML, and it and `tools/inventory/bench-signature.txt` are `f05be36`'s.
+- The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults), "findings: 0" and "checksum as expected" each; `--switches history,killers,reverse_futility,iir` 5337023107824995531, and 10257201554611999217 at 10,000 nodes, "findings: 0" each (figures; the same as without IIR, which nothing at depth 2 reaches).
+- `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
+- The long cases (`--long long_heuristics_`, Release, on this commit's tree, so reverse futility's rows too): both passed: the sweep's long case 2,037 searches (every row of depth 1 or 2 to depth 2 over the 83 positions, reverse futility's three rows and its quiescence-4 row among them; the three rows of depth 3 over the 12 positions of `depth_three_sweep_positions()`, IIR under quiescence 4 among them), NM15 (a) with killers and history on every position (535 roots equal to the reference, 46 passed over); 2,358.7 user s and 217 MB at most, load averages 10 to 21. Reverse futility far from its defaults under quiescence 2 held 19,396 claims and 6,626 stored claims (1,018 of the main search's nodes, 272 of the roots'), under quiescence 0 with the limit off 31,904 and 952 (32,856, 438), under quiescence 4 22,917 and 4,384 (536, 162); IIR alone under quiescence 4 held 1,705 claims and 859 stored claims (216, 2). The first run failed on that last row's floor alone, which was first written as 2,000 claims before the row had run (1,705 held, no claim false): its floors are now the other depth-3 rows' (1,000 and 100), set from the first run, and the second run passed.
+
 ## Pins
 
-**No pin moved** in the helper's commit, the machinery's, history's, the review's, the killers' or reverse futility's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
+**No pin moved** in the helper's commit, the machinery's, history's, the review's, the killers', reverse futility's or IIR's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
 
 **Figures, not pins.** What history alone gave when it was on by default (the bench's signature 3054941862574728927; the default line 974511772856051999; the refused slice 6440511451888719879, 29 verdicts, 10 at the cap, 1 undecided) is in the History section, "With history on by default: figures, not pins". `tools/inventory/bench-signature.txt` and `.github/workflows/ci.yml` were restored from `f05be36` by `git checkout`, not typed. The driver's pins and the quiescence piece's pins take `set_heuristics(false)` (each the earlier piece's search, as the quiescence piece set `quiescence_turns = 0` at the driver's pins); none of their numbers changed.
 
@@ -650,3 +765,5 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 To be written as the switches go on; each ruling with what was built, the alternative and a recommendation.
 
 1. (Ruling 1's place: the session writes it at the merge, from the ninth delegate's decision of 8 December 2026.)
+2. **An IIR node types every result it returns, a verdict's among them.** As built: a node that reduced itself returns as_shallower of whatever it found, so a mated verdict found there is returned as a proven UPPER bound (the loss half, still proven) and a stalemate's 0 as unproven, though both hold at every depth; its entry stores the verdict as found (EXACT, proven, at kMaxPly), so a later probe still reads it whole. The alternative returns a verdict as found, since a node with no legal turn has none at any depth; it is one more case in the one place the typing is made. **Recommended:** confirm: the design's section 1 has the reduced node return as_shallower of its result without exception, the loss is only a stalemate's proof through the reduced node and the distance half of a mate, and the entry keeps both.
+3. **Reverse futility's mate guard reads both edges of the window.** As built: no cut when alpha or beta is a mate score (the design's extension of 6.3's guard to the two cuts). A node that is no PV node has a null window, so alpha's test differs from beta's only at the window (−kMateLeast, −kScoreClamp), where the parent's best is exactly kScoreClamp. The alternative reads beta alone, as the cut's test does. **Recommended:** confirm: it keeps the guard one rule for every device, and it costs one comparison.

@@ -899,6 +899,11 @@ bool reverse_futility_applies(const SearchOptions& o, int ply, bool pv, int dept
   return !is_mate_score(alpha) && !is_mate_score(beta);
 }
 
+bool internal_iterative_reduction_applies(const SearchOptions& o, int ply, int depth, bool hint) noexcept {
+  // 6.1 step 6: not the root (moot while deepening gives the root a record), and no hint of any kind.
+  return o.iir && ply > 0 && !hint && depth >= o.iir_min_depth;
+}
+
 bool Search::inner_check_status(const GameState& s, const StaticEvaluation& ev, NodeReport& rep) {
   const t5d::Colour mover = s.to_move();
   bool checked = false;
@@ -1165,7 +1170,10 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   // (header comment, "The depth a claim is of"), which the caller reads at once. `typed`: the node's
   // tally once it has one, for the count of results the take rule typed.
   const Tally* typed = nullptr;
-  const auto done = [&](const SearchResult& r) {
+  const auto done = [&](const SearchResult& found) {
+    // A node that reduced itself (internal iterative reduction) returns as_shallower of what it found,
+    // which it stored at the depth it searched.
+    const SearchResult r = rep.iir ? as_shallower(found) : found;
     if (ply == 0) root_best_ = rep.best;
     if (typed != nullptr) rep.shallower_taken = typed->shallower;
     counters_.killer_hits += rep.killer_hits;
@@ -1333,6 +1341,16 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       rep.hint = HintUse::Band;
       band.assign(held.begin(), held.end());
     }
+  }
+  // ---- internal iterative reduction (6.1 step 6; header comment, "Internal iterative reduction") --
+  // From here on a node of one turn less: its children, its store, history's b and every later rule read
+  // that depth; it returns as_shallower of its result (done), whose depth is the one it was asked for.
+  if (internal_iterative_reduction_applies(options_, ply, depth, hint_child.has_value() || !band.empty())) {
+    ++counters_.iir_nodes;
+    rep.iir = true;
+    depth -= 1;
+    rep.claim_depth = depth;
+    rep.searched_depth = depth;
   }
   bool hint_matched = false;
   // The quiet turns searched here so far, which a later quiet cut-off lowers in history (header
