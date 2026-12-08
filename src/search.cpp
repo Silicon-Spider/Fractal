@@ -20,6 +20,7 @@
 #include "fractal/search.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -965,6 +966,46 @@ LateMoveReduction late_move_reduction(const SearchOptions& o, bool pv, int depth
   return LateMoveReduction{reduced, deep};
 }
 
+bool null_move_applies(const SearchOptions& o, int ply, bool pv, int depth, Value alpha, Value beta, bool null_child) noexcept {
+  // 6.1 step 4: never twice in a row, from null_min_depth, and the mate guard's extension to the cuts.
+  if (!o.null_move || ply == 0 || pv || null_child) return false;
+  if (depth < o.null_min_depth) return false;
+  return !is_mate_score(alpha) && !is_mate_score(beta);
+}
+
+int null_move_depth(const SearchOptions& o, int depth) noexcept {
+  const int reduction = o.null_base + depth / o.null_divisor;
+  return std::max(depth - 1 - reduction, 0);
+}
+
+bool null_move_pieces(const GameState& s, int least) noexcept {
+  if (least <= 0) return true;
+  const t5d::Colour mover = s.to_move();
+  for (const t5d::TimelineRef& t : s.multiverse().timelines()) {
+    // An active board: the playable board (the latest) of an active timeline, in the present or not (R2).
+    if (!s.active(t->position())) continue;
+    const t5d::Board& board = *t->head();
+    const std::uint64_t pawns = board.pieces(t5d::PieceKind::Pawn) | board.pieces(t5d::PieceKind::Brawn);
+    if (std::popcount(board.pieces(mover) & ~pawns) >= least) return true;
+  }
+  return false;
+}
+
+bool null_move_position_allowed(const SearchOptions& o, const GameState& s) noexcept {
+  // Only under the default rules is the passed position's state exact (header comment, "The null move").
+  return s.rules() == t5d::RuleOptions{} && null_move_pieces(s, o.null_min_pieces);
+}
+
+std::optional<GameState> null_move_position(const GameState& s) {
+  try {
+    t5d::Multiverse passed = t5d::passed_multiverse(s);
+    passed.set_to_move(t5d::opposite(s.to_move()));
+    return GameState(std::move(passed), s.rules());
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
 bool Search::inner_check_status(const GameState& s, const StaticEvaluation& ev, NodeReport& rep) {
   const t5d::Colour mover = s.to_move();
   bool checked = false;
@@ -1211,7 +1252,7 @@ SearchOutcome Search::run(const GameState& root, int depth) {
 
 SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta, int ply, Line& line, NodeAsk ask) {
   // The horizon (6.2): with quiescence on, a node of depth 0 is the q-root (header comment).
-  if (depth == 0 && options_.quiescence_turns > 0) return qnode(s, options_.quiescence_turns, alpha, beta, ply, line, true);
+  if (depth == 0 && options_.quiescence_turns > 0) return qnode(s, options_.quiescence_turns, alpha, beta, ply, line, true, ask.null_child);
   line.clear();
   NodeReport rep;
   rep.state = &s;
@@ -1357,8 +1398,49 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       return done(SearchResult{cut, Bound::Lower, false});
     }
   }
-  // The mate threat (6.1 step 4; header comment, "The mate threat"): the null move's search sets it (its own
-  // commit); a test may set it through the seam.
+  // ---- the null move (6.1 step 4; header comment, "The null move") -------------------------------------
+  // Not the root, not a PV node, no mate score in the window, not reached by a null move, at a depth from
+  // null_min_depth: when the evaluation reaches beta under the default rules, the piece condition holds and the
+  // mover is not in check (its check status asked only then), the passed position is searched to depth
+  // max(d - 1 - R, 0) with the window (-beta, -beta + 1). It is no turn: its result is read for its worth alone.
+  if (null_move_applies(options_, ply, rep.pv, depth, alpha, beta, ask.null_child)) {
+    evaluate_inner();
+    if (inner->score >= beta && null_move_position_allowed(options_, s) && !check_status()) {
+      const std::optional<GameState> passed = null_move_position(s);
+      if (!passed) {
+        ++counters_.null_refused;
+        rep.null_refused = true;
+      } else {
+        ++counters_.null_tries;
+        rep.null_tried = true;
+        Line null_line;  // discarded: no line holds the null move
+        const SearchResult nr = node(*passed, null_move_depth(options_, depth), -beta, -beta + 1, ply + 1, null_line, NodeAsk{-1, true});
+        if (aborted_) {
+          // Cut short in the null search: the node is cut short as by any child, nothing searched or stored.
+          rep.end = NodeEnd::Aborted;
+          rep.skipped = true;
+          return done(SearchResult{0, Bound::None, false});
+        }
+        const Value w = -nr.value;
+        if (w >= beta) {
+          // An unproven cut: (beta if w is a mate score, else w; LOWER; not proven), no store.
+          ++counters_.null_cuts;
+          const Value cut = is_mate_score(w) ? beta : w;
+          rep.end = NodeEnd::NullCut;
+          rep.skipped = true;
+          rep.best = cut;
+          return done(SearchResult{cut, Bound::Lower, false});
+        }
+        // Passing gets the mover mated: the mate threat (no reduction and no rank skip here).
+        if (proves_win(nr)) {
+          ++counters_.mate_threats;
+          rep.mate_threat = true;
+        }
+      }
+    }
+  }
+  // The mate threat (6.1 step 4; header comment, "The mate threat"): the null move's search sets it (above); a test
+  // may set it through the seam.
   if (ply > 0 && seams_.mate_threat && seams_.mate_threat(s, ply, depth)) rep.mate_threat = true;
   // The static evaluation an entry of this node carries: the one step 3 made, when it made one.
   const std::optional<Value> stored_eval = inner ? std::optional<Value>(inner->score) : std::nullopt;
@@ -1873,7 +1955,7 @@ void Search::read_generator(const t5d::TurnGenerator& gen, const t5d::SearchBudg
 
 // ---- the q-node (6.2; header comment, "The horizon") -----------------------------------------
 
-SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, int ply, Line& line, bool q_root) {
+SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, int ply, Line& line, bool q_root, bool null_child) {
   line.clear();
   NodeReport rep;
   rep.state = &s;
@@ -1883,6 +1965,7 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
   rep.searched_depth = 0;
   rep.result_depth = 0;
   rep.q = q;
+  rep.null_child = null_child;  // a q-root a null move reached: reported so, searched as any q-root
   rep.alpha = alpha;
   rep.beta = beta;
   rep.best = -kInfinity;

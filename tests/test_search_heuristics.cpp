@@ -92,6 +92,18 @@
 //    node that is no PV node and not the root, past rank_after turns, not under the threat); the sweep's rows with
 //    rank_after 0 and rank_base 0; skips, the guard's and the threat's withholdings, the defaults at depth 3; and the
 //    chain digest of every device but the null move.
+//  - the null move (section 4): where it applies, the depth of its search, its piece condition (pawns and brawns not
+//    counted, royals counted, an inactive timeline's board not counted, an active board not in the present counted), its
+//    rules (the defaults only) and its passed position, each at its edges; check_h_nodes holds every null search only
+//    where it applies and wherever it applies (the switch, not the root nor a PV node nor a null child, its depth, no mate
+//    score in its window, not in check, the evaluation at beta or above, the default rules, the piece condition), its
+//    child (one, at ply + 1, to max(d - 1 - R, 0), with the window (-beta, -beta + 1), of the passed position), the cut
+//    exactly where the child's worth reaches beta and of that worth (beta for a mate score), and the mate threat exactly
+//    where the child proves a win for the opponent; the sweep's rows with null_min_depth 1 and null_base 0 and 8; the
+//    design's (c), a mate threat at a named node where passing gets mated, no reduction there (a reduction the rules give
+//    without it), and (d), a null cut in a zugzwang whose full-width value is below beta, with no null search under
+//    other rules, null searches cut short by the node limit and a null cut worth a mate score returned as beta; and the
+//    chain digest of all eight devices on. The sweep's rows of all eight on (all_eight_far) require every device to fire.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -122,8 +134,10 @@
 #include "t5d/check.hpp"
 #include "t5d/move.hpp"
 #include "t5d/movegen.hpp"
+#include "t5d/multiverse.hpp"
 #include "t5d/state.hpp"
 #include "t5d/turngen.hpp"
+#include "t5d/types.hpp"
 #include "test_framework.hpp"
 
 using namespace fractal_search_test;
@@ -179,6 +193,10 @@ struct HTally {
   std::size_t restored = 0;
   std::size_t null_children = 0;
   std::size_t mate_threats = 0;
+  std::size_t null_tries = 0;          // nodes that made a null search, each held to its child
+  std::size_t null_threats = 0;        // ... whose null search proved a win for the opponent (the mate threat)
+  std::size_t null_mate_cuts = 0;      // null cuts whose child's worth was a mate score (returned as beta)
+  std::size_t null_cut_short = 0;      // nodes cut short in their null search
   std::size_t first_turn_cutoffs = 0;  // main-search nodes cut off by the first turn they searched
   std::size_t read_in_check = 0;       // nodes not asked to restore whose step-3 check status was asked and found in check
 
@@ -201,6 +219,10 @@ struct HTally {
     restored += t.restored;
     null_children += t.null_children;
     mate_threats += t.mate_threats;
+    null_tries += t.null_tries;
+    null_threats += t.null_threats;
+    null_mate_cuts += t.null_mate_cuts;
+    null_cut_short += t.null_cut_short;
     first_turn_cutoffs += t.first_turn_cutoffs;
     read_in_check += t.read_in_check;
   }
@@ -217,6 +239,45 @@ std::uint64_t cap_here(const SearchOptions& o, int ply, bool pv, int d) {
   if (!o.late_move_caps || ply == 0 || d < 1 || d > 4) return 0;
   const auto c = static_cast<std::uint64_t>(o.late_move_cap[static_cast<std::size_t>(d - 1)]);
   return pv ? c * static_cast<std::uint64_t>(o.late_move_cap_pv_factor) : c;
+}
+
+// The null move's piece condition, written out again from the design's section 4 and counted square by square: some
+// ACTIVE board (the playable board of an active timeline, rulebook R2) holds at least `least` pieces of the mover's that
+// are neither a Pawn nor a Brawn (royals count).
+bool null_pieces_here(const GameState& s, int least) {
+  if (least <= 0) return true;
+  const t5d::Multiverse& mv = s.multiverse();
+  for (int p = mv.min_timeline(); p <= mv.max_timeline(); ++p) {
+    if (!s.active(p) || mv.head(p) == nullptr) continue;
+    int count = 0;
+    for (int square = 0; square < 64; ++square) {
+      const Piece x = mv.head(p)->at(square);
+      if (x.empty() || x.colour() != s.to_move() || x.kind() == PieceKind::Pawn || x.kind() == PieceKind::Brawn) continue;
+      ++count;
+    }
+    if (count >= least) return true;
+  }
+  return false;
+}
+
+// The null move's conditions at a node, written out again from the design's section 4 (all but the evaluation, the
+// rules, the pieces and the check status): the switch, not the root nor a PV node, not a null child, a depth of
+// null_min_depth or more (the depth the node reads: asked, or restored), no mate score in its window.
+bool null_conditions_here(const SearchOptions& o, const NodeReport& r) {
+  return o.null_move && r.ply > 0 && !r.pv && !r.null_child && r.result_depth >= o.null_min_depth && !fractal::is_mate_score(r.alpha) &&
+         !fractal::is_mate_score(r.beta);
+}
+
+// The null move's passed position of `s`, built here as the design words it: t5d::passed_multiverse, the opponent to
+// move, a state under s's rules.
+std::optional<GameState> passed_here(const GameState& s) {
+  try {
+    t5d::Multiverse mv = t5d::passed_multiverse(s);
+    mv.set_to_move(t5d::opposite(s.to_move()));
+    return GameState(std::move(mv), s.rules());
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
 }
 
 bool q_end_no_skip(NodeEnd e) {
@@ -288,6 +349,70 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         fractal::reverse_futility_applies(o, r.ply, r.pv, r.result_depth, r.alpha, r.beta) &&
         fractal::reverse_futility_value(o, r.result_depth, ref.evaluation(n.state)) >= r.beta && !in_check(n.state)) {
       fail("no reverse futility where it applies (end " + std::string(fractal::node_end_name(r.end)) + ")");
+    }
+
+    // ---- the null move (6.1 step 4): only where it applies, wherever it applies, and its child ----
+    if (r.null_tried || r.null_refused || r.end == NodeEnd::NullCut) {
+      if (!o.null_move) fail("the null move with its switch off");
+      if (r.q >= 0 || r.ply == 0 || r.pv) fail("a null move at a q-node, the root or a PV node");
+      if (r.null_child) fail("a null move at a node a null move reached (twice in a row)");
+      if (r.result_depth < o.null_min_depth) fail("a null move at depth " + std::to_string(r.result_depth));
+      if (fractal::is_mate_score(r.alpha) || fractal::is_mate_score(r.beta)) fail("a null move with a mate score in its window");
+      if (r.in_check != 0) fail("a null move at a node whose check status is not 'not in check'");
+      if (!r.evaluated || ref.evaluation(n.state) < r.beta) fail("a null move where the evaluation is below beta");
+      if (!(n.state.rules() == t5d::RuleOptions{})) fail("a null move under rules other than the defaults");
+      if (!null_pieces_here(n.state, o.null_min_pieces)) fail("a null move where no active board holds null_min_pieces pieces of the mover's not pawns");
+      if (r.null_tried == r.null_refused) fail("a null move both made and refused, or a null cut with no null search");
+      if (r.null_refused && passed_here(n.state)) fail("a null move refused where its position can be built");
+    }
+    // Wherever it applies: a node of the main search entered, not cut by the table nor by reverse futility, whose
+    // conditions hold, whose evaluation reaches beta under the default rules with the piece condition, not in check.
+    if (r.q < 0 && r.end != NodeEnd::Refused && !r.table_cut && r.end != NodeEnd::ReverseFutility && !r.null_tried && !r.null_refused &&
+        null_conditions_here(o, r) && ref.evaluation(n.state) >= r.beta && n.state.rules() == t5d::RuleOptions{} &&
+        null_pieces_here(n.state, o.null_min_pieces) && !in_check(n.state)) {
+      fail("no null move where it applies (end " + std::string(fractal::node_end_name(r.end)) + ")");
+    }
+    if (r.q < 0 && r.end != NodeEnd::Refused) {
+      // Its null child: the report at ply + 1 marked null_child since the last report at its ply or above (post-order).
+      std::vector<std::size_t> null_kids;
+      for (std::size_t j = at; j-- > 0;) {
+        if (nodes[j].rep.ply <= r.ply) break;
+        if (nodes[j].rep.ply == r.ply + 1 && nodes[j].rep.null_child) null_kids.push_back(j);
+      }
+      if (null_kids.size() != (r.null_tried ? 1u : 0u)) fail(std::to_string(null_kids.size()) + " null children reported");
+      if (r.null_tried && null_kids.size() == 1) {
+        ++tally.null_tries;
+        const NodeLog& c = nodes[null_kids.front()];
+        const NodeReport& k = c.rep;
+        const int d = r.result_depth;
+        const int want = std::max(d - 1 - (o.null_base + d / o.null_divisor), 0);
+        if (k.depth != want) fail("a null search to depth " + std::to_string(k.depth) + ", the rules give " + std::to_string(want));
+        if (k.alpha != -r.beta || k.beta != -r.beta + 1) fail("a null search with a window other than (-beta, -beta + 1)");
+        const std::optional<GameState> passed = passed_here(n.state);
+        if (!passed || !(c.state == *passed)) fail("a null search of a position other than the passed position");
+        if (r.end == NodeEnd::Aborted && r.searched == 0 && (k.end == NodeEnd::Refused || k.end == NodeEnd::Aborted)) {
+          // Cut short in its null search: nothing searched of its own, nothing stored, its result no claim.
+          ++tally.null_cut_short;
+          if (r.stored || res.proven || res.bound != Bound::None) fail("a node cut short in its null search that claimed or stored something");
+        }
+        if (r.end != NodeEnd::Aborted) {
+          // Its worth decides the cut; a proven win for the opponent sets the mate threat; nothing else is read of it.
+          const Value w = -k.result.value;
+          const bool cut = w >= r.beta;
+          if (cut != (r.end == NodeEnd::NullCut)) fail("a null search worth " + std::to_string(w) + " against beta " + std::to_string(r.beta) + ", the node ended " + fractal::node_end_name(r.end));
+          if (cut && res.value != (fractal::is_mate_score(w) ? r.beta : w)) fail("a null cut's value is not its worth, or beta for a mate score");
+          if (cut && fractal::is_mate_score(w)) ++tally.null_mate_cuts;
+          if (!cut && fractal::proves_win(k.result)) {
+            ++tally.null_threats;
+            if (!r.mate_threat) fail("a null search proving a win for the opponent, and no mate threat");
+          }
+        }
+      }
+      // With the null move on, a mate threat comes only from the null search (no case sets the test seam with it on).
+      if (o.null_move && r.mate_threat && r.end != NodeEnd::Aborted &&
+          !(r.null_tried && null_kids.size() == 1 && fractal::proves_win(nodes[null_kids.front()].rep.result))) {
+        fail("a mate threat with no proven win in a null search");
+      }
     }
     if (r.end == NodeEnd::ReverseFutility) {
       // Reverse futility (6.1 step 4): its switch on, at a depth of 1 to rfp_depth (the depth it searched
@@ -366,7 +491,9 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       ++tally.q_nodes;
       const int want = r.table_cut ? r.claim_depth : 0;
       if (r.searched_depth != want || r.result_depth != want) fail("a q-node's searched or result depth is not 0 (or its entry's at a table cut)");
-      if (r.iir || r.asked_reduced || r.restored || r.null_child || r.mate_threat || r.evaluated) fail("a q-node marked by a heuristic of the main search");
+      if (r.iir || r.asked_reduced || r.restored || r.mate_threat || r.evaluated) fail("a q-node marked by a heuristic of the main search");
+      if (r.null_child && (r.q != o.quiescence_turns || !o.null_move)) fail("a q-node below the q-root marked a null child");
+      if (r.null_tried || r.null_refused) fail("a null move at a q-node");
       if (r.restore_depth != -1) fail("a q-node asked to restore a depth");
       if (r.shallower_taken != 0) fail("a q-node typed a child's result as shallower");
     } else if (r.end != NodeEnd::Refused) {
@@ -415,7 +542,8 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
           // (The depth reverse futility reads is the depth asked, or restored: the result's, before any IIR.)
           const bool rfp_test = o.reverse_futility && r.result_depth >= 1 && r.result_depth <= o.rfp_depth &&
                                 fractal::reverse_futility_value(o, r.result_depth, e) >= r.beta;
-          const bool null_test = o.null_move && r.depth >= o.null_min_depth && !r.null_child && e >= r.beta;
+          const bool null_test = o.null_move && r.depth >= o.null_min_depth && !r.null_child && e >= r.beta && n.state.rules() == t5d::RuleOptions{} &&
+                                 null_pieces_here(n.state, o.null_min_pieces);
           if (!rfp_test && !null_test) fail("a check status asked where no value test of 6.1 step 4 passed");
         }
         if ((r.in_check == 1) != in_check(n.state)) fail("a check status other than in_check's");
@@ -1250,6 +1378,19 @@ void all_on_far(SearchOptions& x) {
   x.rank_base = 0;
 }
 
+// ALL EIGHT ON, each able to fire (the null move's commit): every switch on with every number far from its default as
+// all_on_far has it, but for two numbers chosen so that no device starves another in a search to depth 3 - reverse
+// futility at depth 1 alone (rfp_depth 1, far below 4), since at every depth with a margin of 0 its test (e - 0 x d >=
+// beta) is the null move's and it cut every node the null move could reach (a probe of 9 December 2026: no null search
+// in any every-switch-on row), and every late-move cap 8 (far below 20 to 56), since a cap of 1 stops a node before
+// any quiet turn of two sub-moves reaches the rank rule; deepening off, so that the nodes at ply 1 reduce themselves.
+void all_eight_far(SearchOptions& x) {
+  all_on_far(x);
+  x.deepen = false;
+  x.rfp_depth = 1;
+  x.late_move_cap = {8, 8, 8, 8};
+}
+
 // Later commits add their rows here (each device on alone, and all on, with the numbers far from their
 // defaults: the design's section 10), each at a depth where its device can fire in the default case.
 // The floors of board-rank pruning's rows (claims, claims of the main search; quiescence 2 and quiescence 0, each with
@@ -1263,6 +1404,13 @@ constexpr std::size_t kLmrFloors[] = {1500, 150, 15000, 15000};
 // The floors of the late-move caps' rows (claims, claims of the main search): every cap 1 makes most results LOWER or
 // NONE, so they hold fewer claims than the other rows; set from the first run of 8 December 2026 (every cap 1 under quiescence 2: 2,369 claims, 184 of the main search; under quiescence 0, the limit off: 1,208 claims, 1,422 of the main search).
 constexpr std::size_t kCapsFloors[] = {1000, 80, 600, 700};
+
+// The floors of the null move's default rows (claims, claims of the main search; base 0 under quiescence 2 to depth 2,
+// base 8 under quiescence 0 with the limit off to depth 3), set from the first run of 9 December 2026 (2,658 claims, 166
+// of the main search; 198,024 claims, 198,734 of the main search), and of the all-eight row under quiescence 0 (1,846
+// claims, 2,082 of the main search).
+constexpr std::size_t kNullFloors[] = {1000, 80, 2000, 2000};
+constexpr std::size_t kAllEightFloors[] = {900, 1000};
 
 std::vector<SweepConfig> sweep_configs() {
   std::vector<SweepConfig> out;
@@ -1401,6 +1549,32 @@ std::vector<SweepConfig> sweep_configs() {
   out.push_back({"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 0, limit off", 0, false, false, 2, rank_far, {{"rank_skips", rank}},
                  kRankFloors[2], kRankFloors[3]});
   out.push_back({"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 4", 4, true, true, 2, rank_far, {{"rank_skips", rank}}, 1000, 80});
+  // The null move on alone, far from its defaults: null_min_depth 1 with null_base 0, and again with null_base 8 (the
+  // design's list). At depth 2 every node at ply 1 has depth 1 and its null search is a q-root (a leaf under quiescence
+  // 0, where none of deep_positions() reaches the evaluation's test at depth 2); at depth 3 a node at ply 1 searches its
+  // null child to depth 1 (base 0) or 0 (base 8). Each must search a null child and cut.
+  const auto nulls = [](const fractal::SearchCounters& c) { return c.null_tries; };
+  const auto null_cuts = [](const fractal::SearchCounters& c) { return c.null_cuts; };
+  const auto null_far = [](int base) {
+    return [base](SearchOptions& x) {
+      x.set_heuristics(false);
+      x.null_move = true;
+      x.null_min_depth = 1;
+      x.null_base = base;
+    };
+  };
+  out.push_back({"the null move on alone, null_min_depth 1, null_base 0, quiescence 2", 2, true, false, 2, null_far(0),
+                 {{"null_tries", nulls}, {"null_cuts", null_cuts}}, kNullFloors[0], kNullFloors[1]});
+  out.push_back({"the null move on alone, null_min_depth 1, null_base 8, quiescence 0, limit off", 0, false, false, 3, null_far(8),
+                 {{"null_tries", nulls}, {"null_cuts", null_cuts}}, kNullFloors[2], kNullFloors[3]});
+  out.push_back({"the null move on alone, null_min_depth 1, null_base 0, quiescence 2, to depth 3", 2, true, true, 3, null_far(0),
+                 {{"null_tries", nulls}, {"null_cuts", null_cuts}}, 2000, 200});
+  out.push_back({"the null move on alone, null_min_depth 1, null_base 8, quiescence 2, to depth 3", 2, true, true, 3, null_far(8),
+                 {{"null_tries", nulls}, {"null_cuts", null_cuts}}, 2000, 200});
+  out.push_back({"the null move on alone, null_min_depth 1, null_base 0, quiescence 0, limit off, to depth 3", 0, false, true, 3, null_far(0),
+                 {{"null_tries", nulls}, {"null_cuts", null_cuts}}, 2000, 2000});
+  out.push_back({"the null move on alone, null_min_depth 1, null_base 0, quiescence 4", 4, true, true, 2, null_far(0),
+                 {{"null_tries", nulls}, {"null_cuts", null_cuts}}, 1000, 80});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
   out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
@@ -1417,6 +1591,26 @@ std::vector<SweepConfig> sweep_configs() {
                    x.deepen = false;
                  },
                  {{"rfp_cuts", rfp}, {"iir_nodes", iir}, {"lmr_reductions", lmr}}, 1000, 100});
+  // ALL EIGHT ON, each able to fire (all_eight_far), to depth 3: under quiescence 0 with the limit off every device
+  // must fire, rank pruning among them; under quiescence 2 with the limit on and under quiescence 4 (the long case) no
+  // turn of two sub-moves meets the rank rule in these positions, and the other seven must fire.
+  const auto rank_skips = [](const fractal::SearchCounters& c) { return c.rank_skips; };
+  out.push_back({"all eight on, the numbers far from their defaults (all_eight_far), quiescence 0, limit off", 0, false, false, 3, all_eight_far,
+                 {{"quiet_cutoffs", quiet},
+                  {"killer_hits", hits},
+                  {"rfp_cuts", rfp},
+                  {"null_tries", nulls},
+                  {"iir_nodes", iir},
+                  {"cap_skips", caps},
+                  {"lmr_reductions", lmr},
+                  {"rank_skips", rank_skips}},
+                 kAllEightFloors[0], kAllEightFloors[1]});
+  out.push_back({"all eight on, the numbers far from their defaults (all_eight_far), quiescence 2", 2, true, true, 3, all_eight_far,
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}, {"rfp_cuts", rfp}, {"null_tries", nulls}, {"iir_nodes", iir}, {"cap_skips", caps}, {"lmr_reductions", lmr}},
+                 1000, 100});
+  out.push_back({"all eight on, the numbers far from their defaults (all_eight_far), quiescence 4", 4, true, true, 3, all_eight_far,
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}, {"rfp_cuts", rfp}, {"iir_nodes", iir}, {"cap_skips", caps}, {"lmr_reductions", lmr}},
+                 1000, 80});
   return out;
 }
 
@@ -1436,10 +1630,11 @@ void honesty_sweep(bool long_case) {
   const std::vector<Pos> shallow = long_case ? h_positions() : sampled(h_positions(), "the honesty sweep");
   // (In a sanitiser build the stride's sample is 0, 3, 6 and 9; 10, "a mate in one beside optional boards", is added by
   // name: it is the one position where reverse futility far from its defaults cuts under quiescence 0; and 11,
-  // "wide_position(2, 0, 5)", the one where board-rank pruning's rows skip.)
+  // "wide_position(2, 0, 5)", the one where board-rank pruning's rows skip. At depth three, 1, "Very Small, start", is
+  // added by name: the one position where the all-eight row under quiescence 0 searches a null child.)
   const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {10, 11}, kSanitiserNe4Stride);
   const std::vector<Pos> three =
-      long_case ? depth_three_sweep_positions() : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three", {}, kSanitiserNe4Stride);
+      long_case ? depth_three_sweep_positions() : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three", {1}, kSanitiserNe4Stride);
   for (const SweepConfig& c : sweep_configs()) {
     if (c.long_only && !long_case) continue;
     const int deepest = long_case ? std::max(2, c.depth) : c.depth;
@@ -3196,7 +3391,8 @@ const HistoryAlone kHistoryKillersRfp[] = {
 };
 
 // The options of the chain digests: history and killers on, from `devices` 3 reverse futility, from 4 internal
-// iterative reduction, from 5 the late-move caps, every other switch off.
+// iterative reduction, from 5 the late-move caps, from 6 the reductions, from 7 board-rank pruning, from 8 the null
+// move; every other switch off.
 SearchOptions chain_options(int turns, int devices) {
   SearchOptions o = with_history(turns, true, true);
   o.killers = true;
@@ -3208,6 +3404,7 @@ SearchOptions chain_options(int turns, int devices) {
   // searches (depth 3 at most, a PV node) is the one node of depth 3.
   if (devices >= 6) o.lmr_pv_less = 0;
   o.rank_pruning = devices >= 7;
+  o.null_move = devices >= 8;
   return o;
 }
 
@@ -4606,3 +4803,540 @@ TEST(heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_f
               compared, static_cast<unsigned long long>(skips));
   CHECK(compared >= floor_of(82, 6));
 }
+
+// ==== The chain digest: all eight devices on (the amendment's item B.6) ==============================================
+
+namespace {
+
+// The digest_all of the search with ALL EIGHT DEVICES ON (chain_options(turns, 8): iir_min_depth 2, and the null move
+// far from its defaults, null_min_depth 1 and null_base 0, so that it reaches the nodes of depth 2 at ply 1 of these
+// searches; every other number at its default), test net 1, quiescence 2 and 0, on each of positions() at
+// iir_chain_depth's depth. Recorded on 9 December 2026 from the null move's commit by running this case and copying the
+// `all eight devices:` lines it prints. With the null move off the same search is held to kHistoryKillersRfpIirCapsLmrRank
+// (heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_for_node), and the piece's last commit,
+// which turns every default on, must reproduce these with the numbers set as here.
+const HistoryAlone kAllEight[] = {
+    {"Very Small, start", 9358049501921196432ULL, 7776418825850802496ULL},
+    {"Very Small - Open, start", 14614810857848398898ULL, 550303786640698954ULL},
+    {"Small, start", 3117977195421001156ULL, 11654727325512091961ULL},
+    {"Focused - Just Kings, start", 14827576107519361771ULL, 14251024406282405499ULL},
+    {"Focused - Just Pawns, start", 1402493097411348583ULL, 10589322150707215303ULL},
+    {"Focused - Just Brawns, start", 462440730912322740ULL, 17368991594697718712ULL},
+    {"Very Small, seed 501, turn 1", 16874567747374826975ULL, 16834320588455536893ULL},
+    {"Very Small, seed 501, turn 2", 2927156658372413908ULL, 594834311004637774ULL},
+    {"Very Small, seed 501, turn 3", 10823618587844255982ULL, 51059214189246170ULL},
+    {"Very Small, seed 501, turn 4", 1794574608129859314ULL, 8191713297155385860ULL},
+    {"Very Small, seed 501, turn 5", 10001241577645906170ULL, 6479828127982284740ULL},
+    {"Very Small, seed 501, turn 6", 9880458559599561750ULL, 15067897496888080140ULL},
+    {"Very Small, seed 502, turn 1", 2078730400493124431ULL, 13427542719015256759ULL},
+    {"Very Small, seed 502, turn 2", 2285793607759367248ULL, 13960212837906648536ULL},
+    {"Very Small, seed 502, turn 3", 11307428436471668534ULL, 12294374204911295037ULL},
+    {"Very Small, seed 502, turn 4", 6816381286045988891ULL, 17706737988853555158ULL},
+    {"Very Small, seed 502, turn 5", 17589792844011126941ULL, 7400406681584235780ULL},
+    {"Very Small, seed 502, turn 6", 17647406831678062657ULL, 12937417686960508154ULL},
+    {"Very Small - Open, seed 503, turn 1", 3116673591970452310ULL, 6928371349497483444ULL},
+    {"Very Small - Open, seed 503, turn 2", 2622694832861353058ULL, 10626697773906407021ULL},
+    {"Very Small - Open, seed 503, turn 3", 12807462480290351055ULL, 14647050120685929456ULL},
+    {"Very Small - Open, seed 503, turn 4", 3791972166721636289ULL, 5012804068162963512ULL},
+    {"Very Small - Open, seed 503, turn 5", 3172053950668940144ULL, 4791273873110428265ULL},
+    {"Very Small - Open, seed 503, turn 6", 7038187131318444477ULL, 10539125520688595281ULL},
+    {"Very Small - Open, seed 504, turn 1", 14960648608317078996ULL, 1080506782180721318ULL},
+    {"Very Small - Open, seed 504, turn 2", 17258014493681716914ULL, 5644281924025087234ULL},
+    {"Very Small - Open, seed 504, turn 3", 14210554936526004372ULL, 8156802718670625747ULL},
+    {"Very Small - Open, seed 504, turn 4", 1599115193549397296ULL, 16464424172365375503ULL},
+    {"Very Small - Open, seed 504, turn 5", 10050522374767328158ULL, 1315728095275268103ULL},
+    {"Very Small - Open, seed 504, turn 6", 16614741617071027679ULL, 9145638259601134924ULL},
+    {"Small, seed 505, turn 1", 8426975165539598717ULL, 5347779370936816491ULL},
+    {"Small, seed 505, turn 2", 11255896272805655360ULL, 16632023403289072982ULL},
+    {"Small, seed 505, turn 3", 10312115248679216268ULL, 10599542023689177968ULL},
+    {"Small, seed 505, turn 4", 1849134513473469865ULL, 6493597197748412929ULL},
+    {"Small, seed 505, turn 5", 9734771619347156157ULL, 4705490805924210821ULL},
+    {"Small, seed 505, turn 6", 11267685193148978944ULL, 2398148344573101189ULL},
+    {"Small, seed 506, turn 1", 6513890339827126349ULL, 7565670776742472451ULL},
+    {"Small, seed 506, turn 2", 16194607305662547572ULL, 6222701927175383514ULL},
+    {"Small, seed 506, turn 3", 7601384546676345528ULL, 11061439174236474072ULL},
+    {"Small, seed 506, turn 4", 2775622602566591478ULL, 10749810700559889760ULL},
+    {"Small, seed 506, turn 5", 16979442505953882841ULL, 11038907799674176673ULL},
+    {"Small, seed 506, turn 6", 6287767997415593764ULL, 5143109140124306527ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 2362710350027819347ULL, 7495616119875381379ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 2996554882175215967ULL, 10276400810653338764ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 14332317338025361869ULL, 10446050475001680285ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 5725166595538659973ULL, 4553412781301965533ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 6094032480784089520ULL, 2179631882399185836ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 13198070592816750496ULL, 15895350280527783200ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14760295938705188739ULL, 9250733305048306431ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 204574818354323975ULL, 2370003485563480795ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 11584632708390940564ULL, 17067393250881753497ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 1500081728404419815ULL, 18179301574796034770ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 704222366766745875ULL, 9766042593197683461ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 15977246604008337287ULL, 16004432857058965857ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 16336954597664800333ULL, 14006860412138958912ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 15611507529134589846ULL, 16299682481088632986ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 9691151863393250799ULL, 5533867682693114541ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 133138330727656187ULL, 15691197248419887471ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 15280375571704245201ULL, 6644183194291204125ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 17259845810486006733ULL, 12794690002424386887ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 12725517695886623363ULL, 12591157581357340889ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 10192453634604188827ULL, 10454092476428625879ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 3327304741691124949ULL, 3708020648157881007ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 663063536039069404ULL, 117901847926534240ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 10253865605517826067ULL, 340591092608746849ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 9758837802152667444ULL, 2219211836876030377ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 5687898190644410132ULL, 16638441385708316014ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 18357157353103250242ULL, 8896616544080697579ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 13554394545474483129ULL, 16223017924215404426ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 8114404441541127058ULL, 4678824041468710480ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 15597057495588946597ULL, 2865561144652136591ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 6659672494521179858ULL, 9971515447095935831ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 15232868733199348246ULL},
+    {"tempting: no candidate", 9577431218059171247ULL, 5128240476132674486ULL},
+    {"tempting: mated candidates", 917725868913907768ULL, 13886647246740330094ULL},
+    {"an optional board for each side", 11335328092888686257ULL, 10782836200806783403ULL},
+};
+
+}  // namespace
+
+TEST(heuristics_all_eight_devices_are_the_null_move_commits_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kAllEight), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::uint64_t tries = 0;
+  std::uint64_t cuts = 0;
+  for (const Pos& p : sampled(list, "all eight devices, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kAllEight[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      SearchOptions o = chain_options(k == 0 ? 2 : 0, 8);
+      o.iir_min_depth = 2;
+      o.null_min_depth = 1;
+      o.null_base = 0;
+      Search search(net1(), o);
+      const SearchOutcome out = search.run(at.state, iir_chain_depth(at));
+      got[k] = digest_all(out, at.state.multiverse().even());
+      tries += out.counters.null_tries;
+      cuts += out.counters.null_cuts;
+    }
+    std::printf("  all eight devices: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(), static_cast<unsigned long long>(got[0]),
+                static_cast<unsigned long long>(got[1]));
+    if (got[0] != kAllEight[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the null move commit's search");
+    if (got[1] != kAllEight[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the null move commit's search");
+    ++compared;
+  }
+  std::printf("  %zu positions searched with all eight devices on under quiescence 2 and 0: each the null move commit's search, node for node, "
+              "%llu null searches, %llu null cuts\n",
+              compared, static_cast<unsigned long long>(tries), static_cast<unsigned long long>(cuts));
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(tries > 0);
+}
+
+// ==== The null move (the design's section 4) ========================================================================
+
+namespace {
+
+// Positions for the null move's piece condition: White to move on timeline 0 (half-turn 2, the present); timeline +1,
+// White's first branch, at half-turn 5 with Black to move (active, not in the present); timeline +2, White's second
+// branch while Black has made none, inactive by the count rule (R2), at half-turn 4. `zero`, `one` and `two` are the
+// pieces of each; White's king is on timeline 0 in each.
+GameState three_timelines(std::initializer_list<std::pair<const char*, Piece>> zero, std::initializer_list<std::pair<const char*, Piece>> one,
+                          std::initializer_list<std::pair<const char*, Piece>> two) {
+  Multiverse mv(BoardSize{}, false);
+  mv.add_timeline(NewTimeline{0, 2, {board_of(zero)}, std::nullopt, 0, std::nullopt});
+  mv.add_timeline(NewTimeline{1, 5, {board_of(one)}, W, 1, std::nullopt});
+  mv.add_timeline(NewTimeline{2, 4, {board_of(two)}, W, 2, std::nullopt});
+  mv.set_to_move(W);
+  return GameState(std::move(mv));
+}
+
+}  // namespace
+
+TEST(heuristics_null_move_where_it_applies_its_depth_its_pieces_and_its_position) {
+  // null_move_applies, null_move_depth, null_move_pieces, null_move_position_allowed and null_move_position, the
+  // parts of the rule the node reads (the design's section 4), over every condition and its edges: the switch, the
+  // root, a PV node, a node a null move reached (never twice in a row), the depths about null_min_depth (its default 3
+  // and 1), and a window with a mate score at either edge; R = null_base + d / null_divisor at the defaults and far
+  // from them; the piece condition (pawns and brawns not counted, royals counted, the opponent's not counted, an
+  // inactive timeline's board not counted, an active board not in the present counted, null_min_pieces 0); the rules
+  // (any but the defaults refused); and the passed position (the check test's, the opponent to move).
+  using fractal::kMateLeast;
+  using fractal::kScoreClamp;
+  using fractal::null_move_applies;
+  using fractal::null_move_depth;
+  using fractal::null_move_pieces;
+  SearchOptions o;
+  o.null_move = true;
+  std::size_t checked = 0;
+  const auto expect = [&checked](bool got, bool want, const std::string& what) {
+    ++checked;
+    if (got != want) t5d_test::record_failure(__FILE__, __LINE__, what + ": " + (got ? "yes" : "no"));
+  };
+  for (int depth = 0; depth <= 6; ++depth) {
+    expect(null_move_applies(o, 1, false, depth, 0, 1, false), depth >= 3, "depth " + std::to_string(depth) + " at the default null_min_depth");
+  }
+  expect(null_move_applies(o, 0, false, 5, 0, 1, false), false, "the root");
+  expect(null_move_applies(o, 5, true, 5, 0, 1, false), false, "a PV node");
+  expect(null_move_applies(o, 5, false, 5, 0, 1, true), false, "a node a null move reached");
+  expect(null_move_applies(o, 5, false, 5, 0, 1, false), true, "a node at ply 5");
+  {
+    SearchOptions off = o;
+    off.null_move = false;
+    expect(null_move_applies(off, 1, false, 5, 0, 1, false), false, "the switch off");
+    SearchOptions least = o;
+    least.null_min_depth = 1;
+    expect(null_move_applies(least, 1, false, 0, 0, 1, false), false, "null_min_depth 1, depth 0");
+    expect(null_move_applies(least, 1, false, 1, 0, 1, false), true, "null_min_depth 1, depth 1");
+    expect(null_move_applies(least, 1, false, 1, 0, 1, true), false, "null_min_depth 1, a null child");
+    SearchOptions most = o;
+    most.null_min_depth = fractal::kMaxPly;
+    expect(null_move_applies(most, 1, false, fractal::kMaxPly - 1, 0, 1, false), false, "null_min_depth kMaxPly, one less");
+    expect(null_move_applies(most, 1, false, fractal::kMaxPly, 0, 1, false), true, "null_min_depth kMaxPly");
+  }
+  expect(null_move_applies(o, 1, false, 3, kScoreClamp - 1, kScoreClamp, false), true, "(kScoreClamp - 1, kScoreClamp)");
+  expect(null_move_applies(o, 1, false, 3, kScoreClamp, kMateLeast, false), false, "beta a mating score");
+  expect(null_move_applies(o, 1, false, 3, -kScoreClamp, -kScoreClamp + 1, false), true, "(-kScoreClamp, -kScoreClamp + 1)");
+  expect(null_move_applies(o, 1, false, 3, -kMateLeast, -kScoreClamp, false), false, "alpha a mated score, beta none");
+  expect(null_move_applies(o, 1, false, 3, -fractal::kInfinity, -fractal::kInfinity + 1, false), false, "the open window's lower edge");
+
+  // The depth of the null search: max(d - 1 - (null_base + d / null_divisor), 0).
+  CHECK_EQ(null_move_depth(o, 3), 0);
+  CHECK_EQ(null_move_depth(o, 4), 0);
+  CHECK_EQ(null_move_depth(o, 5), 1);
+  CHECK_EQ(null_move_depth(o, 8), 3);
+  CHECK_EQ(null_move_depth(o, 12), 6);
+  CHECK_EQ(null_move_depth(o, fractal::kMaxPly), fractal::kMaxPly - 1 - 2 - fractal::kMaxPly / 4);
+  {
+    SearchOptions zero = o;
+    zero.null_base = 0;
+    CHECK_EQ(null_move_depth(zero, 1), 0);
+    CHECK_EQ(null_move_depth(zero, 2), 1);
+    CHECK_EQ(null_move_depth(zero, 3), 2);
+    CHECK_EQ(null_move_depth(zero, 4), 2);
+    SearchOptions eight = o;
+    eight.null_base = 8;
+    CHECK_EQ(null_move_depth(eight, 3), 0);
+    CHECK_EQ(null_move_depth(eight, 20), 6);
+    SearchOptions one = zero;
+    one.null_divisor = 1;
+    CHECK_EQ(null_move_depth(one, 10), 0);
+    SearchOptions widest = o;
+    widest.null_base = fractal::kMaxPly;
+    CHECK_EQ(null_move_depth(widest, fractal::kMaxPly), 0);
+  }
+
+  // The piece condition.
+  const Piece wk = pc(PieceKind::King, W);
+  {
+    const GameState kn = fractal_test::single_line(2, {board_of({{"e1", wk}, {"b1", pc(PieceKind::Knight, W)}, {"e8", pc(PieceKind::King, B)}})});
+    expect(null_move_pieces(kn, 2), true, "a king and a knight: two (the royal counts)");
+    expect(null_move_pieces(kn, 3), false, "a king and a knight: not three");
+    expect(null_move_pieces(kn, 0), true, "null_min_pieces 0");
+    const GameState pawns = fractal_test::single_line(
+        2, {board_of({{"e1", wk}, {"a2", pc(PieceKind::Pawn, W)}, {"b2", pc(PieceKind::Brawn, W)}, {"e8", pc(PieceKind::King, B)}})});
+    expect(null_move_pieces(pawns, 1), true, "a king, a pawn and a brawn: one");
+    expect(null_move_pieces(pawns, 2), false, "a king, a pawn and a brawn: pawns and brawns not counted");
+    const GameState theirs = fractal_test::single_line(
+        2, {board_of({{"e1", wk}, {"e8", pc(PieceKind::King, B)}, {"d8", pc(PieceKind::Queen, B)}, {"a8", pc(PieceKind::Rook, B)}})});
+    expect(null_move_pieces(theirs, 2), false, "the opponent's pieces not counted");
+    expect(null_move_pieces(theirs, 0), true, "null_min_pieces 0, the opponent's pieces");
+    const GameState inactive = three_timelines({{"e1", wk}}, {{"e8", pc(PieceKind::King, B)}},
+                                               {{"a1", pc(PieceKind::Queen, W)}, {"b1", pc(PieceKind::Rook, W)}, {"c1", pc(PieceKind::Bishop, W)}});
+    REQUIRE(!inactive.active(2));
+    REQUIRE(inactive.active(1));
+    expect(null_move_pieces(inactive, 2), false, "three pieces on an inactive timeline's board only: not counted");
+    const GameState ahead = three_timelines({{"e1", wk}}, {{"e8", pc(PieceKind::King, B)}, {"a1", pc(PieceKind::Queen, W)}, {"b1", pc(PieceKind::Rook, W)}}, {});
+    expect(null_move_pieces(ahead, 2), true, "two pieces on an active board not in the present (Black to move there)");
+    expect(null_move_pieces(ahead, 3), false, "... not three: boards are not summed");
+  }
+
+  // The rules: the defaults only.
+  {
+    SearchOptions x = o;
+    const GameState mate = mate_in_one();
+    expect(fractal::null_move_position_allowed(x, mate), true, "the mate in one, the default rules");
+    t5d::RuleOptions rules;
+    rules.turn_zero_reachable = false;
+    const GameState other = fractal_test::single_line(2, {board_of({{"c6", wk}, {"b1", pc(PieceKind::Queen, W)}, {"a8", pc(PieceKind::King, B)}})}, rules);
+    expect(fractal::null_move_pieces(other, 2), true, "the same under other rules: the pieces");
+    expect(fractal::null_move_position_allowed(x, other), false, "the same under other rules: refused");
+    x.null_min_pieces = 3;
+    expect(fractal::null_move_position_allowed(x, mate), false, "the mate in one, null_min_pieces 3");
+  }
+
+  // The passed position: the check test's multiverse, the opponent to move, a state under the same rules.
+  std::size_t passed_held = 0;
+  for (const Pos& p : positions()) {
+    if (p.state.multiverse().empty()) continue;
+    const std::optional<GameState> got = fractal::null_move_position(p.state);
+    REQUIRE(got.has_value());
+    if (got->to_move() == p.state.to_move()) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": the passed position's mover is the node's");
+    Multiverse mv = t5d::passed_multiverse(p.state);
+    mv.set_to_move(t5d::opposite(p.state.to_move()));
+    if (!(*got == GameState(std::move(mv), p.state.rules()))) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": not the passed position");
+    if (got->zobrist() == p.state.zobrist()) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": the passed position has the node's key");
+    if (got->multiverse().board_count() != p.state.multiverse().board_count() + t5d::passed_timelines(p.state).size()) {
+      t5d_test::record_failure(__FILE__, __LINE__, p.name + ": the passed position does not add one board a passed timeline");
+    }
+    ++passed_held;
+  }
+  std::printf("  %zu conditions of the null move held, its depths at the defaults and far from them, and %zu passed positions\n", checked, passed_held);
+  CHECK_EQ(checked, std::size_t{36});
+  CHECK(passed_held >= 80);
+}
+
+namespace {
+
+// PASSING GETS MATED (the design's section 10, c). One board, White to move at half-turn 2, the first board of its
+// timeline. Black: king h8 behind its own pawns g7 and h7, a queen h4 and a pawn a3 (Black is a queen up). White: king
+// b1, rook d1, knight d4 (on the rook's file) and pawn b2. Nd4-e6 opens the d-file: if Black then passed, Rd1-d8 would
+// mate (the back rank; on Black's board of half-turn 3 the king has no earlier board to step to). The root's first turn
+// searched is the capture b2xa3, so that Nd4-e6's child is no PV node; Black is ahead, so its evaluation reaches that
+// child's beta and it makes a null search, which proves White's mate: the mate threat.
+GameState null_mate_threat() {
+  return fractal_test::single_line(
+      2, {board_of({{"h8", pc(PieceKind::King, B)}, {"g7", pc(PieceKind::Pawn, B)}, {"h7", pc(PieceKind::Pawn, B)}, {"a3", pc(PieceKind::Pawn, B)},
+                    {"h4", pc(PieceKind::Queen, B)}, {"b1", pc(PieceKind::King, W)}, {"d1", pc(PieceKind::Rook, W)}, {"d4", pc(PieceKind::Knight, W)},
+                    {"b2", pc(PieceKind::Pawn, W)}})});
+}
+
+// THE ZUGZWANG (the design's section 10, d). One board, White to move at half-turn 2, the first board of its timeline.
+// Black: king h8, knight a8, pawns g6 and h7. White: king f7, bishop h2, pawns a5, c6, g5 and h6. Black's king has no
+// square (g8 and g7 are the White king's, g7 the h6 pawn's too), its pawns are blocked, and its knight's two squares lose
+// it (b6 to the a5 pawn, c7 to the bishop): every Black turn loses the knight, while passing loses only the g6 pawn
+// (Kf7xg6, which Q sees). After Bh2-g3 (the bishop still holds c7), Black is to move on its board of half-turn 3, the
+// first Black board, so no Black piece can jump into the past for a tempo. The root's first turn searched is the capture
+// Kf7xg6, which frees Black's king, so that Bh2-g3's child is no PV node and its beta is the worth of that freer position:
+// passing reaches it, and no turn does.
+GameState null_zugzwang(const t5d::RuleOptions& rules = {}) {
+  return fractal_test::single_line(
+      2, {board_of({{"h8", pc(PieceKind::King, B)}, {"a8", pc(PieceKind::Knight, B)}, {"g6", pc(PieceKind::Pawn, B)}, {"h7", pc(PieceKind::Pawn, B)},
+                    {"f7", pc(PieceKind::King, W)}, {"h2", pc(PieceKind::Bishop, W)}, {"a5", pc(PieceKind::Pawn, W)}, {"c6", pc(PieceKind::Pawn, W)},
+                    {"g5", pc(PieceKind::Pawn, W)}, {"h6", pc(PieceKind::Pawn, W)}})},
+      rules);
+}
+
+// A NULL CUT WORTH A MATE. One board, Black to move at half-turn 3, the first board of its timeline. White: king f4,
+// queen b6, knight f2, pawn h4; Black: king d5, knight d6. Below the root, a White node whose null search finds Black
+// mated whatever Black plays (the queen and the knight against a king with one knight) cuts with a worth that is a mate
+// score, and returns beta in its place.
+GameState null_mate_cut() {
+  return fractal_test::single_line(3, {board_of({{"f4", pc(PieceKind::King, W)}, {"b6", pc(PieceKind::Queen, W)}, {"f2", pc(PieceKind::Knight, W)},
+                                                 {"h4", pc(PieceKind::Pawn, W)}, {"d5", pc(PieceKind::King, B)}, {"d6", pc(PieceKind::Knight, B)}})});
+}
+
+}  // namespace
+
+// The mate threat's search (depth 5, the bootstrap net) holds every node to check_h_nodes' rules but none of its claims to
+// the reference: held from ply 4 (its nodes of depth 1) they took 232 user seconds and 1,541 x 10^9 instructions in
+// Release (9 December 2026), against 1.5 s without them. The null move's claims are held by the sweep's rows and by (d).
+constexpr int kNullThreatClaimsFrom = fractal::kMaxPly + 1;
+
+TEST(heuristics_null_move_a_mate_threat_where_passing_gets_mated_and_a_cut_in_zugzwang) {
+  // The design's section 10, (c) and (d), on the bootstrap net (material must show), quiescence 2, deepening off, the
+  // null move far from its defaults (null_min_depth 1, null_base 0), every node held by check_h_nodes.
+  // (c): late-move reductions on (lmr_after 1) and board-rank pruning on (rank_after 0, rank_base 0), depth 5 (every node
+  // held to check_h_nodes' rules, no claim to the reference: kNullThreatClaimsFrom). At the
+  // named node (after Nd4-e6: ply 1, depth 4, no PV node) the null search proves White's mate, the mate threat is set,
+  // and no turn is reduced there although the node searches a quiet turn after a first turn that is no mated score,
+  // which the rules reduce without the threat (late_move_reduction, the guard read from the turns before); with the null
+  // move off the same node reduces exactly the turns the rules give. (Rank pruning cannot
+  // reach a turn of one board: every turn here has one sub-move, below rank_min_moves; the threat's hold on rank
+  // pruning is held by the rank case through the test seam.)
+  // (d): depth 2. At the named node (after Bh2-g3: ply 1, depth 1, no PV node) the null move cuts (NodeEnd::NullCut:
+  // an unproven LOWER bound, no win), while the reference's full-width value of that node at depth 1 lies below its
+  // beta, and the search with the null move off finds it so (its result there below beta).
+  // Then the same board under other rules (no null search), (c)'s position under node limits (null searches cut short),
+  // and a null cut whose child's worth is a mate score (null_mate_cut, depth 3): the node returns beta, an unproven LOWER
+  // bound and no mate score (check_h_nodes).
+  HTally all;
+  {
+    const GameState root = null_mate_threat();
+    const std::optional<GameState> x = after_turn(root, "(0T1)Nd4(0T1)e6");
+    REQUIRE(x.has_value());
+    const auto options = [](bool null) {
+      SearchOptions o = h_options(2, true);
+      o.set_heuristics(false);
+      o.deepen = false;
+      o.null_move = null;
+      o.null_min_depth = 1;
+      o.null_base = 0;
+      o.lmr = true;
+      o.lmr_after = 1;
+      o.rank_pruning = true;
+      o.rank_after = 0;
+      o.rank_base = 0;
+      return o;
+    };
+    for (const bool null : {true, false}) {
+      const SearchOptions o = options(null);
+      const Run run = run_search(boot(), root, 5, o);
+      const std::string where = std::string("passing gets mated, the null move ") + (null ? "on" : "off");
+      check_outcome(run.out, root, where);
+      all.add(check_h_nodes(run.nodes, 0, o, where, kNullThreatClaimsFrom, false));
+      std::size_t seen = 0;
+      for (std::size_t at = 0; at < run.nodes.size(); ++at) {
+        const NodeLog& n = run.nodes[at];
+        const NodeReport& r = n.rep;
+        if (r.ply != 1 || r.q >= 0 || !(n.state == *x)) continue;
+        ++seen;
+        // Its turns after the first that are quiet and that the rules would reduce without the threat: the mate guard
+        // read from the worth of the turns before (its children's reports, the null child apart).
+        std::vector<Value> worth;
+        for (std::size_t j = at; j-- > 0;) {
+          if (run.nodes[j].rep.ply <= r.ply) break;
+          if (run.nodes[j].rep.ply == r.ply + 1 && !run.nodes[j].rep.null_child) worth.push_back(-run.nodes[j].rep.result.value);
+        }
+        std::reverse(worth.begin(), worth.end());
+        std::size_t reducible = 0;
+        Value best = -fractal::kInfinity;
+        for (std::size_t k = 0; k < r.turns.size(); ++k) {
+          const bool guard = k == 0 || fractal::is_mated_score(best);
+          if (k > 0 && quiet_turn_here(r.turns[k]) && fractal::late_move_reduction(o, r.pv, r.searched_depth, k, true, guard, false).depth >= 0) ++reducible;
+          if (k < worth.size()) best = std::max(best, worth[k]);
+        }
+        std::printf("  %s: the node after Nd4-e6, depth %d, %s: null search %s, mate threat %s, %llu turns searched, %zu quiet turns the rules "
+                    "reduce without the threat, %llu reduced, %llu skipped by rank\n",
+                    where.c_str(), r.depth, r.pv ? "a PV node" : "no PV node", r.null_tried ? "made" : "not made", r.mate_threat ? "set" : "not set",
+                    static_cast<unsigned long long>(r.searched), reducible, static_cast<unsigned long long>(r.reduced), static_cast<unsigned long long>(r.rank_skips));
+        CHECK_EQ(r.depth, 4);
+        CHECK(!r.pv);
+        if (null) CHECK(reducible > 0);
+        CHECK_EQ(r.rank_skips, std::uint64_t{0});
+        if (null) {
+          CHECK(r.null_tried);
+          CHECK(r.mate_threat);
+          CHECK_EQ(r.reduced, std::uint64_t{0});
+        } else {
+          CHECK(!r.mate_threat);
+          CHECK_EQ(r.reduced, static_cast<std::uint64_t>(reducible));
+        }
+      }
+      CHECK_EQ(seen, std::size_t{1});
+    }
+  }
+  {
+    const GameState root = null_zugzwang();
+    const std::optional<GameState> x = after_turn(root, "(0T1)Bh2(0T1)g3");
+    REQUIRE(x.has_value());
+    const auto options = [](bool null) {
+      SearchOptions o = h_options(2, true);
+      o.set_heuristics(false);
+      o.deepen = false;
+      o.null_move = null;
+      o.null_min_depth = 1;
+      o.null_base = 0;
+      return o;
+    };
+    QReference& ref = qreference(0, ref_of(options(true)));
+    ref.unlimited();
+    const int full = ref.value(*x, 1, 1);
+    const Value e = ref.evaluation(*x);
+    Value beta_on = 0;
+    for (const bool null : {true, false}) {
+      const SearchOptions o = options(null);
+      const Run run = run_search(boot(), root, 2, o);
+      const std::string where = std::string("the zugzwang, the null move ") + (null ? "on" : "off");
+      check_outcome(run.out, root, where);
+      all.add(check_h_nodes(run.nodes, 0, o, where));
+      std::size_t seen = 0;
+      for (const NodeLog& n : run.nodes) {
+        const NodeReport& r = n.rep;
+        if (r.ply != 1 || r.q >= 0 || !(n.state == *x)) continue;
+        // (With the null move off the root searches this turn again with its full window, PVS's rule: the null-window
+        // search is the one compared.)
+        if (!null && r.pv) continue;
+        ++seen;
+        std::printf("  %s: the node after Bh2-g3, depth %d, window (%d, %d), evaluation %d, the reference's full-width value %d: %s, result %d %s%s\n",
+                    where.c_str(), r.depth, r.alpha, r.beta, e, full, fractal::node_end_name(r.end), r.result.value, fractal::bound_name(r.result.bound),
+                    r.result.proven ? " proven" : "");
+        CHECK_EQ(r.depth, 1);
+        CHECK(!r.pv);
+        CHECK(full < r.beta);
+        if (null) {
+          beta_on = r.beta;
+          CHECK(r.end == NodeEnd::NullCut);
+          CHECK(r.result.bound == Bound::Lower);
+          CHECK(!r.result.proven);
+          CHECK(!fractal::proves_win(r.result));
+          CHECK(r.result.value >= r.beta);
+        } else {
+          CHECK_EQ(r.beta, beta_on);
+          CHECK(r.end != NodeEnd::NullCut);
+          CHECK(r.result.value < r.beta);
+        }
+      }
+      CHECK_EQ(seen, std::size_t{1});
+    }
+  }
+  // Under rules other than the defaults no null search is made (the design's ruling: the passed position's state is exact
+  // only under the defaults): the zugzwang's board under turn_zero_reachable = false, searched as in (d) with the null move
+  // on, makes none, where under the defaults it cut.
+  std::uint64_t other_rules_tries = 0;
+  {
+    t5d::RuleOptions rules;
+    rules.turn_zero_reachable = false;
+    const GameState root = null_zugzwang(rules);
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.null_move = true;
+    o.null_min_depth = 1;
+    o.null_base = 0;
+    const Run run = run_search(boot(), root, 2, o);
+    check_outcome(run.out, root, "the zugzwang under other rules");
+    all.add(check_h_nodes(run.nodes, 0, o, "the zugzwang under other rules"));
+    other_rules_tries = run.out.counters.null_tries;
+  }
+  // A null cut worth a mate: returned as beta.
+  {
+    const GameState root = null_mate_cut();
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.null_move = true;
+    o.null_min_depth = 1;
+    o.null_base = 0;
+    const Run run = run_search(boot(), root, 3, o);
+    check_outcome(run.out, root, "a null cut worth a mate");
+    all.add(check_h_nodes(run.nodes, 0, o, "a null cut worth a mate"));
+  }
+  // The node limit cuts a null search short: the mate threat's position with the null move on, under node limits that
+  // stop the search at every stage; every node is held, a node cut short in its null search claims and stores nothing
+  // (check_h_nodes), and the outcome carries a legal turn.
+  std::size_t limits = 0;
+  const std::uint64_t node_limits[] = {40, 80, 160, 320, 640, 1280, 2560};
+  for (const std::uint64_t limit : node_limits) {
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.null_move = true;
+    o.null_min_depth = 1;
+    o.null_base = 0;
+    o.node_limit = limit;
+    const GameState root = null_mate_threat();
+    const Run run = run_search(boot(), root, 5, o);
+    const std::string where = "the mate threat's position, node limit " + std::to_string(limit);
+    check_outcome(run.out, root, where);
+    if (!run.out.turn) t5d_test::record_failure(__FILE__, __LINE__, where + ": no turn");
+    all.add(check_h_nodes(run.nodes, 0, o, where, kNullThreatClaimsFrom, false));
+    ++limits;
+  }
+  drop_qreferences();
+  std::printf("  %zu nodes held, %zu claims and %zu stored claims to the reference, %zu null searches, %zu of them proving a win for the opponent, %zu "
+              "cut short by the node limit (%zu limits), %zu cuts worth a mate score returned as beta; under other rules %llu null searches\n",
+              all.nodes, all.claims, all.stored_claims, all.null_tries, all.null_threats, all.null_cut_short, limits, all.null_mate_cuts,
+              static_cast<unsigned long long>(other_rules_tries));
+  CHECK(all.null_threats > 0);
+  CHECK(all.null_cut_short > 0);
+  CHECK(all.null_mate_cuts > 0);
+  CHECK_EQ(other_rules_tries, std::uint64_t{0});
+}
+
