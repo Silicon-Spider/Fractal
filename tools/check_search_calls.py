@@ -40,7 +40,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # time manager's are pure arithmetic on the limits of a `go`, and are held here with them. 5DUCI's
 # command loop and the program `fractal` drive the engine object, so the search, through text.
 # NM16's self-play tool drives the engine object too, and checks the engine's turns and verdicts
-# through the rules engine (its library, tools/bench/selfplay.*, and its program).
+# through the rules engine (its library, tools/bench/selfplay.*, and its program). NM16's mates in
+# one (fractal-searchcheck --mates) run the search and ask the rules engine whether its mates are so
+# (its library, tools/bench/mates_in_one.*).
 SOURCES = [
     "include/fractal/search.hpp",
     "src/search.cpp",
@@ -57,6 +59,8 @@ SOURCES = [
     "tools/bench/selfplay.cpp",
     "tools/bench/selfplay_run.cpp",
     "tools/bench/fractal_selfplay.cpp",
+    "tools/bench/mates_in_one.hpp",
+    "tools/bench/mates_in_one.cpp",
 ]
 
 FORBIDDEN_NAMES = [

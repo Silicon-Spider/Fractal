@@ -83,6 +83,10 @@
 // (with --fresh on, expected to be 0: the first position where one occurred is printed);
 // the proven mates by kind; and one checksum, FNV-1a over each position's value, bound, proven
 // bit and node count in order, to compare two targets by.
+//
+// --mates start|all is a MODE of its own, NM16's first clause (every mate in one in the start games
+// found at depth one): tools/bench/mates_in_one.hpp defines it and reads its own options
+// (`--mates start --help`); the reading of set `all` is this file's read_corpus.
 
 #include <algorithm>
 #include <charconv>
@@ -113,6 +117,7 @@
 #include "t5d/search.hpp"
 #include "t5d/state.hpp"
 #include "t5d/turngen.hpp"
+#include "mates_in_one.hpp"
 #include "searchcheck_rules.hpp"
 
 namespace {
@@ -148,6 +153,7 @@ struct Settings {
 
 const char* const kUsage =
     "fractal-searchcheck: the search held to the rules engine on every turn start of the records.\n"
+    "  --mates start|all  NM16's mates in one at depth one, a mode with its own options (--mates start --help)\n"
     "  --records DIR   the *.5dpgn records (required)\n"
     "  --depth D       the search's depth in turns (default 2)\n"
     "  --nodes N       the node limit of every search (default 2000)\n"
@@ -671,6 +677,16 @@ void write_json(const std::string& file, const Settings& st, const Corpus& c, co
 }
 
 int run(int argc, char** argv) {
+  // --mates: NM16's mates in one, a mode with its own options (tools/bench/mates_in_one.hpp).
+  for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) != "--mates") continue;
+    return fractal_mates::run_program(std::vector<std::string>(argv + 1, argv + argc), [](const std::string& dir) {
+      Corpus all = read_corpus(dir, 1);
+      std::vector<GameState> states;
+      for (Start& st : all.starts) states.push_back(std::move(st.state));
+      return states;
+    });
+  }
   const SteadyClock::time_point t0 = SteadyClock::now();
   const Settings st = read_settings(argc, argv);
   if (!std::filesystem::is_directory(st.records)) throw std::invalid_argument("--records: not a directory: " + st.records);

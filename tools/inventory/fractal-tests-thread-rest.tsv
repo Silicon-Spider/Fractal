@@ -6,6 +6,7 @@ test_features.cpp	21	0
 test_inline_vector.cpp	0	12
 test_kernels.cpp	13	0
 test_legality.cpp	0	11
+test_mates_in_one.cpp	0	32
 test_net_file.cpp	41	0
 test_notation.cpp	7	0
 test_pool.cpp	0	17
