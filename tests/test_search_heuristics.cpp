@@ -118,10 +118,27 @@
 //    sub-move's rank by its recorded score (history moving after the generator was built moves no rank).
 //  - the closing: the honesty sweep counts every call of the in_check seam against checks_asked, and the depth-three case
 //    also holds the reports' killer hits to the counter.
+//  - the last reviews (three reviews of the whole at 2fe8973): check_h_nodes holds every search of a turn to the depth the
+//    node searches at, less one, but a reduced turn's first (E1's F2); a reduced turn's search again at full depth to the null
+//    window (E2's F4); a reduction wherever late_move_reduction gives one (E2's F5); no quiet turn searched past the cap while
+//    the best is not mated; every turn a generator yielded accounted for - taken, passed over by the cap, skipped by rank, cut
+//    short, the replayed hint's copy (the fourth rolling review's C03 and K04, a pass-over or a rank skip made silently); and
+//    at a rank node every quiet turn of rank_min_moves sub-moves or more taken after rank_after turns weighed and kept, each
+//    weighed sum counted again by brute force with history and killers off (E2's F2). History's model rebuilds the turns it
+//    lowers from the turns the node took, and holds cut-offs by turns of two sub-moves, a sub-move in both the cutting turn
+//    and a lowered one, and a rank skip before a cut-off (E2's F3, E3's F4 and F5); a Search not cleared searches otherwise
+//    with history on, and alike with it off. The reductions' case holds a restored child's cap (E1's F3); the null move's case
+//    a threatened node at its cap (the fourth rolling review's C09); the rank case the rule from its first eligible turn and
+//    generators stopped part-way; the built positions (b), (e), (f), (g) and (i) each its kinds in its own search (E2's F6).
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
-// built positions run whole. Every assertion that a kind was reached holds in every build.
+// built positions run whole. Every assertion that a kind was reached holds in every build. A short list each of
+// whose elements is a sweep (the common brief's rule) keeps its positions and samples its inner sweep through the same
+// helper (kSanitiserLimitStride, the first and the last and any element a kind needs, by its index): the reductions'
+// searches again cut short (stops 1, 7 and 12; and 9 at Focused - Just Pawns' start) and the null move's node limits (40,
+// 1,280 and 2,560). The honesty sweep's floors in a sanitiser build are stated for its sample (kSampleFloors), each half
+// of what the sample held when it was measured.
 
 #include <algorithm>
 #include <array>
@@ -189,6 +206,45 @@ constexpr std::uint64_t kHRefCap = 5000;
 
 // ---- the node checks --------------------------------------------------------------------------------
 
+// A scorer of the test's own that forwards every score the generator asks to the search's scorer (which records it,
+// told to) and records it itself, by board: a rank is then counted here from this record, by brute force.
+class CountingScorer final : public t5d::TurnScorer {
+ public:
+  explicit CountingScorer(const fractal::OptionScorer& inner) : inner_(inner) {}
+  double leave(int timeline) const override {
+    const double s = inner_.leave(timeline);
+    seen_.push_back({timeline, static_cast<std::int64_t>(s)});
+    return s;
+  }
+  double move(const Move& m, int timeline) const override {
+    const double s = inner_.move(m, timeline);
+    seen_.push_back({timeline, static_cast<std::int64_t>(s)});
+    if (timeline == m.from_timeline) own_.push_back({m, static_cast<std::int64_t>(s)});
+    return s;
+  }
+  // The score a move was first given on the board it leaves (the lowest score there is, for a move never asked).
+  std::int64_t recorded_score(const Move& m) const {
+    for (const auto& [x, s] : own_) {
+      if (x == m) return s;
+    }
+    return std::numeric_limits<std::int64_t>::min();
+  }
+  // The options of the board of `timeline` that scored strictly higher than `score`.
+  int above(int timeline, std::int64_t score) const {
+    int n = 0;
+    for (const auto& [t, s] : seen_) {
+      if (t == timeline && s > score) ++n;
+    }
+    return n;
+  }
+  std::size_t asked() const { return seen_.size(); }
+
+ private:
+  const fractal::OptionScorer& inner_;
+  mutable std::vector<std::pair<int, std::int64_t>> seen_;
+  mutable std::vector<std::pair<Move, std::int64_t>> own_;
+};
+
 struct HTally {
   std::size_t nodes = 0;
   std::size_t q_nodes = 0;
@@ -214,6 +270,8 @@ struct HTally {
   std::size_t null_cut_short = 0;      // nodes cut short in their null search
   std::size_t first_turn_cutoffs = 0;  // main-search nodes cut off by the first turn they searched
   std::size_t read_in_check = 0;       // nodes not asked to restore whose step-3 check status was asked and found in check
+  std::size_t rank_recounted = 0;      // turns weighed by rank whose sums were counted again by brute force
+  std::size_t accounted = 0;           // nodes of the main search each of whose generator's turns was accounted for
 
   void add(const HTally& t) {
     nodes += t.nodes;
@@ -240,6 +298,8 @@ struct HTally {
     null_cut_short += t.null_cut_short;
     first_turn_cutoffs += t.first_turn_cutoffs;
     read_in_check += t.read_in_check;
+    rank_recounted += t.rank_recounted;
+    accounted += t.accounted;
   }
 };
 
@@ -318,6 +378,7 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
                      bool q_claims = true) {
   HTally tally;
   QReference& ref = qreference(net, ref_of(o));
+  std::optional<fractal::OrderingValues> ordering;  // the net's, for the rank rule's sums counted again
   for (std::size_t at = 0; at < nodes.size(); ++at) {
     const NodeLog& n = nodes[at];
     const NodeReport& r = n.rep;
@@ -466,14 +527,19 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     // ---- late turns (6.1 step 8): the quiet turns taken, the late-move cap ----
     if (r.q < 0 && r.end != NodeEnd::Refused) {
       if (r.turns.size() != r.searched) fail(std::to_string(r.turns.size()) + " turns reported taken, the node searched " + std::to_string(r.searched));
+      // (The late turns are the replayed hint and the generator's: the detector's witness, a node's one turn when its generator
+      // gave none, is searched after them and is not counted. A search with tiny generator budgets reaches it: the last reviews.)
       std::uint64_t quiet_taken = 0;
-      for (const std::vector<Move>& turn : r.turns) {
-        if (quiet_turn_here(turn)) ++quiet_taken;
+      if (!r.witness) {
+        for (const std::vector<Move>& turn : r.turns) {
+          if (quiet_turn_here(turn)) ++quiet_taken;
+        }
       }
       if (quiet_taken != r.quiet_searched) fail(std::to_string(r.quiet_searched) + " quiet turns counted, " + std::to_string(quiet_taken) + " taken");
       // The cap of the depth the node searches at, held at EVERY node that went past step 4, a cap of 0 included (the
       // reviews of commits 4 and 5 at 142dfb9, finding 2, and of commits 6 to 8, finding 4: a cap read at the depth asked
       // at an IIR node is 0 where the rules give one, or one where they give another); none at a node that stopped before.
+      // (The same under the mate threat, which withholds reductions and rank skips and not the caps: the design's section 4.)
       const std::uint64_t want_cap = past_step_four ? cap_here(o, r.ply, r.pv, r.searched_depth) : 0;
       if (r.cap != want_cap) fail("a late-move cap of " + std::to_string(r.cap) + " where the rules give " + std::to_string(want_cap));
       if (!past_step_four && (r.cap_reached || r.cap_skips != 0 || r.caps_withheld != 0)) fail("a late-move cap at a node that stopped before step 6");
@@ -537,6 +603,110 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       if (skips != r.rank_skips || kept != r.rank_withheld) fail("the turns weighed by rank are not its skips and keepings");
     } else if (r.rank_skips > 0 || r.rank_withheld > 0) {
       fail("a skip or keeping by rank with no turn weighed");
+    }
+    // WHERE THE RANK RULE DID NOT FIRE AS WELL AS WHERE IT DID (the last reviews: E2's F2 and the fourth rolling review's K04).
+    // At a node of the main search past step 4 that is no PV node and not the root, with rank pruning on and turns from its
+    // generator (whose scorer then recorded every option: a generator stopped while it builds its axes asks no score and
+    // yields no turn), every quiet turn of rank_min_moves sub-moves or more that it took from its generator after rank_after
+    // turns is weighed and kept, in the order taken, with the count of turns before it; each turn kept that it did not take is
+    // its last, cut short; the turns weighed and skipped are rank_skipped's, in order. With history and killers off, each
+    // weighed sum is counted again here, by brute force, from a scorer of the node's position (its band apart: a node with a
+    // hint for the band is not counted again) that records what a generator asks at its construction.
+    if (o.rank_pruning && r.q < 0 && r.ply > 0 && !r.pv && past_step_four && r.yielded > 0) {
+      std::size_t from_generator = 0;  // the replayed hint, the node's first turn, is not the generator's
+      if (r.hint == fractal::HintUse::Replayed) from_generator = 1;
+      std::vector<std::size_t> eligible;
+      for (std::size_t t = from_generator; t < r.turns.size(); ++t) {
+        if (t >= static_cast<std::size_t>(o.rank_after) && quiet_turn_here(r.turns[t]) && r.turns[t].size() >= static_cast<std::size_t>(o.rank_min_moves)) {
+          eligible.push_back(t);
+        }
+      }
+      const bool recount = !o.history && !o.killers && r.hint != fractal::HintUse::Band && r.hint != fractal::HintUse::Failed && !r.rank_weighed.empty();
+      std::optional<fractal::OptionScorer> scorer;
+      std::optional<CountingScorer> counting;
+      std::optional<TurnGenerator> generator;
+      if (recount) {
+        if (!ordering) ordering = fractal::ordering_values(net_of(net));
+        scorer.emplace(n.state, *ordering, fractal::ScoreRole::Below);
+        scorer->record_scores();
+        counting.emplace(*scorer);
+        t5d::SearchBudget b = t5d::SearchBudget::nodes(o.generator_nodes + static_cast<std::uint64_t>(t5d::count_moves(n.state)));
+        b.max_stored = o.generator_stored;
+        generator.emplace(n.state, *counting, TurnUnit::Successors, b);
+        if (counting->asked() == 0) fail("a scorer of a node whose generator yielded turns recorded no score");
+      }
+      std::size_t kept_seen = 0;
+      std::size_t skipped_seen = 0;
+      std::uint64_t searched_before = 0;
+      for (const fractal::RankWeighed& w : r.rank_weighed) {
+        if (w.searched < searched_before) fail("the turns weighed by rank out of the order taken");
+        searched_before = w.searched;
+        const std::vector<Move>* turn = nullptr;
+        if (w.skipped) {
+          if (skipped_seen < r.rank_skipped.size()) {
+            turn = &r.rank_skipped[skipped_seen];
+            if (w.moves != turn->size()) fail("a turn skipped by rank whose sub-moves are not the weighed count");
+          }
+          ++skipped_seen;
+        } else {
+          if (kept_seen < eligible.size()) {
+            const std::size_t t = eligible[kept_seen];
+            turn = &r.turns[t];
+            if (w.searched != t || w.moves != r.turns[t].size()) {
+              fail("a turn weighed by rank and kept (" + std::to_string(w.searched) + " turns before it, " + std::to_string(w.moves) + " sub-moves) is not the " +
+                   std::to_string(kept_seen + 1) + "th quiet turn taken after rank_after turns (" + std::to_string(t) + " before it)");
+            }
+          } else if (!(kept_seen == eligible.size() && r.end == NodeEnd::Aborted && !r.research_cut && w.searched == r.searched)) {
+            fail("a turn weighed by rank and kept that the node did not take");
+          }
+          ++kept_seen;
+        }
+        if (recount && turn != nullptr) {
+          std::int64_t sum = 0;
+          for (const Move& m : *turn) sum += counting->above(m.from_timeline, counting->recorded_score(m));
+          ++tally.rank_recounted;
+          if (sum != w.sum) fail("a turn weighed by rank whose ranks sum to " + std::to_string(sum) + ", reported " + std::to_string(w.sum));
+        }
+      }
+      const std::size_t kept_taken = std::min(kept_seen, eligible.size());
+      if (kept_taken < eligible.size()) {
+        fail(std::to_string(eligible.size() - kept_taken) + " quiet turn(s) of " + std::to_string(o.rank_min_moves) +
+             " sub-moves or more taken after rank_after turns that the rank rule did not weigh");
+      }
+    }
+    // EVERY TURN THE GENERATOR YIELDED, ACCOUNTED FOR (the fourth rolling review's K04 and C03: a rank skip or a cap's pass-over
+    // made silently passed every rule): taken, passed over by the cap, skipped by rank, the one cut short in its search, the
+    // replayed hint's copy (once, when the generator was exhausted; at most once otherwise), and with the candidate limit the
+    // one not a candidate it stopped at (with a hint for the band, any number passed over: not held).
+    if (r.q < 0 && past_step_four && r.yielded > 0) {
+      std::uint64_t replayed = 0;
+      if (r.hint == fractal::HintUse::Replayed) replayed = 1;
+      const std::uint64_t taken_from_generator = r.searched >= replayed ? r.searched - replayed : 0;
+      std::uint64_t stop = 0;  // the cap's stop counts among its skips but yields no turn
+      if (r.end == NodeEnd::LateMoveCap) stop = 1;
+      const std::uint64_t passed_over = r.cap_skips >= stop ? r.cap_skips - stop : 0;
+      std::uint64_t cut_in_turn = 0;  // a turn yielded and cut short in its search, not taken
+      if (r.end == NodeEnd::Aborted && !r.research_cut) cut_in_turn = 1;
+      std::uint64_t least = taken_from_generator + passed_over + r.rank_skips + cut_in_turn;
+      std::uint64_t most = least;
+      if (replayed == 1) {
+        if (r.end == NodeEnd::Exhausted) ++least;
+        ++most;
+      }
+      bool held_above = true;
+      if (r.candidate_limited) {
+        if (r.hint == fractal::HintUse::Band || r.hint == fractal::HintUse::Failed) {
+          held_above = false;
+        } else if (r.end == NodeEnd::CandidateLimit) {
+          ++most;
+        }
+      }
+      ++tally.accounted;
+      if (r.yielded < least || (held_above && r.yielded > most)) {
+        fail(std::to_string(r.yielded) + " turns yielded, " + std::to_string(taken_from_generator) + " taken, " + std::to_string(passed_over) +
+             " passed over by the cap, " + std::to_string(r.rank_skips) + " skipped by rank, " + std::to_string(cut_in_turn) + " cut short: " + std::to_string(least) +
+             " to " + (held_above ? std::to_string(most) : std::string("any")) + " accounted for");
+      }
     }
 
     // ---- the depths: searched, of the result, stored ----
@@ -655,6 +825,36 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
             if (e == NodeEnd::Refused || e == NodeEnd::Aborted) fail("a turn whose search was cut short, and a later turn searched after it");
           }
         }
+        // THE DEPTH OF EVERY SEARCH OF A TURN (the last reviews, E1's F2: a turn reduced with no request to restore and no
+        // search again passed every rule): each is asked the depth the node searches at, less one, but a reduced turn's
+        // first search (held below to the depth the rules give); and no search of a turn but its first is asked to restore.
+        for (std::size_t j = k; j <= last; ++j) {
+          if (j == k && first.asked_reduced) continue;
+          const NodeReport& x = nodes[kids[j]].rep;
+          if (x.depth != sd - 1) {
+            fail("a turn searched at depth " + std::to_string(x.depth) + " with no request to restore, the node searching at " + std::to_string(sd));
+          }
+          if (j > k && x.asked_reduced) fail("a turn's search again asked to restore a depth");
+        }
+        // A REDUCTION WHEREVER THE RULES GIVE ONE (the last reviews, E2's F5: held at one node only): a turn taken, quiet, past
+        // the first, not under the guard or the threat, where late_move_reduction gives a depth, was searched reduced.
+        if (turn_index < r.turns.size()) {
+          const bool guard_now = turn_index == 0 || fractal::is_mated_score(best_before);
+          const fractal::LateMoveReduction rules_give =
+              fractal::late_move_reduction(o, r.pv, sd, turn_index, quiet_turn_here(r.turns[turn_index]), guard_now, r.mate_threat);
+          if (rules_give.depth >= 0 && !first.asked_reduced) {
+            fail("a turn the rules reduce to depth " + std::to_string(rules_give.depth) + " (" + std::to_string(turn_index) + " turns before it) not reduced");
+          }
+        }
+        // NONE SEARCHED PAST THE CAP (the fourth rolling review's C03; the last reviews' A8): a quiet turn taken after the cap's
+        // count of quiet turns was reached, with a turn searched before it, only while the best is a mated score (the guard).
+        if (r.cap > 0 && turn_index > 0 && turn_index < r.turns.size() && quiet_turn_here(r.turns[turn_index]) && !fractal::is_mated_score(best_before)) {
+          std::uint64_t quiet_earlier = 0;
+          for (std::uint64_t q = 0; q < turn_index; ++q) {
+            if (quiet_turn_here(r.turns[q])) ++quiet_earlier;
+          }
+          if (quiet_earlier >= r.cap) fail("a quiet turn searched past the late-move cap of " + std::to_string(r.cap) + " with a best that is not mated");
+        }
         // Past the late-move cap, at a node whose generator holds no band hint and whose best is not mated, the generator is
         // pulled on only for a capture with no quiet move on an optional board: no turn that captures and plays a quiet move
         // on an optional board is taken there (the design's section 6; the review of commits 6 to 8, finding 6).
@@ -702,7 +902,15 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
           if (!cut_short && first.result_depth < sd - 1 && -first.result.value > a_then) {
             const bool again = last > k && nodes[kids[k + 1]].rep.depth == sd - 1 && !nodes[kids[k + 1]].rep.asked_reduced;
             if (!again && !(final_turn && r.end == NodeEnd::Aborted)) fail("a reduced turn whose shallower result passed alpha not searched again at full depth");
-            if (again) full = k + 1;
+            if (again) {
+              full = k + 1;
+              // ... with the null window (-a - 1, -a) (the last reviews, E2's F4: a search again with (-beta, -a) passed).
+              const NodeReport& g = nodes[kids[k + 1]].rep;
+              if (g.alpha != -a_then - 1 || g.beta != -a_then) {
+                fail("a reduced turn searched again at full depth with the window (" + std::to_string(g.alpha) + ", " + std::to_string(g.beta) +
+                     "), not (-a - 1, -a) for a " + std::to_string(a_then));
+              }
+            }
           } else if (!cut_short && first.result_depth >= sd - 1) {
             full = k;
           }
@@ -883,6 +1091,21 @@ const std::vector<Pos>& depth_three_sweep_positions() {
   return all;
 }
 
+// The positions of the honesty sweep's row of depth 3 that must search a reduced turn again (lmr_researches): the depth-three
+// list and, last, wide_position(2, 0, 1), where White plays two mandatory boards a turn. In the depth-three list only 10, "an
+// optional board for each side", searches a turn again in that row, at a cost of 396 x 10^9 instructions in Release (8,096
+// under address and undefined behaviour on the scalar path); wide_position(2, 0, 1) does so once at 10 x 10^9 in Release (a
+// probe of 15 December 2026 over h_positions(), five built positions and twelve wide ones: the cheapest of six that did), so
+// that a sanitiser build's sample takes it in 10's place (the last reviews, E2's F1).
+const std::vector<Pos>& depth_three_again_positions() {
+  static const std::vector<Pos> all = [] {
+    std::vector<Pos> out = depth_three_sweep_positions();
+    out.push_back({"wide_position(2, 0, 1)", wide_position(2, 0, 1)});
+    return out;
+  }();
+  return all;
+}
+
 // The positions of the depth-three case: five of history's model's (model_positions() below). Left out:
 // "Small, seed 505, turn 3", whose claims cost the reference about 16 s a search, and "Focused - Just
 // Brawns, seed 511, turn 2", about 2 s, against under 0.4 s for each other; neither has a PV node below
@@ -947,6 +1170,15 @@ std::uint64_t digest(const SearchOutcome& out, bool even) {
   return h;
 }
 
+// THE DEFAULT OF EACH SWITCH as this tree leaves it: every one off (amendment 1, B.1). The piece's tenth commit, which turns
+// all eight on together, changes them here, in this one place: the options case and the tag case read what they expect of
+// SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1).
+const std::map<std::string, bool>& switch_defaults() {
+  static const std::map<std::string, bool> defaults{{"history", false}, {"killers", false}, {"reverse_futility", false}, {"null_move", false},
+                                                    {"iir", false},     {"late_move_caps", false}, {"lmr", false}, {"rank_pruning", false}};
+  return defaults;
+}
+
 }  // namespace
 
 // ==== The options and the tag (the design's sections 7 and 8) =============================================
@@ -964,9 +1196,9 @@ TEST(heuristics_options_every_switch_off_and_every_number_its_default_and_range)
                              {"reverse_futility", &SearchOptions::reverse_futility}, {"null_move", &SearchOptions::null_move},
                              {"iir", &SearchOptions::iir},               {"late_move_caps", &SearchOptions::late_move_caps},
                              {"lmr", &SearchOptions::lmr},               {"rank_pruning", &SearchOptions::rank_pruning}};
-  // The defaults of the switches as this commit leaves them: every one off (the last commit turns them on).
-  const std::map<std::string, bool> default_on{{"history", false}, {"killers", false}, {"reverse_futility", false}, {"null_move", false},
-                                               {"iir", false},     {"late_move_caps", false}, {"lmr", false}, {"rank_pruning", false}};
+  // The defaults of the switches as this tree leaves them (switch_defaults(): every one off until the tenth commit).
+  const std::map<std::string, bool>& default_on = switch_defaults();
+  CHECK_EQ(default_on.size(), std::size(switches));
   for (const Switch& s : switches) {
     CHECK_EQ(d.*s.field, default_on.at(s.name));
     if (p.*s.field) t5d_test::record_failure(__FILE__, __LINE__, std::string("plain() has ") + s.name + " on");
@@ -1047,8 +1279,13 @@ TEST(heuristics_options_every_switch_off_and_every_number_its_default_and_range)
   negative.table_entries = 0;
   negative.rfp_margin = -1;
   CHECK_THROWS_AS(Search(net1(), negative), std::invalid_argument);
-  std::printf("  %zu switches off by default and in plain(); %zu numbers at their defaults; %zu ends accepted, %zu values past them refused\n",
-              std::size(switches), std::size(numbers), accepted, refused);
+  std::size_t on_by_default = 0;
+  for (const auto& [name, on] : default_on) {
+    if (on) ++on_by_default;
+  }
+  std::printf("  %zu switches at their defaults (%zu of them on) and off in plain(); %zu numbers at their defaults; %zu ends accepted, %zu values "
+              "past them refused\n",
+              std::size(switches), on_by_default, std::size(numbers), accepted, refused);
   CHECK_EQ(accepted, std::size_t{48});
   CHECK_EQ(refused, std::size_t{48});
 }
@@ -1178,11 +1415,17 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
   CHECK_EQ(bind_refused, fields.size());
   CHECK_EQ(fields.size(), changes.size());
   CHECK(table->tag() == std::optional<TableTag>(bound));
-  // The defaults, read back from the tag.
+  // The defaults, read back from the tag: each switch as switch_defaults() has it (every one off until the tenth commit).
   const TableTag::HeuristicsTag& defaults = bound.heuristics;
-  // The defaults as this commit leaves them: every switch off.
-  CHECK(!defaults.history && !defaults.killers && !defaults.reverse_futility && !defaults.null_move && !defaults.iir && !defaults.late_move_caps &&
-        !defaults.lmr && !defaults.rank_pruning);
+  const std::map<std::string, bool>& want = switch_defaults();
+  CHECK_EQ(defaults.history, want.at("history"));
+  CHECK_EQ(defaults.killers, want.at("killers"));
+  CHECK_EQ(defaults.reverse_futility, want.at("reverse_futility"));
+  CHECK_EQ(defaults.null_move, want.at("null_move"));
+  CHECK_EQ(defaults.iir, want.at("iir"));
+  CHECK_EQ(defaults.late_move_caps, want.at("late_move_caps"));
+  CHECK_EQ(defaults.lmr, want.at("lmr"));
+  CHECK_EQ(defaults.rank_pruning, want.at("rank_pruning"));
   CHECK_EQ(defaults.history_max, 16384);
   CHECK_EQ(defaults.rfp_margin, 120);
   CHECK(defaults.late_move_cap == (std::array<std::int32_t, 4>{20, 32, 44, 56}));
@@ -1518,6 +1761,48 @@ constexpr std::size_t kCapsFloors[] = {1000, 80, 600, 700};
 constexpr std::size_t kNullFloors[] = {1000, 80, 2000, 2000};
 constexpr std::size_t kAllEightFloors[] = {900, 1000};
 
+// THE FLOORS OF A SANITISER BUILD'S SAMPLE (the last reviews, E2's F7: a tenth of the Release floor is a number computed, not one
+// measured; the common brief's section 5: "only floors on the sample's size are restated with a stated number for the sample").
+// For each row of the default case, the claims and the claims of the main search its sample holds in a sanitiser build were
+// counted on 15 December 2026 on both kernel paths (the same counts on each, given beside each row), and each floor is half of
+// its count. A row of the default case with no floor here fails in every build.
+struct SampleFloor {
+  const char* row;
+  std::size_t claims;
+  std::size_t main_claims;
+};
+constexpr SampleFloor kSampleFloors[] = {
+    {"every switch off, quiescence 2", 170, 4},  // the sample held 340 and 8
+    {"every switch off, quiescence 0, limit off", 155, 158},  // the sample held 310 and 316
+    {"history on alone, quiescence 2", 550, 48},  // the sample held 1100 and 96
+    {"history on alone, history_max 1, quiescence 0, limit off", 470, 536},  // the sample held 941 and 1072
+    {"killers on alone, killer_moves 1, quiescence 2", 550, 48},  // the sample held 1100 and 96
+    {"history and killers, killer_moves 8, history_max 1, quiescence 0, limit off", 470, 536},  // the sample held 941 and 1072
+    {"reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 2", 520, 32},  // the sample held 1040 and 64
+    {"reverse futility on alone, rfp_depth kMaxPly, rfp_margin 0, quiescence 0, limit off", 470, 534},  // the sample held 941 and 1068
+    {"reverse futility on alone, its defaults, quiescence 2", 526, 38},  // the sample held 1052 and 76
+    {"internal iterative reduction on alone, iir_min_depth 2, deepening off, quiescence 2", 203, 38},  // the sample held 407 and 76
+    {"internal iterative reduction on alone, iir_min_depth 2, deepening off, quiescence 0, limit off", 507, 552},  // the sample held 1014 and 1104
+    {"late-move caps on alone, every cap 1, quiescence 2", 493, 48},  // the sample held 987 and 96
+    {"late-move caps on alone, every cap 1, quiescence 0, limit off", 337, 399},  // the sample held 674 and 799
+    {"late-move reductions on alone, the numbers far from their defaults, r 1, quiescence 2", 1711, 317},  // the sample held 3422 and 635
+    {"late-move reductions on alone, the numbers far from their defaults, r 8, quiescence 0", 344, 393},  // the sample held 689 and 786
+    {"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 2, limit off", 680, 59},  // the sample held 1360 and 118
+    {"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 0, limit off", 446, 511},  // the sample held 892 and 1022
+    {"the null move on alone, null_min_depth 1, null_base 0, quiescence 2", 529, 32},  // the sample held 1059 and 64
+    {"the null move on alone, null_min_depth 1, null_base 8, quiescence 0, limit off", 1023, 1127},  // the sample held 2046 and 2255
+    {"every switch on, the numbers far from their defaults, quiescence 2", 460, 31},  // the sample held 920 and 62
+    {"every switch on, the numbers far from their defaults, deepening off, quiescence 2", 150, 25},  // the sample held 301 and 50
+    {"all eight on, the numbers far from their defaults (all_eight_far), quiescence 0, limit off", 360, 396},  // the sample held 720 and 793
+};
+
+const SampleFloor* sample_floor_of(const char* row) {
+  for (const SampleFloor& f : kSampleFloors) {
+    if (std::string(f.row) == row) return &f;
+  }
+  return nullptr;
+}
+
 // The in_check seam, counted (the closing: C17, a verdict's call of in_check not counted, was caught by a recorded digest
 // alone): every call the search makes through the seam, which checks_asked must count.
 std::uint64_t g_in_check_calls = 0;
@@ -1751,18 +2036,20 @@ void honesty_sweep(bool long_case) {
   const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {10, 11}, kSanitiserNe4Stride);
   const std::vector<Pos> three =
       long_case ? depth_three_sweep_positions() : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three", {1}, kSanitiserNe4Stride);
-  // The late-move reductions' rows search a reduced turn again (lmr_researches) at one position of the depth-three list
-  // only, 10, "an optional board for each side", which a sanitiser build's sample adds by name for those rows (its other
-  // depth-three rows leave it out: the null move's row under quiescence 0 searches 192,786 nodes there). Found by the
-  // last builder's run under the sanitisers, which failed "lmr_researches never fired" and the r 8 row's floors.
-  const std::vector<Pos> three_lmr = long_case ? depth_three_sweep_positions()
-                                               : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three, the reductions' rows", {1, 10},
-                                                         kSanitiserNe4Stride);
+  // The late-move reductions' row that must search a reduced turn again (lmr_researches) takes depth_three_again_positions(),
+  // whose last, 12, wide_position(2, 0, 1), a sanitiser build's sample takes by its index for that kind, in place of 10, "an
+  // optional board for each side", which the earlier builder 5's sample took (found by its run under the sanitisers, which failed
+  // "lmr_researches never fired"; of the depth-three list only 10 searches a turn again there, and it was the dearest position of
+  // the sample). The r 8 row, which needs no search again, takes the depth-three sample (its reductions are reached at 3, 6 and
+  // 9), as 10 was added to it for its floors alone, now stated for its sample (kSampleFloors).
+  const std::vector<Pos> three_lmr = long_case ? depth_three_again_positions()
+                                               : sampled(depth_three_again_positions(), "the honesty sweep at depth three, the row that searches again",
+                                                         {1, 12}, kSanitiserNe4Stride);
   for (const SweepConfig& c : sweep_configs()) {
     if (c.long_only && !long_case) continue;
     const int deepest = long_case ? std::max(2, c.depth) : c.depth;
-    const bool lmr_row = std::string(c.name).rfind("late-move reductions on alone", 0) == 0;
-    const std::vector<Pos>& sample = deepest >= 3 ? (lmr_row ? three_lmr : three) : deepest >= 2 ? deep : shallow;
+    const bool searches_again = std::any_of(c.fired.begin(), c.fired.end(), [](const auto& f) { return std::string(f.first) == "lmr_researches"; });
+    const std::vector<Pos>& sample = deepest >= 3 ? (searches_again ? three_lmr : three) : deepest >= 2 ? deep : shallow;
     HTally all;
     fractal::SearchCounters summed;
     std::vector<std::uint64_t> fired(c.fired.size(), 0);
@@ -1798,11 +2085,16 @@ void honesty_sweep(bool long_case) {
     for (std::size_t k = 0; k < c.fired.size(); ++k) {
       if (fired[k] == 0) t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": " + c.fired[k].first + " never fired");
     }
-    // The floors are of every position; a sanitiser build's sample holds a tenth of them.
-    if (all.claims < (long_case ? c.least_claims : floor_of(c.least_claims, c.least_claims / 10))) {
+    // The floors: of every position where every position is taken; a sanitiser build's sample holds its own, stated for it.
+    const SampleFloor* stated = sample_floor_of(c.name);
+    if (!long_case && stated == nullptr) t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": no floor stated for a sanitiser build's sample");
+    const std::size_t least_claims = long_case || stated == nullptr ? c.least_claims : floor_of(c.least_claims, stated->claims);
+    const std::size_t least_main = long_case || stated == nullptr ? c.least_main_claims : floor_of(c.least_main_claims, stated->main_claims);
+    std::printf("    floors held: %zu claims, %zu of the main search\n", least_claims, least_main);
+    if (all.claims < least_claims) {
       t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": too few claims held (" + std::to_string(all.claims) + ")");
     }
-    if (all.main_claims < (long_case ? c.least_main_claims : floor_of(c.least_main_claims, c.least_main_claims / 10))) {
+    if (all.main_claims < least_main) {
       t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": too few claims of the main search held (" + std::to_string(all.main_claims) + ")");
     }
     CHECK(all.root_claims > 0);
@@ -2007,9 +2299,42 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
       }
     }
   }
-  std::printf("  %zu searches from a cleared Search, each equal to a new Search's (%llu nodes), outcome, every counter and the table's contents\n",
-              compared, static_cast<unsigned long long>(nodes));
+  // THE SEARCH READS HISTORY (the last reviews, E2's F3: history never read, its updates kept, was caught by a digest alone):
+  // with no table, at depth 3, a Search with history on alone that has run the other positions and was NOT cleared searches a
+  // position otherwise than a new Search does (same(): the outcome and every counter, digest_all's and more) at one position at
+  // least (at depth 2 none differs); with history off the same Search, not cleared, searches as a new one does at every position
+  // (killers are cleared at each run).
+  std::size_t history_read = 0;
+  std::size_t history_off_same = 0;
+  for (const bool history : {true, false}) {
+    for (const Pos& p : cases) {
+      SearchOptions o = h_options(2, true);
+      o.table_entries = 0;
+      o.set_heuristics(false);
+      o.history = history;
+      Search fresh(net1(), o);
+      const SearchOutcome a = fresh.run(p.state, 3);
+      Search used(net1(), o);
+      for (const Pos& other : cases) {
+        if (other.name != p.name) (void)used.run(other.state, 3);
+      }
+      const SearchOutcome b = used.run(p.state, 3);
+      if (history && !same(a, b)) ++history_read;
+      if (!history) {
+        if (same(a, b)) {
+          ++history_off_same;
+        } else {
+          t5d_test::record_failure(__FILE__, __LINE__, p.name + ": history off, a Search not cleared searches otherwise than a new one");
+        }
+      }
+    }
+  }
+  std::printf("  %zu searches from a cleared Search, each equal to a new Search's (%llu nodes), outcome, every counter and the table's contents; "
+              "not cleared, no table: history on, %zu of %zu positions searched otherwise than by a new Search; history off, %zu of %zu the same\n",
+              compared, static_cast<unsigned long long>(nodes), history_read, cases.size(), history_off_same, cases.size());
   CHECK_EQ(compared, cases.size() * 6);
+  CHECK(history_read > 0);
+  CHECK_EQ(history_off_same, cases.size());
 }
 
 // ==== Killers and history: the quiet rank (the design's section 3) ============================================
@@ -2410,7 +2735,10 @@ TEST(heuristics_quiet_ranks_every_option_in_its_band_sums_read_back_and_turns_in
 
 namespace {
 
-// The positions searched to depth 3 for history's model: small enough at depth 3, with quiet cut-offs.
+// The positions searched to depth 3 for history's model: small enough at depth 3, with quiet cut-offs; the last,
+// wide_position(2, 0, 5), where White plays two mandatory boards a turn, gives cut-offs by quiet turns of two sub-moves, and
+// cut-offs by a turn that shares a sub-move with a quiet turn searched before it (the last reviews, E2's F3 and E3's F4: no
+// other position of the model gives either; a probe of 15 December 2026: 63 and 33 at history_max 16,384, 62 and 27 at 1).
 std::vector<Pos> model_positions() {
   std::vector<Pos> out;
   for (const char* name : {"Very Small, start", "Small, start", "Focused - Just Pawns, start", "Very Small, seed 501, turn 4", "Small, seed 505, turn 3",
@@ -2419,6 +2747,7 @@ std::vector<Pos> model_positions() {
       if (p.name == name) out.push_back(p);
     }
   }
+  out.push_back({"wide_position(2, 0, 5)", wide_position(2, 0, 5)});
   return out;
 }
 
@@ -2428,14 +2757,20 @@ struct ModelTally {
   std::size_t updates = 0;   // nodes whose generated quiet turn reached beta
   std::size_t maluses = 0;   // quiet turns lowered before it
   std::size_t hints_lowered = 0;  // ... of them a replayed hint, the node's first turn
+  std::size_t multi = 0;     // cut-offs by a quiet turn of two or more sub-moves (the last reviews, E2's F3)
+  std::size_t shared = 0;    // cut-offs by a turn that shares a sub-move with a quiet turn lowered before it (E3's F4)
+  std::size_t rank_then_cut = 0;  // cut-offs at a node that skipped a turn by rank before them (E3's F5)
   std::size_t compared = 0;  // the search's table held equal to the model's
   std::size_t mismatched = 0;
 };
 
 // A hook that keeps its own HISTORY by the design's rule, from the reports alone (each node's quiet
-// cut-off, the quiet turns before it, the depth it searched at), and holds the search's table equal to it
+// cut-off, the depth it searched at, and the turns it took), and holds the search's table equal to it
 // at every node: so that history is updated where a generated quiet turn reaches beta at a node of the
-// main search, by the cut-off's sub-moves up and every earlier quiet turn's down, and nowhere else.
+// main search, by the cut-off's sub-moves up and then every earlier quiet turn's down, and nowhere else.
+// The turns lowered are the model's own, rebuilt from the turns the node took before the cut-off (NodeReport::turns,
+// whose last is the cutting turn), not read from the search's report of them (the last reviews, E3's F5: a turn skipped
+// by rank and lowered went unseen); the search's report of them is held equal to them.
 std::function<void(const NodeReport&)> history_model_hook(const Search*& self, HistoryTable& model, int most, ModelTally& tally,
                                                           const std::string& where) {
   return [&self, &model, most, &tally, where](const NodeReport& r) {
@@ -2450,16 +2785,28 @@ std::function<void(const NodeReport&)> history_model_hook(const Search*& self, H
       if (r.searched_depth < 1) fail("history updated at depth 0");
       const int b = static_cast<int>(std::min<std::int64_t>(std::int64_t{r.searched_depth} * r.searched_depth, most));
       const Colour mover = r.state->to_move();
+      if (r.turns.empty() || r.turns.back() != r.quiet_cut) fail("a quiet cut-off that is not the last turn the node took");
+      std::vector<std::vector<Move>> lowered;
+      for (std::size_t k = 0; k + 1 < r.turns.size(); ++k) {
+        if (quiet_moves(r.turns[k])) lowered.push_back(r.turns[k]);
+      }
+      if (lowered != r.quiet_before) fail("the quiet turns the search lowered are not the quiet turns the node took before its cut-off");
+      // The bonus first, then the malus (a sub-move of both ends as the malus leaves it).
       for (const Move& m : r.quiet_cut) model.update(mover, m, b, most);
-      for (const std::vector<Move>& t : r.quiet_before) {
-        if (!quiet_moves(t)) fail("history's malus to a turn that captures or promotes");
-        for (const Move& m : t) model.update(mover, m, -b, most);
+      bool shares = false;
+      for (const std::vector<Move>& t : lowered) {
+        for (const Move& m : t) {
+          model.update(mover, m, -b, most);
+          if (std::find(r.quiet_cut.begin(), r.quiet_cut.end(), m) != r.quiet_cut.end()) shares = true;
+        }
         ++tally.maluses;
       }
-      if (r.quiet_before.size() + 1 > r.searched) fail("more quiet turns lowered than searched before the cut-off");
+      if (shares) ++tally.shared;
+      if (r.quiet_cut.size() >= 2) ++tally.multi;
+      if (r.rank_skips > 0) ++tally.rank_then_cut;
       // A replayed hint is the node's first turn searched: when it is quiet, the first lowered.
       if (r.hint == fractal::HintUse::Replayed && quiet_moves(r.hint_moves)) {
-        if (r.quiet_before.empty() || r.quiet_before.front() != r.hint_moves) fail("a quiet replayed hint not lowered before a quiet cut-off");
+        if (lowered.empty() || lowered.front() != r.hint_moves) fail("a quiet replayed hint not lowered before a quiet cut-off");
         else ++tally.hints_lowered;
       }
       ++tally.updates;
@@ -2501,12 +2848,17 @@ TEST(heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowher
       const auto nonzero = static_cast<std::size_t>(
           std::count_if(search.history().cells().begin(), search.history().cells().end(), [](std::int16_t x) { return x != 0; }));
       nonzero_most = std::max(nonzero_most, nonzero);
-      std::printf("  %s: %zu nodes, %zu quiet cut-offs updated history, %zu quiet turns lowered before them (%zu replayed hints), the table "
-                  "held to the model at every node; %zu cells not 0 after %zu runs\n",
-                  where.c_str(), tally.nodes, tally.updates, tally.maluses, tally.hints_lowered, nonzero, model_positions().size());
+      std::printf("  %s: %zu nodes, %zu quiet cut-offs updated history (%zu by a turn of two or more sub-moves, %zu sharing a sub-move with a "
+                  "turn lowered), %zu quiet turns lowered before them (%zu replayed hints), the table held to the model at every node; %zu cells not "
+                  "0 after %zu runs\n",
+                  where.c_str(), tally.nodes, tally.updates, tally.multi, tally.shared, tally.maluses, tally.hints_lowered, nonzero, model_positions().size());
       if (entries > 0) CHECK(tally.hints_lowered > 0);
       CHECK(tally.updates > 0);
       CHECK(tally.maluses > 0);
+      // History's update of every sub-move of a cutting turn of two or more, and the bonus before the malus where a sub-move is in
+      // both (at history_max 1 the order decides the cell: -1 one way, +1 the other).
+      CHECK(tally.multi > 0);
+      if (most == 1) CHECK(tally.shared > 0);
       CHECK(nonzero > 0);
       CHECK_EQ(tally.mismatched, std::size_t{0});
       // clear() empties it, with a table and without.
@@ -2516,6 +2868,30 @@ TEST(heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowher
       all.hints_lowered += tally.hints_lowered;
       all.maluses += tally.maluses;
     }
+  }
+  // WITH RANK PRUNING ON (the last reviews, E3's F5: the malus given to a turn rank pruning skipped went unseen while the model
+  // read the search's own list of the turns lowered): history on, board-rank pruning far from its defaults (rank_after 0,
+  // rank_base 0), wide_position(2, 0, 5) at depth 3, quiescence 2; the model lowers the turns the node took, and a node that
+  // skipped a turn by rank before a quiet cut-off is required.
+  {
+    SearchOptions o = with_history(2, true, true);
+    o.rank_pruning = true;
+    o.rank_after = 0;
+    o.rank_base = 0;
+    HistoryTable model;
+    const Search* self = nullptr;
+    ModelTally tally;
+    const std::string where = "board-rank pruning on, rank_after 0, rank_base 0, wide_position(2, 0, 5)";
+    SearchSeams seams;
+    seams.on_node = history_model_hook(self, model, o.history_max, tally, where);
+    Search search(net1(), o, seams);
+    self = &search;
+    (void)search.run(wide_position(2, 0, 5), 3);
+    std::printf("  %s: %zu nodes, %zu quiet cut-offs updated history, %zu of them at a node that skipped a turn by rank before them, the table "
+                "held to the model at every node\n",
+                where.c_str(), tally.nodes, tally.updates, tally.rank_then_cut);
+    CHECK(tally.rank_then_cut > 0);
+    CHECK_EQ(tally.mismatched, std::size_t{0});
   }
   // At an IIR node history's b reads the depth the node SEARCHES at, d - 1 (the design's section 5; the review of
   // commits 4 and 5, finding 2): internal iterative reduction on with iir_min_depth 2 and deepening off, so that
@@ -2951,6 +3327,24 @@ TEST(heuristics_killers_the_last_two_distinct_quiet_turns_each_its_first_killer_
 
 namespace {
 
+// Every option a generator of `s` asks its scorer to score on the board the move leaves (the generator lists its moves itself:
+// a jump's J6 twin among them, which generate_moves' list does not hold).
+class OptionRecorder final : public t5d::TurnScorer {
+ public:
+  double leave(int) const override { return 0; }
+  double move(const Move& m, int timeline) const override {
+    if (timeline == m.from_timeline) moves.push_back(m);
+    return 0;
+  }
+  mutable std::vector<Move> moves;
+};
+
+std::vector<Move> scored_options(const GameState& s) {
+  const OptionRecorder recorder;
+  const TurnGenerator gen(s, recorder, TurnUnit::Successors);
+  return recorder.moves;
+}
+
 // What the killers' hook saw.
 struct KillerTally {
   std::size_t nodes = 0;
@@ -2981,6 +3375,13 @@ std::function<void(const NodeReport&)> killer_model_hook(const Search*& self, st
       bool can = false;
       for (const Move& m : quiet_options(*r.state)) can = can || seen.rank_of(m) > 0;
       if (can) ++tally.could_hit;
+      // (The options a node's scorer scores are its generator's: a hit on none of generate_moves' quiet moves is held against
+      // the generator's own options; wide_position(2, 0, 5), added to model_positions() by the last reviews, reached one.)
+      if (r.killer_hits > 0 && !can) {
+        for (const Move& m : scored_options(*r.state)) {
+          if (!m.capture() && !m.promotes()) can = can || seen.rank_of(m) > 0;
+        }
+      }
       if (r.killer_hits > 0 && !can) fail("a killer sub-move scored that its ply's killers do not hold");
     } else if (r.killer_hits > 0) {
       fail("a killer sub-move scored at a ply with no killer");
@@ -3763,20 +4164,23 @@ TEST(heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_ret
   // The last two search with deepening on and hint_replay off, so that a node below the root whose entry
   // holds a turn from the iteration before gives it to the band: such a node has a hint and must not reduce
   // (check_h_nodes); in both every node at ply 1 has one, and none reduces.
+  // `half`: the case's own search must return a proven half (each that reduces must type a proof away: the last reviews, E2's F6;
+  // as the probe of 15 December 2026 found them).
   struct Case {
     Pos pos;
     int turns;
     int depth;
     int least;
     bool band;
+    bool half;
   };
-  const std::vector<Case> cases = {{{"mate in one", mate_in_one()}, 2, 3, 2, false},
-                                   {{"mate in one", mate_in_one()}, 0, 3, 2, false},
-                                   {{"Very Small, start", start_of("Very Small")}, 2, 3, 2, false},
-                                   {{"tempting: mated candidates", tempting_mated_candidates()}, 0, 3, 2, false},
-                                   {{"mate in one, the default iir_min_depth", mate_in_one()}, 2, 5, 4, false},
-                                   {{"Very Small, start, hints to the band", start_of("Very Small")}, 2, 3, 2, true},
-                                   {{"tempting: mated candidates, hints to the band", tempting_mated_candidates()}, 0, 3, 2, true}};
+  const std::vector<Case> cases = {{{"mate in one", mate_in_one()}, 2, 3, 2, false, true},
+                                   {{"mate in one", mate_in_one()}, 0, 3, 2, false, true},
+                                   {{"Very Small, start", start_of("Very Small")}, 2, 3, 2, false, false},
+                                   {{"tempting: mated candidates", tempting_mated_candidates()}, 0, 3, 2, false, false},
+                                   {{"mate in one, the default iir_min_depth", mate_in_one()}, 2, 5, 4, false, true},
+                                   {{"Very Small, start, hints to the band", start_of("Very Small")}, 2, 3, 2, true, false},
+                                   {{"tempting: mated candidates, hints to the band", tempting_mated_candidates()}, 0, 3, 2, true, false}};
   HTally all;
   IirKinds kinds;
   std::size_t at_default = 0;
@@ -3794,7 +4198,11 @@ TEST(heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_ret
     check_outcome(run.out, c.pos.state, where);
     all.add(check_h_nodes(run.nodes, 1, o, where));
     const IirKinds k = iir_kinds(run.nodes, where);
+    std::printf("  %s: %zu IIR nodes, %zu stored (%zu proven), %zu proofs typed away, %zu proven halves kept\n", where.c_str(), k.nodes, k.stored,
+                k.proven_stored, k.typed_away, k.half_kept);
     if (k.nodes == 0 && !c.band) t5d_test::record_failure(__FILE__, __LINE__, where + ": no node reduced itself");
+    if (!c.band && k.typed_away == 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": no proof typed away in its own search (i)");
+    if (c.half && k.half_kept == 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": no proven half kept in its own search (i)");
     if (c.least == 4) at_default += k.nodes;
     for (const NodeLog& n : run.nodes) {
       if (n.rep.q < 0 && n.rep.ply > 0 && n.rep.hint == fractal::HintUse::Band && n.rep.result_depth >= c.least) ++band_hinted;
@@ -4165,7 +4573,18 @@ TEST(heuristics_late_move_caps_the_guard_the_defaults_a_band_and_no_candidate_li
       const std::string where = p.name + ", every cap 1, quiescence " + std::to_string(turns);
       check_outcome(run.out, p.state, where);
       all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom));
-      add(guard, cap_kinds(run.nodes, where));
+      const CapKinds own = cap_kinds(run.nodes, where);
+      std::printf("  %s: %zu capped (%zu at depth 1, %zu at depth 2), the guard withheld the cap at %zu, %zu proved their loss\n", where.c_str(), own.reached,
+                  own.by_depth[1], own.by_depth[2], own.withheld, own.loss_kept);
+      // Each run's own kinds (the last reviews, E2's F6): caps reached at depth 1 in every run, and at depth 2 on the mate in one
+      // beside optional boards, where under quiescence 2 the guard withheld the cap and the node proved its loss (the design's (b)).
+      const bool beside = p.name == "a mate in one beside optional boards";
+      if (own.by_depth[1] == 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": no cap reached at depth 1 in its own search");
+      if (beside && own.by_depth[2] == 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": no cap reached at depth 2 in its own search");
+      if (beside && turns == 2 && (own.withheld == 0 || own.loss_kept == 0)) {
+        t5d_test::record_failure(__FILE__, __LINE__, where + ": the guard withheld no cap, or no node proved its loss, in its own search (b)");
+      }
+      add(guard, own);
       ++searches;
     }
   }
@@ -4218,7 +4637,25 @@ TEST(heuristics_late_move_caps_the_guard_the_defaults_a_band_and_no_candidate_li
     const std::string where = p.name + ", every cap 1, the candidate limit off, " + (replay ? "hints replayed" : "hints to the band");
     check_outcome(run.out, p.state, where);
     all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom));
-    add(band, cap_kinds(run.nodes, where));
+    const CapKinds own = cap_kinds(run.nodes, where);
+    std::printf("  %s: %zu capped, %zu with a band hint, %zu passed a turn over, %zu stopped, %zu with no limit, %zu searched a capture past the cap with "
+                "no band hint\n",
+                where.c_str(), own.reached, own.band, own.passed_over, own.stops, own.limit_off, own.captures_unhinted);
+    // Each run's own kinds (the last reviews, E2's F6), as the probe of 15 December 2026 found them: every run stops at its cap with
+    // no candidate limit; with hints to the band, caps reached with a band hint, and on tempting: no candidate quiet turns passed over
+    // with one in play; with hints replayed, a capture searched past the cap with no band hint, and on tempting: mated candidates a
+    // quiet turn passed over.
+    const bool no_candidate = p.name == "tempting: no candidate";
+    const auto need = [&where](std::size_t count, const char* what) {
+      if (count == 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": no " + what + " in its own search");
+    };
+    need(own.stops, "stop at the cap");
+    need(own.limit_off, "cap reached with no candidate limit");
+    if (!replay) need(own.band, "cap reached with a hint for the band");
+    if (!replay && no_candidate) need(own.passed_over, "quiet turn passed over with a hint for the band in play");
+    if (replay) need(own.captures_unhinted, "capture searched past the cap with no band hint");
+    if (replay && !no_candidate) need(own.passed_over, "quiet turn passed over");
+    add(band, own);
     ++searches;
    }
   }
@@ -4487,7 +4924,15 @@ struct LmrRun {
   int depth;
   int turns;
   bool defaults;
+  unsigned kinds;  // what this run must reach in its own search (the last reviews, E2's F6): the kinds below
 };
+
+// The kinds of lmr_kinds() a run of lmr_runs() requires of its own search.
+constexpr unsigned kLmrRestored = 1;   // (e) a reduced child in check, restored
+constexpr unsigned kLmrAgain = 2;      // (f) a reduced turn searched again at full depth
+constexpr unsigned kLmrWinHalf = 4;    // (g) a reduced child's proven win taken as its LOWER half
+constexpr unsigned kLmrTyped = 8;      // results typed by as_shallower
+constexpr unsigned kLmrReduced = 16;   // turns reduced
 
 // THE DESIGN'S (g), a reduced turn whose child proves a win at the reduced depth (the review of commits 6 to 8, finding 1),
 // found by a probe of 1,930 random boards on 14 December 2026: one board, White to move at half-turn 2, the first board of
@@ -4507,7 +4952,27 @@ std::vector<LmrRun> lmr_runs() {
   const Pos m1o{"a mate in one beside optional boards", mate_in_one_beside_optional_boards()};
   const Pos tm{"tempting: mated candidates", tempting_mated_candidates()};
   const Pos jp{"Focused - Just Pawns, start", start_of("Focused - Just Pawns")};
-  return {{m1, 3, 2, false}, {m1, 3, 0, false}, {m1o, 3, 2, false}, {m1o, 3, 0, false}, {tm, 4, 2, false}, {jp, 4, 2, false}, {jp, 4, 2, true}, {rw, 3, 2, false}};
+  // (The kinds each run reached when it was chosen, every one required of it: the probe of 15 December 2026 on 2fe8973.)
+  return {{m1, 3, 2, false, kLmrRestored | kLmrTyped | kLmrReduced},
+          {m1, 3, 0, false, kLmrRestored | kLmrTyped | kLmrReduced},
+          {m1o, 3, 2, false, kLmrRestored | kLmrTyped | kLmrReduced},
+          {m1o, 3, 0, false, kLmrRestored | kLmrAgain | kLmrTyped | kLmrReduced},
+          {tm, 4, 2, false, kLmrAgain | kLmrReduced},
+          {jp, 4, 2, false, kLmrRestored | kLmrAgain | kLmrTyped | kLmrReduced},
+          {jp, 4, 2, true, kLmrTyped | kLmrReduced},
+          {rw, 3, 2, false, kLmrWinHalf | kLmrTyped | kLmrReduced}};
+}
+
+// Whether `k`, one run's kinds, holds every kind `want` names; the missing ones recorded as failures of `where`.
+void require_lmr_kinds(const LmrKinds& k, unsigned want, const std::string& where) {
+  const auto need = [&](unsigned bit, std::size_t count, const char* what) {
+    if ((want & bit) != 0 && count == 0) t5d_test::record_failure(__FILE__, __LINE__, where + ": no " + what + " in its own search");
+  };
+  need(kLmrRestored, k.restored, "reduced child restored in check (e)");
+  need(kLmrAgain, k.again, "reduced turn searched again at full depth (f)");
+  need(kLmrWinHalf, k.win_half, "reduced child's proven win taken as its LOWER half (g)");
+  need(kLmrTyped, k.typed, "result typed by as_shallower");
+  need(kLmrReduced, k.reduced, "turn reduced");
 }
 
 }  // namespace
@@ -4553,9 +5018,30 @@ TEST(heuristics_late_move_reductions_restored_searched_again_typed_and_cut_short
     const std::string where = c.pos.name + ", depth " + std::to_string(c.depth) + ", quiescence " + std::to_string(c.turns) + (c.defaults ? ", the defaults" : ", lmr_after 1");
     check_outcome(run.out, c.pos.state, where);
     all.add(check_h_nodes(run.nodes, 1, o, where, c.depth - 1, c.depth <= 3));
-    add_kinds(c.defaults ? defaults : far, lmr_kinds(run.nodes));
+    const LmrKinds own = lmr_kinds(run.nodes);
+    require_lmr_kinds(own, c.kinds, where);
+    add_kinds(c.defaults ? defaults : far, own);
     for (const NodeLog& n : run.nodes) {
       if (n.rep.asked_reduced && !n.rep.restored && n.rep.result_depth < n.rep.restore_depth && fractal::proves_loss(n.rep.result)) ++loss_half;
+    }
+    ++searches;
+  }
+  // THE CAP OF A RESTORED CHILD (the last reviews, E1's F3 and its E17: a restored child's cap read at its reduced depth passed
+  // every case): the runs of lmr_runs() of depth 3 again with the late-move caps on, every cap different (1, 2, 3, 4), so that
+  // the cap of the depth a restored child searches at differs from its reduced depth's; check_h_nodes holds the cap of the
+  // searched depth at every node, and a restored node with a cap is required.
+  std::size_t restored_capped = 0;
+  for (const LmrRun& c : lmr_runs()) {
+    if (c.depth != 3) continue;
+    SearchOptions o = lmr_options(c.turns, false);
+    o.late_move_caps = true;
+    o.late_move_cap = {1, 2, 3, 4};
+    const Run run = run_search(net1(), c.pos.state, c.depth, o);
+    const std::string where = c.pos.name + ", depth 3, quiescence " + std::to_string(c.turns) + ", lmr_after 1, the caps 1, 2, 3, 4";
+    check_outcome(run.out, c.pos.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, c.depth - 1, true));
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.q < 0 && n.rep.restored && n.rep.cap != 0) ++restored_capped;
     }
     ++searches;
   }
@@ -4591,12 +5077,23 @@ TEST(heuristics_late_move_reductions_restored_searched_again_typed_and_cut_short
   // (lmr_after 1, lmr_pv_less 0, deepening off). check_h_nodes holds every node: a node that takes such a turn and goes on
   // to another fails ("a turn whose search was cut short, and a later turn searched after it"). The searches again so cut
   // short are counted and required.
+  // (A short list, two positions, each of whose elements is twelve searches (the common brief's rule for short lists): in a
+  // sanitiser build every kSanitiserLimitStride-th stop from the first, 1 and 7, and the last, 12, by its index, through the one
+  // helper; at Focused - Just Pawns' start also 9, by its index, the first stop at which a search again is cut short there (a
+  // probe of 15 December 2026: at 9, 10 and 11 only); every stop elsewhere.)
+  std::vector<std::uint64_t> stops;
+  for (std::uint64_t k = 1; k <= 12; ++k) stops.push_back(k);
+  const auto stop_name = [](std::uint64_t k) { return "the stop after reduced child " + std::to_string(k); };
   std::size_t again_cut = 0;
   for (const Pos& p : {Pos{"tempting: mated candidates", tempting_mated_candidates()}, pawns}) {
-    for (int k = 1; k <= 12; ++k) {
+    const std::vector<std::uint64_t> stops_taken =
+        p.name == pawns.name ? sampled_by(stops, kSanitiserLimitStride, "the searches again cut short at Focused - Just Pawns' start", "stops", {8, 11}, stop_name)
+                             : sampled_by(stops, kSanitiserLimitStride, "the searches again cut short at tempting: mated candidates", "stops", {11}, stop_name);
+    std::size_t again_cut_here = 0;
+    for (const std::uint64_t k : stops_taken) {
       const SearchOptions o = lmr_options(2, false);
       std::vector<NodeLog> logged;
-      int shallower_seen = 0;
+      std::uint64_t shallower_seen = 0;
       bool stop = false;
       SearchSeams seams;
       seams.on_node = [&logged, &shallower_seen, &stop, k](const NodeReport& rep) {
@@ -4617,23 +5114,27 @@ TEST(heuristics_late_move_reductions_restored_searched_again_typed_and_cut_short
         if (a.q < 0 && b.q < 0 && a.ply == b.ply && a.asked_reduced && !a.restored && a.result_depth < a.restore_depth && !b.asked_reduced &&
             b.end == NodeEnd::Refused && logged[j].state.zobrist() == logged[j + 1].state.zobrist()) {
           ++again_cut;
+          ++again_cut_here;
         }
       }
       ++searches;
     }
+    // Each position cuts a search again short in its own stops (the last reviews, E2's F6).
+    if (again_cut_here == 0) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": no search again at full depth cut short at its first node");
   }
   drop_qreferences();
   std::printf("  %zu searches; lmr_after 1: %zu reduced, %zu restored in check, %zu searched again at full depth, %zu typed, %zu proven wins and %zu "
               "proven losses at the reduced depth taken as their halves; the defaults: %zu reduced; under node limits: %zu reduced, %zu nodes cut "
               "short in a reduced turn; the mate threat: %llu reductions below the root without it, %llu with it at %zu nodes; %zu searches again at full "
-              "depth cut short at their first node; %zu claims held\n",
+              "depth cut short at their first node; %zu restored nodes with a cap (the caps 1, 2, 3, 4); %zu claims held\n",
               searches, far.reduced, far.restored, far.again, far.typed, far.win_half, loss_half, defaults.reduced, limited.reduced, limited.cut_short,
-              static_cast<unsigned long long>(below_root_free), static_cast<unsigned long long>(below_root_threat), threats, again_cut,
+              static_cast<unsigned long long>(below_root_free), static_cast<unsigned long long>(below_root_threat), threats, again_cut, restored_capped,
               all.claims + all.stored_claims);
   CHECK(far.restored > 0);
   CHECK(far.again > 0);
   CHECK(far.typed > 0);
   CHECK(far.win_half > 0);
+  CHECK(restored_capped > 0);
   CHECK(again_cut > 0);
   CHECK(defaults.reduced > 0);
   CHECK(limited.cut_short > 0);
@@ -4774,49 +5275,6 @@ TEST(heuristics_history_killers_reverse_futility_iir_caps_and_reductions_are_the
 }
 
 // ==== Board-rank pruning (the design's section 6) ==================================================================
-
-namespace {
-
-// A scorer of the test's own that forwards every score the generator asks to the search's scorer (which records it,
-// told to) and records it itself, by board: the ranks are then counted here from this record, by brute force.
-class CountingScorer final : public t5d::TurnScorer {
- public:
-  explicit CountingScorer(const OptionScorer& inner) : inner_(inner) {}
-  double leave(int timeline) const override {
-    const double s = inner_.leave(timeline);
-    seen_.push_back({timeline, static_cast<std::int64_t>(s)});
-    return s;
-  }
-  double move(const Move& m, int timeline) const override {
-    const double s = inner_.move(m, timeline);
-    seen_.push_back({timeline, static_cast<std::int64_t>(s)});
-    if (timeline == m.from_timeline) own_.push_back({m, static_cast<std::int64_t>(s)});
-    return s;
-  }
-  // The score a move was given on the board it leaves (the lowest score there is, for a move never asked).
-  std::int64_t recorded_score(const Move& m) const {
-    for (const auto& [x, s] : own_) {
-      if (x == m) return s;
-    }
-    return std::numeric_limits<std::int64_t>::min();
-  }
-  // The options of the board of `timeline` that scored strictly higher than `score`.
-  int above(int timeline, std::int64_t score) const {
-    int n = 0;
-    for (const auto& [t, s] : seen_) {
-      if (t == timeline && s > score) ++n;
-    }
-    return n;
-  }
-  std::size_t asked() const { return seen_.size(); }
-
- private:
-  const OptionScorer& inner_;
-  mutable std::vector<std::pair<int, std::int64_t>> seen_;
-  mutable std::vector<std::pair<Move, std::int64_t>> own_;
-};
-
-}  // namespace
 
 TEST(heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_strictly_higher) {
   // OptionScorer::rank against a count of its own: on positions of one to three mandatory boards and with optional
@@ -5001,6 +5459,48 @@ TEST(heuristics_board_rank_pruning_skips_withheld_by_the_guard_and_the_threat_an
     default_skips += run.out.counters.rank_skips;
     ++searches;
   }
+  // THE RULE FROM ITS FIRST TURN (the last reviews, E2's F2 and its E23: the rule applied one turn late passed every case):
+  // rank_after 1 and rank_base 0, depth 3, quiescence 2, the limit off, on wide_position(2, 0, 5) (the main search's claims held
+  // from ply 2, as at the defaults below): turns weighed when exactly rank_after turns had been searched, past their bar, are
+  // required (a probe of 15 December 2026: 22; at depth 2, none).
+  std::size_t first_eligible_met = 0;
+  {
+    SearchOptions o = rank_options(2, true);
+    o.rank_after = 1;
+    const Run run = run_search(net1(), wide.state, 3, o);
+    const std::string where = wide.name + ", rank_after 1, rank_base 0, quiescence 2, depth 3";
+    check_outcome(run.out, wide.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom, false));
+    for (const NodeLog& n : run.nodes) {
+      for (const fractal::RankWeighed& w : n.rep.rank_weighed) {
+        const std::int64_t bar = (std::int64_t{o.rank_base} + n.rep.searched_depth) * static_cast<std::int64_t>(w.moves);
+        if (w.searched == static_cast<std::uint64_t>(o.rank_after) && w.sum >= bar) ++first_eligible_met;
+      }
+    }
+    ++searches;
+  }
+  // GENERATORS STOPPED PART-WAY (the last reviews, E2's F2): generator_nodes 20 (its default 100,000), so that a node's
+  // generator stops after a few turns (its budget, 20 and the position's move count, is spent by its construction and its first
+  // pulls); rank_after 0 and rank_base 0, wide_position(2, 0, 5) at depth 2, quiescence 0, the limit off: every node held by
+  // check_h_nodes (each turn the rank rule weighed, each turn the generator yielded accounted for), and a node whose generator
+  // yielded turns and was then stopped, with a turn weighed by rank, is required. (A node whose scorer recorded nothing, its
+  // generator stopped while it built its axes, yields no turn at all and so weighs none. Under the budget rule, generator_nodes 1
+  // or more, no construction stops: a probe of 15 December 2026 built 2,397,414 generators at generator_nodes 1, under their own
+  // rules and again with castling on optional boards off, and none stopped while it built its axes. The rank case above holds a
+  // generator stopped so by a budget of its own, at the scorer.)
+  std::size_t stopped_weighing = 0;
+  {
+    SearchOptions o = rank_options(0, true);
+    o.generator_nodes = 20;
+    const Run run = run_search(net1(), wide.state, 2, o);
+    const std::string where = wide.name + ", rank_after 0, rank_base 0, generator_nodes 20";
+    check_outcome(run.out, wide.state, where);
+    all.add(check_h_nodes(run.nodes, 1, o, where));
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.q < 0 && n.rep.yielded > 0 && n.rep.generator_stop != fractal::BudgetStop::None && !n.rep.rank_weighed.empty()) ++stopped_weighing;
+    }
+    ++searches;
+  }
   {
     const SearchOptions o = rank_options(0, true);
     SearchSeams seams;
@@ -5042,11 +5542,17 @@ TEST(heuristics_board_rank_pruning_skips_withheld_by_the_guard_and_the_threat_an
   }
   drop_qreferences();
   std::printf("  %zu searches; rank_after 0, rank_base 0: %llu turns skipped by rank, %llu kept by the guard; the defaults at depth 3: %llu "
-              "skipped; the mate threat set: %llu skipped, %llu kept; Misc - Timeline Strategos: %zu turns kept past their bar by a mated best; %zu claims held\n",
+              "skipped; the mate threat set: %llu skipped, %llu kept; Misc - Timeline Strategos: %zu turns kept past their bar by a mated best; "
+              "rank_after 1: %zu turns weighed past their bar after exactly one turn; generator_nodes 20: %zu nodes stopped part-way that weighed a "
+              "turn; %zu sums counted again by brute force; %zu claims held\n",
               searches, static_cast<unsigned long long>(far_skips), static_cast<unsigned long long>(far_withheld),
               static_cast<unsigned long long>(default_skips), static_cast<unsigned long long>(threat_skips),
-              static_cast<unsigned long long>(threat_withheld), kept_by_mated_best, all.claims + all.stored_claims);
+              static_cast<unsigned long long>(threat_withheld), kept_by_mated_best, first_eligible_met, stopped_weighing, all.rank_recounted,
+              all.claims + all.stored_claims);
   CHECK(kept_by_mated_best > 0);
+  CHECK(first_eligible_met > 0);
+  CHECK(stopped_weighing > 0);
+  CHECK(all.rank_recounted > 0);
   CHECK(far_skips > 0);
   CHECK(default_skips > 0);
   CHECK_EQ(threat_skips, std::uint64_t{0});
@@ -5157,7 +5663,9 @@ TEST(heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_f
   for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
   std::size_t compared = 0;
   std::uint64_t skips = 0;
-  for (const Pos& p : sampled(list, "every device but the null move, node for node")) {
+  // (In a sanitiser build the stride's sample meets no turn the rank rule weighs: 40, "Small, seed 506, turn 5", is added by its
+  // index, where quiescence 2 and 0 both skip by rank: a probe of 15 December 2026.)
+  for (const Pos& p : sampled(list, "every device but the null move, node for node", {40})) {
     const auto i = static_cast<std::size_t>(std::stoul(p.name));
     const Pos& at = all[i];
     CHECK_EQ(std::string(kHistoryKillersRfpIirCapsLmrRank[i].name), at.name);
@@ -5179,7 +5687,8 @@ TEST(heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_f
   std::printf("  %zu positions searched with every device but the null move on under quiescence 2 and 0: each the rank commit's search, node for "
               "node, %llu turns that met the rank rule (skipped or kept)\n",
               compared, static_cast<unsigned long long>(skips));
-  CHECK(compared >= floor_of(82, 6));
+  CHECK(compared >= floor_of(82, 7));
+  CHECK(skips > 0);  // (the last reviews, E2: summed and never checked)
 }
 
 // ==== The chain digest: all eight devices on (the amendment's item B.6) ==============================================
@@ -5654,6 +6163,28 @@ TEST(heuristics_null_move_a_mate_threat_where_passing_gets_mated_and_a_cut_in_zu
       CHECK_EQ(seen, std::size_t{1});
     }
   }
+  // THE CAPS UNDER THE MATE THREAT (the fourth rolling review's C09, which no case reached until the last reviews: the design's
+  // section 4, the threat withholds reductions and rank skips, not the caps): (c)'s position at depth 5, the null move from
+  // depth 1 (null_base 0), every late-move cap 1, deepening off; check_h_nodes holds the cap of the depth a node searches at
+  // at every node, the threatened ones among them, and a threatened node that reached its cap is required.
+  std::size_t threatened_capped = 0;
+  {
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.null_move = true;
+    o.null_min_depth = 1;
+    o.null_base = 0;
+    o.late_move_caps = true;
+    o.late_move_cap = {1, 1, 1, 1};
+    const GameState root = null_mate_threat();
+    const Run run = run_search(boot(), root, 5, o);
+    check_outcome(run.out, root, "passing gets mated, every cap 1");
+    all.add(check_h_nodes(run.nodes, 0, o, "passing gets mated, every cap 1", kNullThreatClaimsFrom, false));
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.q < 0 && n.rep.mate_threat && n.rep.cap_reached) ++threatened_capped;
+    }
+  }
   // Under rules other than the defaults no null search is made (the design's ruling: the passed position's state is exact
   // only under the defaults): the zugzwang's board under turn_zero_reachable = false, searched as in (d) with the null move
   // on, makes none, where under the defaults it cut.
@@ -5693,7 +6224,11 @@ TEST(heuristics_null_move_a_mate_threat_where_passing_gets_mated_and_a_cut_in_zu
   // step 6, so check_h_nodes does not ask IIR of it (the review of commits 4 and 5 at 142dfb9, finding 1: it once did).
   std::size_t limits = 0;
   std::size_t cut_short_with_iir = 0;
-  const std::uint64_t node_limits[] = {40, 80, 160, 320, 640, 1280, 2560};
+  // (A short list, one position, whose element is fourteen searches (the common brief's rule for short lists): in a sanitiser
+  // build every kSanitiserLimitStride-th node limit from the first, 40 and 2,560 (the last), and by its index the sixth, 1,280,
+  // the one limit where IIR's arm cuts a node short in its null search (cut_short_with_iir); every limit elsewhere.)
+  const std::vector<std::uint64_t> node_limits =
+      sampled(std::vector<std::uint64_t>{40, 80, 160, 320, 640, 1280, 2560}, "the null searches cut short by the node limit", {5});
   for (const bool iir : {false, true}) {
     for (const std::uint64_t limit : node_limits) {
       SearchOptions o = h_options(2, true);
@@ -5712,6 +6247,7 @@ TEST(heuristics_null_move_a_mate_threat_where_passing_gets_mated_and_a_cut_in_zu
       if (!run.out.turn) t5d_test::record_failure(__FILE__, __LINE__, where + ": no turn");
       const HTally t = check_h_nodes(run.nodes, 0, o, where, kNullThreatClaimsFrom, false);
       if (iir) cut_short_with_iir += t.null_cut_short;
+      std::printf("  %s: %zu nodes cut short in their null search\n", where.c_str(), t.null_cut_short);
       all.add(t);
       ++limits;
     }
@@ -5763,14 +6299,15 @@ TEST(heuristics_null_move_a_mate_threat_where_passing_gets_mated_and_a_cut_in_zu
   drop_qreferences();
   std::printf("  %zu nodes held, %zu claims and %zu stored claims to the reference, %zu null searches, %zu of them proving a win for the opponent, %zu "
               "cut short by the node limit (%zu limits; %zu with IIR on), %zu cuts worth a mate score returned as beta; under other rules %llu null "
-              "searches; %zu null children reduced themselves, %zu cut by reverse futility\n",
+              "searches; %zu null children reduced themselves, %zu cut by reverse futility; %zu threatened nodes reached a cap of 1\n",
               all.nodes, all.claims, all.stored_claims, all.null_tries, all.null_threats, all.null_cut_short, limits, cut_short_with_iir, all.null_mate_cuts,
-              static_cast<unsigned long long>(other_rules_tries), null_children_iir, null_children_rfp);
+              static_cast<unsigned long long>(other_rules_tries), null_children_iir, null_children_rfp, threatened_capped);
   CHECK(all.null_threats > 0);
   CHECK(all.null_cut_short > 0);
   CHECK(cut_short_with_iir > 0);
   CHECK(null_children_iir > 0);
   CHECK(null_children_rfp > 0);
+  CHECK(threatened_capped > 0);
   CHECK(all.null_mate_cuts > 0);
   CHECK_EQ(other_rules_tries, std::uint64_t{0});
 }

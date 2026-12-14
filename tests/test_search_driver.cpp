@@ -118,6 +118,9 @@ SearchOptions driver_options(bool limit) {
   // The driver without quiescence, as this suite has always tested it: quiescence on (the
   // search's default since G1c's third piece) is tests/test_search_quiescence.cpp's.
   o.quiescence_turns = 0;
+  // Every heuristic of G1c's fourth piece off, as quiescence is: they are tests/test_search_heuristics.cpp's, and this suite
+  // holds the driver whatever the search's defaults are (the heuristics piece's last reviews).
+  o.set_heuristics(false);
   o.candidate_limit = limit;
   o.eval_cache = 256;
   o.table_entries = kSmallTable;
