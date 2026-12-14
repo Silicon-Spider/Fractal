@@ -653,8 +653,9 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
             const std::size_t t = eligible[kept_seen];
             turn = &r.turns[t];
             if (w.searched != t || w.moves != r.turns[t].size()) {
-              fail("a turn weighed by rank and kept (" + std::to_string(w.searched) + " turns before it, " + std::to_string(w.moves) + " sub-moves) is not the " +
-                   std::to_string(kept_seen + 1) + "th quiet turn taken after rank_after turns (" + std::to_string(t) + " before it)");
+              fail("a turn weighed by rank and kept (" + std::to_string(w.searched) + " turns before it, " + std::to_string(w.moves) +
+                   " sub-moves) is not the quiet turn taken after rank_after turns that the order gives (number " + std::to_string(kept_seen + 1) + ", " +
+                   std::to_string(t) + " turns before it)");
             }
           } else if (!(kept_seen == eligible.size() && r.end == NodeEnd::Aborted && !r.research_cut && w.searched == r.searched)) {
             fail("a turn weighed by rank and kept that the node did not take");
@@ -5663,9 +5664,11 @@ TEST(heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_f
   for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
   std::size_t compared = 0;
   std::uint64_t skips = 0;
-  // (In a sanitiser build the stride's sample meets no turn the rank rule weighs: 40, "Small, seed 506, turn 5", is added by its
-  // index, where quiescence 2 and 0 both skip by rank: a probe of 15 December 2026.)
-  for (const Pos& p : sampled(list, "every device but the null move, node for node", {40})) {
+  // (In a sanitiser build the stride's sample meets no turn the rank rule weighs: 68, "Focused - Just Brawns, seed 511, turn 4",
+  // is added by its index, where quiescence 0 skips 60 turns by rank, the cheapest of the four positions of positions() whose
+  // searches here meet the rule (34, 37, 40 and 68: 21.9, 7.6, 132.4 and 1.5 x 10^9 instructions in Release; probes of 15 December
+  // 2026).)
+  for (const Pos& p : sampled(list, "every device but the null move, node for node", {68})) {
     const auto i = static_cast<std::size_t>(std::stoul(p.name));
     const Pos& at = all[i];
     CHECK_EQ(std::string(kHistoryKillersRfpIirCapsLmrRank[i].name), at.name);
