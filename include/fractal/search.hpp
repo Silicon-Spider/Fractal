@@ -1408,6 +1408,15 @@ enum class HintUse : std::uint8_t {
 const char* hint_use_name(HintUse h) noexcept;
 
 /// One node, as the search leaves it (for the tests' hook).
+/// A quiet turn the board-rank rule weighed at a node (NodeReport::rank_weighed).
+struct RankWeighed {
+  std::int64_t sum = 0;        // its sub-moves' ranks, summed
+  std::uint64_t moves = 0;     // its sub-moves
+  std::uint64_t searched = 0;  // the turns the node had searched when it weighed it
+  Value best = 0;              // the node's best value then (-kInfinity before its first turn)
+  bool skipped = false;        // skipped by rank
+};
+
 struct NodeReport {
   const t5d::GameState* state = nullptr;
   int ply = 0;
@@ -1525,6 +1534,10 @@ struct NodeReport {
   std::uint64_t rank_withheld = 0;
   std::vector<std::vector<t5d::Move>> rank_skipped;
   std::vector<std::int64_t> rank_sums;
+  /// Every quiet turn the rank rule weighed (past rank_after turns, of rank_min_moves sub-moves or more, at a node whose
+  /// scorer recorded every score), in the order it weighed them: its ranks' sum, its sub-moves, the turns searched and the
+  /// best value when it was weighed, and whether it was skipped; filled only when a hook reads the reports.
+  std::vector<RankWeighed> rank_weighed;
   /// The turns it took into its tally, in the order it took them (the replayed hint, the generator's,
   /// the witness), filled only when a hook (SearchSeams::on_node) reads the reports.
   std::vector<std::vector<t5d::Move>> turns;
