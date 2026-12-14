@@ -194,6 +194,24 @@ class Main(unittest.TestCase):
         self.assertEqual(start_threads & set(where["neither"]), set())
         self.assertEqual(start_threads - set(where["first"]), set())
 
+    def test_the_repositorys_own_two_scalar_path_inventories_divide_the_whole(self):
+        # The scalar-path address and undefined-behaviour jobs' two inventories against the
+        # whole suite's. Nothing is left out of that pass (the widest-path job runs the whole
+        # suite, and these two run it again between them): every suite runs whole in exactly
+        # one of the two, none is left out of both, and neither job is empty.
+        root = TOOL.parent / "inventory"
+        whole = split.read_inventory(root / "fractal-tests.tsv")
+        first = split.read_inventory(root / "fractal-tests-scalar-first.tsv")
+        second = split.read_inventory(root / "fractal-tests-scalar-second.tsv")
+        problems, where = split.check(whole, first, second, [])
+        self.assertEqual(problems, [])
+        self.assertEqual(where["neither"], [])
+        self.assertEqual(sorted(where["first"] + where["second"]), sorted(whole))
+        self.assertNotEqual(where["first"], [])
+        self.assertNotEqual(where["second"], [])
+        passed = sum(p for p, _ in whole.values())
+        self.assertEqual(sum(p for p, _ in first.values()) + sum(p for p, _ in second.values()), passed)
+
 
 if __name__ == "__main__":
     unittest.main()
