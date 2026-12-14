@@ -1025,7 +1025,9 @@ class OptionScorer final : public t5d::TurnScorer {
   // move(), the generator's calls, while record_ is set), sorted on the first rank asked.
   bool record_ = false;
   mutable std::vector<std::pair<int, std::vector<std::int64_t>>> scores_;
-  // Each move's score as the generator was given it on the board it leaves (the same calls), for its own rank.
+  // Each move's score as the generator was given it on the board it leaves (the same calls), for its own rank: sorted
+  // on the first rank asked by a key of the move that two different moves never share (every member Move's == compares),
+  // stably, so that one binary search finds a move's first record.
   mutable std::vector<std::pair<t5d::Move, std::int64_t>> move_scores_;
   mutable bool sorted_ = false;
   void record(int timeline, std::int64_t score) const;

@@ -31,6 +31,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -502,6 +503,19 @@ bool same_but_promotion(Move a, Move b) noexcept {
   return a == b;
 }
 
+// The key board-rank pruning's record of each move's own score is sorted by (OptionScorer::rank): every member that
+// Move's defaulted == compares, in the order Move declares them, each as an integer it determines and that determines it
+// (a Piece by its code, a PieceKind by its index). Two moves have equal keys exactly when they are equal moves, so the
+// first record of a key is the first record of that move.
+using MoveKey = std::tuple<std::int32_t, std::int32_t, std::int32_t, std::int32_t, std::int8_t, std::int8_t, std::int8_t, int, int, int, std::uint8_t>;
+
+MoveKey move_key(const Move& m) noexcept {
+  return MoveKey(m.from_timeline, m.from_half_turn, m.to_timeline, m.to_half_turn, m.from_square, m.to_square, m.aux_square, m.piece.code(),
+                 m.captured.code(), t5d::index_of(m.promotion), m.flags);
+}
+
+bool key_before(const std::pair<Move, std::int64_t>& a, const std::pair<Move, std::int64_t>& b) noexcept { return move_key(a.first) < move_key(b.first); }
+
 }  // namespace
 
 OptionScorer::OptionScorer(const GameState& turn_start, const OrderingValues& ordering, ScoreRole role,
@@ -684,12 +698,16 @@ void OptionScorer::record(int timeline, std::int64_t score) const {
 int OptionScorer::rank(const Move& m) const {
   if (!sorted_) {
     for (auto& entry : scores_) std::sort(entry.second.begin(), entry.second.end());
+    // Each move's own score by the move's key; a stable sort keeps a move recorded twice in the order of its records,
+    // so the first of its key is its first record.
+    std::stable_sort(move_scores_.begin(), move_scores_.end(), key_before);
     sorted_ = true;
   }
   // The sub-move's own score as it was recorded (a live score may have moved with history since the generator was
-  // built); one the record does not hold is scored now.
-  const auto own = std::find_if(move_scores_.begin(), move_scores_.end(), [&m](const std::pair<Move, std::int64_t>& e) { return e.first == m; });
-  const std::int64_t s = own != move_scores_.end() ? own->second : move_score_counted(m, m.from_timeline, false);
+  // built), found by one binary search; one the record does not hold is scored now.
+  const std::pair<Move, std::int64_t> probe{m, 0};
+  const auto own = std::lower_bound(move_scores_.begin(), move_scores_.end(), probe, key_before);
+  const std::int64_t s = (own != move_scores_.end() && own->first == m) ? own->second : move_score_counted(m, m.from_timeline, false);
   for (const auto& [t, v] : scores_) {
     if (t != m.from_timeline) continue;
     // The options that scored strictly higher: those after the last one at most s.
