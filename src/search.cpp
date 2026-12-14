@@ -666,6 +666,7 @@ double OptionScorer::leave(int timeline) const {
 double OptionScorer::move(const Move& m, int timeline) const {
   const std::int64_t s = move_score(m, timeline);
   if (record_) record(timeline, s);
+  if (record_ && timeline == m.from_timeline) move_scores_.emplace_back(m, s);
   return static_cast<double>(s);
 }
 
@@ -685,7 +686,10 @@ int OptionScorer::rank(const Move& m) const {
     for (auto& entry : scores_) std::sort(entry.second.begin(), entry.second.end());
     sorted_ = true;
   }
-  const std::int64_t s = move_score_counted(m, m.from_timeline, false);
+  // The sub-move's own score as it was recorded (a live score may have moved with history since the generator was
+  // built); one the record does not hold is scored now.
+  const auto own = std::find_if(move_scores_.begin(), move_scores_.end(), [&m](const std::pair<Move, std::int64_t>& e) { return e.first == m; });
+  const std::int64_t s = own != move_scores_.end() ? own->second : move_score_counted(m, m.from_timeline, false);
   for (const auto& [t, v] : scores_) {
     if (t != m.from_timeline) continue;
     // The options that scored strictly higher: those after the last one at most s.
@@ -1607,6 +1611,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
           ++counters_.cap_skips;
           ++rep.cap_skips;
           end = NodeEnd::LateMoveCap;
+          if (seams_.on_node) rep.cap_stop_reading = r;  // what the bound read, for a hook
           break;
         }
       }
