@@ -1283,6 +1283,9 @@ const std::vector<Pos>& nm15_positions() {
 SearchOptions q_options(int turns, bool limit) {
   SearchOptions o;
   o.quiescence_turns = turns;
+  // Every heuristic of G1c's fourth piece off: they are tests/test_search_heuristics.cpp's, and this suite holds quiescence
+  // whatever the search's defaults are (the heuristics piece's last reviews).
+  o.set_heuristics(false);
   o.candidate_limit = limit;
   o.eval_cache = 256;
   o.table_entries = std::size_t{1} << 12;

@@ -451,12 +451,12 @@ TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
   };
   const auto seams_of = [](Watch& w, bool heuristics) {
     sp::Seams seams;
-    if (heuristics) {
-      seams.engine.search_options = [](fractal::SearchOptions& o) {
-        o.history = true;
-        o.killers = true;
-      };
-    }
+    // Both arms set both switches through the seam, on or off: the "off" arm's hold rests on no default (the heuristics
+    // piece's amendment 1, B.4; its last reviews).
+    seams.engine.search_options = [heuristics](fractal::SearchOptions& o) {
+      o.history = heuristics;
+      o.killers = heuristics;
+    };
     seams.end_record = [&w](std::uint64_t, fractal::EndRecord& end) {
       if (w.into == nullptr) return;
       std::string text = std::to_string(end.result.value) + " " + fractal::bound_name(end.result.bound) + " " + std::to_string(end.depth) + " " +
@@ -513,8 +513,7 @@ TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
   if (again == alone[0]) ++equal;
   CHECK_EQ(equal, 7);
   // Not vacuous: history and killers changed the games (a record differs from the same game played with
-  // every switch off), and history was updated (quiet cut-offs counted by the searches); with every
-  // switch off it never is.
+  // both off), and history was updated (quiet cut-offs counted by the searches); with both off it never is.
   int differ = 0;
   for (std::size_t i = 0; i < games.size(); ++i) {
     if (alone_records[i] != off_records[i]) ++differ;
@@ -524,7 +523,7 @@ TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
   CHECK_EQ(w_off.quiet_cutoffs, std::uint64_t{0});
   std::printf("  games 7, 23, 39 (Very Small, %llu nodes) with history and killers on, alone, forward, backward and game 7 again after "
               "them: %d of 7 records and every search's end record equal to the game alone (%llu quiet cut-offs alone); %d of 3 games' "
-              "records differ from the same game with every switch off\n",
+              "records differ from the same game with history and killers off\n",
               static_cast<unsigned long long>(st.nodes), equal, static_cast<unsigned long long>(w_alone.quiet_cutoffs), differ);
 }
 
