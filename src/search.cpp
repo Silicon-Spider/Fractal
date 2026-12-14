@@ -1692,12 +1692,15 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
           if (seams_.on_node) {
             rep.rank_skipped.push_back(t->moves);
             rep.rank_sums.push_back(sum);
+            rep.rank_weighed.push_back(RankWeighed{sum, static_cast<std::uint64_t>(t->moves.size()), searched, best, true});
           }
           continue;
         }
         ++counters_.rank_withheld;
         ++rep.rank_withheld;
       }
+      // Weighed and kept (below its bar, or kept by the mate guard or the mate threat): reported for a hook.
+      if (seams_.on_node) rep.rank_weighed.push_back(RankWeighed{sum, static_cast<std::uint64_t>(t->moves.size()), searched, best, false});
     }
     // The windows (6.1 step 7): PVS. The first turn searched gets (-beta, -a); every later
     // one the null window, searched again with (-beta, -a) when it lands strictly inside.

@@ -104,6 +104,12 @@
 //    without it), and (d), a null cut in a zugzwang whose full-width value is below beta, with no null search under
 //    other rules, null searches cut short by the node limit and a null cut worth a mate score returned as beta; and the
 //    chain digest of all eight devices on. The sweep's rows of all eight on (all_eight_far) require every device to fire.
+//  - the second review of commits 4 and 5 (at 142dfb9): check_h_nodes asks nothing of step 6 of a node cut short in its null
+//    search, holds the late-move cap of the searched depth at every node past step 4 and every turn the rank rule weighed
+//    (NodeReport::rank_weighed); an IIR node's reductions, caps and rank bar at d - 1, node limits with reverse futility, IIR
+//    and the null move, and failed hints (no IIR) in one case; the alpha edge of the mate guard (a built position whose later
+//    root turns get the window (-kMateLeast, -kScoreClamp)); a deeper table cut with reverse futility on; null children that
+//    reduce themselves and that reverse futility cuts.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -352,6 +358,9 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     }
 
     // ---- the null move (6.1 step 4): only where it applies, wherever it applies, and its child ----
+    // A node cut short in its null search returned before the hint and before internal iterative reduction (the review
+    // of commits 4 and 5 at 142dfb9, finding 1): set below from its null child's report.
+    bool cut_in_null = false;
     if (r.null_tried || r.null_refused || r.end == NodeEnd::NullCut) {
       if (!o.null_move) fail("the null move with its switch off");
       if (r.q >= 0 || r.ply == 0 || r.pv) fail("a null move at a q-node, the root or a PV node");
@@ -393,6 +402,7 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         if (r.end == NodeEnd::Aborted && r.searched == 0 && (k.end == NodeEnd::Refused || k.end == NodeEnd::Aborted)) {
           // Cut short in its null search: nothing searched of its own, nothing stored, its result no claim.
           ++tally.null_cut_short;
+          cut_in_null = true;
           if (r.stored || res.proven || res.bound != Bound::None) fail("a node cut short in its null search that claimed or stored something");
         }
         if (r.end != NodeEnd::Aborted) {
@@ -428,7 +438,11 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     }
 
     // ---- internal iterative reduction (6.1 step 6): only where it applies, and wherever it applies ----
-    if (r.q < 0 && r.end != NodeEnd::Refused && !r.table_cut && r.end != NodeEnd::ReverseFutility && r.end != NodeEnd::NullCut) {
+    // A node of the main search that went past step 4 (not refused, not cut by the table, by reverse futility or by the null
+    // move, not cut short in its null search) reaches step 6 and builds its late turns' rules.
+    const bool past_step_four = r.q < 0 && r.end != NodeEnd::Refused && !r.table_cut && r.end != NodeEnd::ReverseFutility && r.end != NodeEnd::NullCut &&
+                                !cut_in_null;
+    if (past_step_four) {
       // The depth it reads is the depth asked, or restored: the result's.
       const bool applies = o.iir && r.ply > 0 && r.hint == fractal::HintUse::None && r.result_depth >= o.iir_min_depth;
       if (r.iir && !o.iir) fail("IIR with its switch off");
@@ -448,10 +462,12 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         if (quiet_turn_here(turn)) ++quiet_taken;
       }
       if (quiet_taken != r.quiet_searched) fail(std::to_string(r.quiet_searched) + " quiet turns counted, " + std::to_string(quiet_taken) + " taken");
-      const std::uint64_t want_cap = cap_here(o, r.ply, r.pv, r.searched_depth);
-      if ((r.cap != 0 || r.cap_reached || r.cap_skips != 0 || r.caps_withheld != 0) && r.cap != want_cap) {
-        fail("a late-move cap of " + std::to_string(r.cap) + " where the rules give " + std::to_string(want_cap));
-      }
+      // The cap of the depth the node searches at, held at EVERY node that went past step 4, a cap of 0 included (the
+      // reviews of commits 4 and 5 at 142dfb9, finding 2, and of commits 6 to 8, finding 4: a cap read at the depth asked
+      // at an IIR node is 0 where the rules give one, or one where they give another); none at a node that stopped before.
+      const std::uint64_t want_cap = past_step_four ? cap_here(o, r.ply, r.pv, r.searched_depth) : 0;
+      if (r.cap != want_cap) fail("a late-move cap of " + std::to_string(r.cap) + " where the rules give " + std::to_string(want_cap));
+      if (!past_step_four && (r.cap_reached || r.cap_skips != 0 || r.caps_withheld != 0)) fail("a late-move cap at a node that stopped before step 6");
       if (r.cap > 0 && r.quiet_searched > r.cap + r.caps_withheld) fail("more quiet turns searched than the late-move cap and the mate guard allow");
       if (r.cap_reached && r.quiet_searched < r.cap) fail("the late-move cap reached below the cap");
       if (r.caps_withheld > 0 && r.end != NodeEnd::Aborted && r.quiet_searched < r.cap + r.caps_withheld) fail("the guard withheld the cap from a turn it did not search");
@@ -478,6 +494,33 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         const std::int64_t bar = (std::int64_t{o.rank_base} + r.searched_depth) * static_cast<std::int64_t>(turn.size());
         if (r.rank_sums[k] < bar) fail("a turn skipped by rank whose ranks sum to " + std::to_string(r.rank_sums[k]) + ", below " + std::to_string(bar));
       }
+    }
+    // WHEREVER the rank rule weighs a turn (the reviews of commits 4 and 5 at 142dfb9, finding 2, and of commits 6 to 8,
+    // finding 5): skipped exactly when its ranks' sum reaches (rank_base + d) x its sub-moves, d the depth the node searches at,
+    // and neither the mate guard (no turn searched yet, or a mated best) nor the mate threat holds; kept by the guard or the
+    // threat when it reaches the bar and either holds; and every skip and every keeping is one of these.
+    if (!r.rank_weighed.empty()) {
+      if (!o.rank_pruning || r.q >= 0 || r.ply == 0 || r.pv) fail("a turn weighed by rank at a q-node, the root, a PV node or with the switch off");
+      std::uint64_t skips = 0;
+      std::uint64_t kept = 0;
+      for (const fractal::RankWeighed& w : r.rank_weighed) {
+        if (w.searched < static_cast<std::uint64_t>(o.rank_after) || w.moves < static_cast<std::uint64_t>(o.rank_min_moves)) {
+          fail("a turn weighed by rank before rank_after turns or of fewer than rank_min_moves sub-moves");
+        }
+        if (w.searched > r.searched) fail("a turn weighed by rank after more turns than the node searched");
+        const std::int64_t bar = (std::int64_t{o.rank_base} + r.searched_depth) * static_cast<std::int64_t>(w.moves);
+        const bool meets = w.sum >= bar;
+        const bool guard = w.searched == 0 || fractal::is_mated_score(w.best) || r.mate_threat;
+        if (w.skipped != (meets && !guard)) {
+          fail("a turn weighed by rank (sum " + std::to_string(w.sum) + ", bar " + std::to_string(bar) + ", " + std::to_string(w.searched) + " searched, best " +
+               std::to_string(w.best) + (r.mate_threat ? ", the mate threat" : "") + ") " + (w.skipped ? "skipped" : "kept"));
+        }
+        if (w.skipped) ++skips;
+        if (meets && guard) ++kept;
+      }
+      if (skips != r.rank_skips || kept != r.rank_withheld) fail("the turns weighed by rank are not its skips and keepings");
+    } else if (r.rank_skips > 0 || r.rank_withheld > 0) {
+      fail("a skip or keeping by rank with no turn weighed");
     }
 
     // ---- the depths: searched, of the result, stored ----
@@ -1762,40 +1805,51 @@ TEST(heuristics_a_table_cut_from_a_deeper_entry_is_of_the_entrys_depth) {
   // second search's nodes cut on the first's deeper entries; each such cut reports the entry's depth
   // as the depth it searched at and as its result's (check_h_nodes holds both), so that a parent
   // that needs less takes the result whole, and every node of the second search is held as in the
-  // sweep.
+  // sweep. Again with reverse futility on far from its defaults (every depth, a margin of 0): a table cut comes first, at
+  // the probe (6.1 step 1, before step 4), so the same deeper entries cut (the review of commits 4 and 5 at 142dfb9,
+  // finding 5).
   const std::vector<Pos> cases = {{"Very Small, start", start_of("Very Small")}, {"mate in one", mate_in_one()}};
   HTally all;
   std::size_t deeper = 0;
+  std::size_t deeper_rfp = 0;
   std::size_t searches = 0;
   for (const Pos& p : cases) {
     for (const int turns : {0, 2}) {
-      SearchOptions o = h_options(turns, true);
-      o.set_heuristics(false);
-      std::vector<NodeLog> logged;
-      bool keep = false;
-      fractal::SearchSeams seams;
-      seams.on_node = [&logged, &keep](const NodeReport& rep) {
-        if (!keep) return;
-        logged.push_back({*rep.state, rep});
-        logged.back().rep.state = nullptr;
-      };
-      Search search(net1(), o, seams);
-      (void)search.run(p.state, 3);
-      keep = true;
-      const SearchOutcome out = search.run(p.state, 2);
-      const std::string where = p.name + ", quiescence " + std::to_string(turns) + ", depth 2 after depth 3";
-      check_outcome(out, p.state, where);
-      all.add(check_h_nodes(logged, 1, o, where));
-      for (const NodeLog& n : logged) {
-        if (n.rep.q < 0 && n.rep.table_cut && n.rep.claim_depth > n.rep.depth) ++deeper;
+      for (const bool rfp : {false, true}) {
+        SearchOptions o = h_options(turns, true);
+        o.set_heuristics(false);
+        if (rfp) {
+          o.reverse_futility = true;
+          o.rfp_depth = fractal::kMaxPly;
+          o.rfp_margin = 0;
+        }
+        std::vector<NodeLog> logged;
+        bool keep = false;
+        fractal::SearchSeams seams;
+        seams.on_node = [&logged, &keep](const NodeReport& rep) {
+          if (!keep) return;
+          logged.push_back({*rep.state, rep});
+          logged.back().rep.state = nullptr;
+        };
+        Search search(net1(), o, seams);
+        (void)search.run(p.state, 3);
+        keep = true;
+        const SearchOutcome out = search.run(p.state, 2);
+        const std::string where = p.name + ", quiescence " + std::to_string(turns) + ", depth 2 after depth 3" + (rfp ? ", reverse futility far" : "");
+        check_outcome(out, p.state, where);
+        all.add(check_h_nodes(logged, 1, o, where));
+        for (const NodeLog& n : logged) {
+          if (n.rep.q < 0 && n.rep.table_cut && n.rep.claim_depth > n.rep.depth) ++(rfp ? deeper_rfp : deeper);
+        }
+        ++searches;
       }
-      ++searches;
     }
   }
   std::printf("  %zu searches to depth 2 after depth 3, one table: %zu nodes, %zu cut by an entry deeper than the node (each of the entry's depth), "
-              "%zu claims held to the reference\n",
-              searches, all.nodes, deeper, all.claims);
+              "%zu with reverse futility on far from its defaults, %zu claims held to the reference\n",
+              searches, all.nodes, deeper, deeper_rfp, all.claims);
   CHECK(deeper > 0);
+  CHECK(deeper_rfp > 0);
   CHECK(all.claims > 0);
 }
 
@@ -3293,6 +3347,61 @@ TEST(heuristics_reverse_futility_at_the_defenders_node_loses_a_mate_in_two_and_n
   std::printf("  reverse futility's edge, e - margin = beta - 1, no cut: at %zu of %zu positions (%zu nodes held)\n", edges, deep_positions().size(),
               edge_nodes.nodes);
   CHECK(edges > 0);
+  // THE ALPHA EDGE (the review of commits 4 and 5 at 142dfb9, finding 4): the mate guard's alpha half differs from its beta
+  // half only at the window (-kMateLeast, -kScoreClamp), whose beta is no mate score. A built position reaches it: one board,
+  // White to move at half-turn 2, White's king c6 and queen b1, Black's king a8 and a pawn on b2. The root's first turn is
+  // the one capture, Qb1xb2, after which Black's one turn, Ka8-a7, lets Qb2-b7 mate; a test seam makes that node's generator
+  // throw at its second pull, so the node, its best mated and a turn skipped, returns -kScoreClamp unproven (the header
+  // comment, "Results"), and the root's later turns are searched with the null window (-kMateLeast, -kScoreClamp). With
+  // reverse futility on far from its defaults (every depth, a margin of 0, under which e - 0 x d reaches that beta at every
+  // node not in check), no such node evaluates at step 3 or cuts (check_h_nodes holds both), and the case requires them reached.
+  std::size_t alpha_edge = 0;
+  {
+    const GameState edge_root = fractal_test::single_line(
+        2, {board_of({{"c6", pc(PieceKind::King, W)}, {"b1", pc(PieceKind::Queen, W)}, {"a8", pc(PieceKind::King, B)}, {"b2", pc(PieceKind::Pawn, B)}})});
+    std::optional<GameState> taken;
+    {
+      MoveList root_moves;
+      generate_moves(edge_root, root_moves);
+      for (const Move& m : root_moves) {
+        if (m.capture() && m.from_square == fractal_test::sq("b1") && m.to_square == fractal_test::sq("b2")) taken = replayed(edge_root, std::vector<Move>{m});
+      }
+    }
+    REQUIRE(taken.has_value());
+    SearchOptions o = h_options(2, false);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.reverse_futility = true;
+    o.rfp_depth = fractal::kMaxPly;
+    o.rfp_margin = 0;
+    auto pulls = std::make_shared<int>(0);
+    const GameState watched = *taken;
+    SearchSeams seams;
+    seams.on_generator = [pulls, watched](fractal::GeneratorPoint point, std::uint64_t, const GameState& s) {
+      if (point != fractal::GeneratorPoint::Next || !(s == watched)) return;
+      if (++*pulls == 2) throw std::runtime_error("test: the node after Qb1xb2 throws at its second pull");
+    };
+    const Run run = run_search(net1(), edge_root, 3, o, seams);
+    check_outcome(run.out, edge_root, "the alpha edge");
+    const HTally t = check_h_nodes(run.nodes, 1, o, "the alpha edge", 1, false);
+    std::size_t first_clamp = 0;
+    for (const NodeLog& n : run.nodes) {
+      const NodeReport& r = n.rep;
+      if (r.q >= 0 || r.ply != 1) continue;
+      if (n.state == watched && r.result.value == -fractal::kScoreClamp && !r.result.proven) ++first_clamp;
+      if (r.pv || r.end == NodeEnd::Refused || r.table_cut) continue;
+      if (r.alpha != -fractal::kMateLeast || r.beta != -fractal::kScoreClamp) continue;
+      ++alpha_edge;
+      CHECK(!r.evaluated);
+      CHECK(r.end != NodeEnd::ReverseFutility);
+    }
+    std::printf("  the alpha edge: the node after Qb1xb2 returned -kScoreClamp unproven %zu time(s); %zu nodes at ply 1 searched with the window "
+                "(-kMateLeast, -kScoreClamp), none evaluated at step 3 or cut by reverse futility (%zu nodes held)\n",
+                first_clamp, alpha_edge, t.nodes);
+    CHECK_EQ(first_clamp, std::size_t{1});
+  }
+  drop_qreferences();
+  CHECK(alpha_edge > 0);
 }
 
 // ==== The chain digest: history, killers and reverse futility on (the amendment's item B.6) =======================
@@ -5311,32 +5420,284 @@ TEST(heuristics_null_move_a_mate_threat_where_passing_gets_mated_and_a_cut_in_zu
   // The node limit cuts a null search short: the mate threat's position with the null move on, under node limits that
   // stop the search at every stage; every node is held, a node cut short in its null search claims and stores nothing
   // (check_h_nodes), and the outcome carries a legal turn.
+  // Again with internal iterative reduction on (iir_min_depth 2): a node cut short in its null search returned before
+  // step 6, so check_h_nodes does not ask IIR of it (the review of commits 4 and 5 at 142dfb9, finding 1: it once did).
   std::size_t limits = 0;
+  std::size_t cut_short_with_iir = 0;
   const std::uint64_t node_limits[] = {40, 80, 160, 320, 640, 1280, 2560};
-  for (const std::uint64_t limit : node_limits) {
+  for (const bool iir : {false, true}) {
+    for (const std::uint64_t limit : node_limits) {
+      SearchOptions o = h_options(2, true);
+      o.set_heuristics(false);
+      o.deepen = false;
+      o.null_move = true;
+      o.null_min_depth = 1;
+      o.null_base = 0;
+      o.iir = iir;
+      o.iir_min_depth = 2;
+      o.node_limit = limit;
+      const GameState root = null_mate_threat();
+      const Run run = run_search(boot(), root, 5, o);
+      const std::string where = "the mate threat's position, node limit " + std::to_string(limit) + (iir ? ", IIR from depth 2" : "");
+      check_outcome(run.out, root, where);
+      if (!run.out.turn) t5d_test::record_failure(__FILE__, __LINE__, where + ": no turn");
+      const HTally t = check_h_nodes(run.nodes, 0, o, where, kNullThreatClaimsFrom, false);
+      if (iir) cut_short_with_iir += t.null_cut_short;
+      all.add(t);
+      ++limits;
+    }
+  }
+  // Nodes a null move reached reduce themselves as any node does (the design's section 5; the review's finding 6): (c)'s
+  // position at depth 5 with the null move from depth 1 (null_base 0) and IIR from depth 2, deepening off, no node limit.
+  std::size_t null_children_iir = 0;
+  {
     SearchOptions o = h_options(2, true);
     o.set_heuristics(false);
     o.deepen = false;
     o.null_move = true;
     o.null_min_depth = 1;
     o.null_base = 0;
-    o.node_limit = limit;
+    o.iir = true;
+    o.iir_min_depth = 2;
     const GameState root = null_mate_threat();
     const Run run = run_search(boot(), root, 5, o);
-    const std::string where = "the mate threat's position, node limit " + std::to_string(limit);
-    check_outcome(run.out, root, where);
-    if (!run.out.turn) t5d_test::record_failure(__FILE__, __LINE__, where + ": no turn");
-    all.add(check_h_nodes(run.nodes, 0, o, where, kNullThreatClaimsFrom, false));
-    ++limits;
+    check_outcome(run.out, root, "passing gets mated, IIR from depth 2");
+    all.add(check_h_nodes(run.nodes, 0, o, "passing gets mated, IIR from depth 2", kNullThreatClaimsFrom, false));
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.q < 0 && n.rep.null_child && n.rep.iir) ++null_children_iir;
+    }
+  }
+  // A node a null move reached is cut by reverse futility as any node of its depth is (the review's finding 6: no search had
+  // shown one): an optional board for each side on test net 1, quiescence 2, depth 3, deepening off, the null move from
+  // depth 1 (null_base 0) and reverse futility at depth 1 alone with a margin of 0, so that a node of depth 2 at ply 1 makes
+  // its null search to depth 1, whose evaluation (the opponent to move) can reach the null window's beta; check_h_nodes
+  // holds reverse futility wherever it applies, at such a child too.
+  std::size_t null_children_rfp = 0;
+  {
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.null_move = true;
+    o.null_min_depth = 1;
+    o.null_base = 0;
+    o.reverse_futility = true;
+    o.rfp_depth = 1;
+    o.rfp_margin = 0;
+    const GameState root = optional_for_both();
+    const Run run = run_search(net1(), root, 3, o);
+    check_outcome(run.out, root, "an optional board for each side, the null move and reverse futility");
+    all.add(check_h_nodes(run.nodes, 1, o, "an optional board for each side, the null move and reverse futility", 2, false));
+    for (const NodeLog& n : run.nodes) {
+      if (n.rep.q < 0 && n.rep.null_child && n.rep.end == NodeEnd::ReverseFutility) ++null_children_rfp;
+    }
   }
   drop_qreferences();
   std::printf("  %zu nodes held, %zu claims and %zu stored claims to the reference, %zu null searches, %zu of them proving a win for the opponent, %zu "
-              "cut short by the node limit (%zu limits), %zu cuts worth a mate score returned as beta; under other rules %llu null searches\n",
-              all.nodes, all.claims, all.stored_claims, all.null_tries, all.null_threats, all.null_cut_short, limits, all.null_mate_cuts,
-              static_cast<unsigned long long>(other_rules_tries));
+              "cut short by the node limit (%zu limits; %zu with IIR on), %zu cuts worth a mate score returned as beta; under other rules %llu null "
+              "searches; %zu null children reduced themselves, %zu cut by reverse futility\n",
+              all.nodes, all.claims, all.stored_claims, all.null_tries, all.null_threats, all.null_cut_short, limits, cut_short_with_iir, all.null_mate_cuts,
+              static_cast<unsigned long long>(other_rules_tries), null_children_iir, null_children_rfp);
   CHECK(all.null_threats > 0);
   CHECK(all.null_cut_short > 0);
+  CHECK(cut_short_with_iir > 0);
+  CHECK(null_children_iir > 0);
+  CHECK(null_children_rfp > 0);
   CHECK(all.null_mate_cuts > 0);
   CHECK_EQ(other_rules_tries, std::uint64_t{0});
 }
 
+
+// ==== The review of commits 4 and 5 at 142dfb9: an IIR node's later rules, node limits and a failed hint ============
+
+TEST(heuristics_internal_iterative_reduction_every_later_rule_reads_one_less_and_node_limits_cut_it_short) {
+  // The review of commits 4 and 5 (reverse futility and IIR) at 142dfb9, findings 2, 3 and 6, and of commits 6 to 8,
+  // findings 4 and 5. An IIR node of depth d searches as a node of depth d - 1 in every later rule (the design's section 5);
+  // every node of every search here is held by check_h_nodes, which holds each of those rules at the depth the node
+  // searches at:
+  //  1. the reductions at an IIR node: the starts of Focused - Just Pawns and Very Small at depth 5, deepening off, IIR at
+  //     its default (4), the reductions with lmr_after 1 and lmr_pv_less 0, quiescence 0: an IIR node of depth 4 searches
+  //     at 3, where a quiet turn reduces to 1, asked to restore 2 (claims from ply 4);
+  //  2. the late-move caps at an IIR node: deep_positions() at depth 3 where h_depths reaches 2, IIR from depth 2,
+  //     deepening off, quiescence 2 and 0, the caps at their defaults (an IIR node of depth 2 has the cap of depth 1, 20,
+  //     not 32) and every cap different (1, 2, 3, 4): check_h_nodes holds the cap of the searched depth at every node;
+  //  3. board-rank pruning at an IIR node: wide_position(2, 0, 5) at depth 3, quiescence 0, IIR from depth 2, deepening
+  //     off, the limit off, rank_after 0 and rank_base 0: the rule's bar is (0 + 1) x the sub-moves at an IIR node of depth 2, and turns whose
+  //     sums lie between that bar and depth 2's are skipped there (check_h_nodes holds every turn the rule weighed);
+  //  4. node limits: deep_positions() where h_depths reaches 2 (every kSanitiserNe4Stride-th in a sanitiser build), depth 3,
+  //     quiescence 2 and 0, node limits 20 to 1,280, with history, killers, reverse futility at depth 1 with a margin of 0, IIR
+  //     from depth 2 and the null move from depth 1 (null_base 0): IIR nodes cut short (after a turn searched among them) and
+  //     nodes cut short in their null search, every outcome a legal turn;
+  //  5. a failed hint is a hint: every child of the start of Very Small holds in the table a whole turn that cannot replay
+  //     there (a White move where Black is to move), so each goes to the band; with IIR from depth 2 and the root at depth
+  //     3, none reduces itself (the design's section 5: "no hint (no table turn at all ...)").
+  HTally all;
+  std::size_t reducing_iir = 0;
+  {
+    for (const char* name : {"Focused - Just Pawns", "Very Small"}) {
+      SearchOptions o = h_options(0, true);
+      o.set_heuristics(false);
+      o.deepen = false;
+      o.iir = true;
+      o.lmr = true;
+      o.lmr_after = 1;
+      o.lmr_pv_less = 0;
+      const GameState root = start_of(name);
+      const Run run = run_search(net1(), root, 5, o);
+      const std::string where = std::string(name) + ", depth 5, IIR at its default and the reductions";
+      check_outcome(run.out, root, where);
+      all.add(check_h_nodes(run.nodes, 1, o, where, 4, false));
+      for (const NodeLog& n : run.nodes) {
+        if (n.rep.iir && n.rep.reduced > 0) ++reducing_iir;
+      }
+    }
+  }
+  std::size_t capped_iir[2] = {0, 0};
+  for (const Pos& p : deep_positions()) {
+    if (h_depths(p).back() != 2) continue;
+    for (int caps = 0; caps < 2; ++caps) {
+      for (const int turns : {2, 0}) {
+        SearchOptions o = h_options(turns, true);
+        o.set_heuristics(false);
+        o.deepen = false;
+        o.iir = true;
+        o.iir_min_depth = 2;
+        o.late_move_caps = true;
+        if (caps == 1) o.late_move_cap = {1, 2, 3, 4};
+        const Run run = run_search(net1(), p.state, 3, o);
+        const std::string where = p.name + ", depth 3, IIR from depth 2, the caps " + (caps == 0 ? "at their defaults" : "1, 2, 3, 4") + ", quiescence " +
+                                  std::to_string(turns);
+        check_outcome(run.out, p.state, where);
+        all.add(check_h_nodes(run.nodes, 1, o, where, 3, false));
+        for (const NodeLog& n : run.nodes) {
+          if (n.rep.iir && n.rep.cap != 0) ++capped_iir[caps];
+        }
+      }
+    }
+    drop_qreferences();
+  }
+  std::size_t rank_iir_between = 0;  // turns skipped by rank at an IIR node whose sums lie below depth d's bar
+  std::size_t rank_iir_weighed = 0;
+  {
+    const std::vector<Pos> rank_list = rank_positions();
+    const Pos& p = rank_list.front();
+    for (const int turns : {0}) {
+      SearchOptions o = h_options(turns, false);
+      o.set_heuristics(false);
+      o.deepen = false;
+      o.iir = true;
+      o.iir_min_depth = 2;
+      o.rank_pruning = true;
+      o.rank_after = 0;
+      o.rank_base = 0;
+      const Run run = run_search(net1(), p.state, 3, o);
+      const std::string where = p.name + ", depth 3, IIR from depth 2 and board-rank pruning far from its defaults, quiescence " + std::to_string(turns);
+      check_outcome(run.out, p.state, where);
+      all.add(check_h_nodes(run.nodes, 1, o, where, 3, false));
+      for (const NodeLog& n : run.nodes) {
+        if (!n.rep.iir) continue;
+        for (const fractal::RankWeighed& w : n.rep.rank_weighed) {
+          ++rank_iir_weighed;
+          const std::int64_t bar_asked = (std::int64_t{o.rank_base} + n.rep.result_depth) * static_cast<std::int64_t>(w.moves);
+          if (w.skipped && w.sum < bar_asked) ++rank_iir_between;
+        }
+      }
+    }
+  }
+  drop_qreferences();
+  std::size_t iir_cut_short = 0;
+  std::size_t iir_cut_short_after_a_turn = 0;
+  std::size_t limited = 0;
+  std::vector<Pos> reaching;
+  for (const Pos& p : deep_positions()) {
+    if (h_depths(p).back() == 2) reaching.push_back(p);
+  }
+  for (const Pos& p : sampled(reaching, "node limits with reverse futility, IIR and the null move", {}, kSanitiserNe4Stride)) {
+    for (const int turns : {2, 0}) {
+      for (std::uint64_t limit = 20; limit <= 1280; limit *= 2) {
+        SearchOptions o = h_options(turns, true);
+        o.set_heuristics(false);
+        o.deepen = false;
+        o.history = true;
+        o.killers = true;
+        o.reverse_futility = true;
+        o.rfp_depth = 1;  // (at every depth its test with a margin of 0 is the null move's, and it comes first: all_eight_far)
+        o.rfp_margin = 0;
+        o.iir = true;
+        o.iir_min_depth = 2;
+        o.null_move = true;
+        o.null_min_depth = 1;
+        o.null_base = 0;
+        o.node_limit = limit;
+        const Run run = run_search(net1(), p.state, 3, o);
+        const std::string where = p.name + ", depth 3, node limit " + std::to_string(limit) + ", quiescence " + std::to_string(turns);
+        check_outcome(run.out, p.state, where);
+        if (!run.out.turn) t5d_test::record_failure(__FILE__, __LINE__, where + ": no turn");
+        all.add(check_h_nodes(run.nodes, 1, o, where, 2, false));
+        for (const NodeLog& n : run.nodes) {
+          if (n.rep.iir && n.rep.end == NodeEnd::Aborted) {
+            ++iir_cut_short;
+            if (n.rep.searched > 0) ++iir_cut_short_after_a_turn;
+          }
+        }
+        ++limited;
+      }
+    }
+    drop_qreferences();
+  }
+  std::size_t failed_hints = 0;
+  {
+    const GameState root = start_of("Very Small");
+    MoveList moves;
+    generate_moves(root, moves);
+    REQUIRE(!moves.empty());
+    const std::optional<fractal::PackedMove> white = fractal::pack(moves[0]);
+    REQUIRE(white.has_value());
+    auto table = std::make_shared<TranspositionTable>(std::size_t{1} << 12);
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.deepen = false;
+    o.iir = true;
+    o.iir_min_depth = 2;
+    std::vector<NodeLog> logged;
+    SearchSeams seams;
+    seams.on_node = [&logged](const NodeReport& rep) {
+      logged.push_back({*rep.state, rep});
+      logged.back().rep.state = nullptr;
+    };
+    Search search(net1(), o, seams, table);
+    std::size_t planted = 0;
+    for (const GameState& child : successors_with_a_turn(root)) {
+      fractal::TableEntry e;
+      e.bound = Bound::None;
+      e.depth = 0;
+      e.whole = true;
+      e.moves[0] = *white;
+      e.moves_held = 1;
+      table->store(child.zobrist(), e);
+      ++planted;
+    }
+    const SearchOutcome out = search.run(root, 3);
+    check_outcome(out, root, "Very Small, start, failed hints below the root");
+    all.add(check_h_nodes(logged, 1, o, "Very Small, start, failed hints below the root", 2, false));
+    for (const NodeLog& n : logged) {
+      if (n.rep.q >= 0 || n.rep.ply != 1 || n.rep.hint != fractal::HintUse::Failed) continue;
+      ++failed_hints;
+      CHECK(!n.rep.iir);
+    }
+    std::printf("  failed hints: %zu planted, %zu nodes at ply 1 whose hint failed, none reduced itself\n", planted, failed_hints);
+  }
+  drop_qreferences();
+  std::printf("  %zu IIR nodes reduced a turn; IIR nodes with a cap: %zu (the caps at their defaults), %zu (1, 2, 3, 4); turns weighed by rank at "
+              "IIR nodes: %zu, %zu of them skipped below the bar of the depth asked; %zu searches under node limits: %zu IIR nodes cut short (%zu "
+              "after a turn searched), %zu nodes cut short in their null search; %zu nodes held, %zu claims\n",
+              reducing_iir, capped_iir[0], capped_iir[1], rank_iir_weighed, rank_iir_between, limited, iir_cut_short, iir_cut_short_after_a_turn,
+              all.null_cut_short, all.nodes, all.claims + all.stored_claims);
+  CHECK(reducing_iir > 0);
+  CHECK(capped_iir[0] > 0);
+  CHECK(capped_iir[1] > 0);
+  CHECK(rank_iir_between > 0);
+  CHECK(iir_cut_short > 0);
+  CHECK(iir_cut_short_after_a_turn > 0);
+  CHECK(all.null_cut_short > 0);
+  CHECK(failed_hints > 0);
+}
