@@ -2301,10 +2301,11 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
     }
   }
   // THE SEARCH READS HISTORY (the last reviews, E2's F3: history never read, its updates kept, was caught by a digest alone):
-  // with no table, at depth 3, a Search with history on alone that has run the other positions and was NOT cleared searches a
-  // position otherwise than a new Search does (same(): the outcome and every counter, digest_all's and more) at one position at
-  // least (at depth 2 none differs); with history off the same Search, not cleared, searches as a new one does at every position
-  // (killers are cleared at each run).
+  // with no table, at depth 3, a Search with history on alone that has run the other positions and was NOT cleared searches the
+  // mate in one and the mate in one beside optional boards otherwise than a new Search does (same(): the outcome and every
+  // counter, digest_all's and more), each required at its own position (a probe of 15 December 2026: 34 and 72 nodes against 35
+  // and 67; the starts of Very Small and Small search alike either way, and at depth 2 no position differs); with history off the
+  // same Search, not cleared, searches as a new one does at every position (killers are cleared at each run).
   std::size_t history_read = 0;
   std::size_t history_off_same = 0;
   for (const bool history : {true, false}) {
@@ -2320,13 +2321,15 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
         if (other.name != p.name) (void)used.run(other.state, 3);
       }
       const SearchOutcome b = used.run(p.state, 3);
-      if (history && !same(a, b)) ++history_read;
-      if (!history) {
-        if (same(a, b)) {
-          ++history_off_same;
-        } else {
-          t5d_test::record_failure(__FILE__, __LINE__, p.name + ": history off, a Search not cleared searches otherwise than a new one");
-        }
+      const bool differs = !same(a, b);
+      if (history) {
+        if (differs) ++history_read;
+        const bool must = p.name == "mate in one" || p.name == "a mate in one beside optional boards";
+        if (must && !differs) t5d_test::record_failure(__FILE__, __LINE__, p.name + ": history on, a Search not cleared searches as a new one does (history unread)");
+      } else if (differs) {
+        t5d_test::record_failure(__FILE__, __LINE__, p.name + ": history off, a Search not cleared searches otherwise than a new one");
+      } else {
+        ++history_off_same;
       }
     }
   }
