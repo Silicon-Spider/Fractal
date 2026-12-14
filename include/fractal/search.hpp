@@ -657,7 +657,9 @@
 // skipped (a SKIP; rank_skips) when the sum of its sub-moves' ranks is at least (rank_base + d) x the number of
 // its sub-moves (d the depth the node searches at); where only the guard or the threat keeps it, it is searched
 // (rank_withheld). A SUB-MOVE'S RANK is the number of options on the board it leaves that scored strictly higher
-// under the node's scorer, leaving that board and the arrivals on it included among the options; a jump is one
+// under the node's scorer than the sub-move itself did, both as the generator was given them at its construction (so
+// that history's updates in the node's subtree, which change a live score, change no rank: the review of commits 6 to
+// 8, finding 8), leaving that board and the arrivals on it included among the options; a jump is one
 // sub-move, ranked on the board it leaves ("the boards it moves on" read as the number of the turn's sub-moves: a
 // ruling). HOW THE RANKS ARE KEPT: the generator asks its scorer for every option of every playable board once, at
 // its construction (OptionScorer::leave and ::move); a scorer told to (record_scores) records each score it gives,
@@ -998,7 +1000,8 @@ class OptionScorer final : public t5d::TurnScorer {
   /// Whether scores were recorded: every option of every playable board, or none (header comment).
   bool recorded() const noexcept { return !scores_.empty(); }
   /// A sub-move's RANK: the number of recorded options of the board it leaves (m.from_timeline) that scored
-  /// strictly higher than it (its score as move_score gives it, no killer hit counted). 0 with no record.
+  /// strictly higher than it did (its recorded score; a sub-move the record does not hold is scored as move_score
+  /// gives it, no killer hit counted). 0 with no record.
   int rank(const t5d::Move& m) const;
 
  private:
@@ -1022,6 +1025,8 @@ class OptionScorer final : public t5d::TurnScorer {
   // move(), the generator's calls, while record_ is set), sorted on the first rank asked.
   bool record_ = false;
   mutable std::vector<std::pair<int, std::vector<std::int64_t>>> scores_;
+  // Each move's score as the generator was given it on the board it leaves (the same calls), for its own rank.
+  mutable std::vector<std::pair<t5d::Move, std::int64_t>> move_scores_;
   mutable bool sorted_ = false;
   void record(int timeline, std::int64_t score) const;
   int quiet_rank_counted(const t5d::Move& m, bool count) const noexcept;
@@ -1538,6 +1543,9 @@ struct NodeReport {
   /// scorer recorded every score), in the order it weighed them: its ranks' sum, its sub-moves, the turns searched and the
   /// best value when it was weighed, and whether it was skipped; filled only when a hook reads the reports.
   std::vector<RankWeighed> rank_weighed;
+  /// What the generator's bound read when the late-move cap stopped the node (NodeEnd::LateMoveCap), filled only when a
+  /// hook reads the reports.
+  std::optional<SumReading> cap_stop_reading;
   /// The turns it took into its tally, in the order it took them (the replayed hint, the generator's,
   /// the witness), filled only when a hook (SearchSeams::on_node) reads the reports.
   std::vector<std::vector<t5d::Move>> turns;
