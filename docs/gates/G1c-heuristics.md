@@ -2,7 +2,7 @@
 
 The fourth piece of step 8 of spec §14.2: killers and history (§5.3 [NT4]), and §6.1 steps 3, 4, 6 and 8 [NA3, NA4] (reverse futility, the null move, internal iterative reduction, late-move caps, late-move reductions, board-rank pruning), held honest by the rules of §6.3. It is built on quiescence ([G1c-quiescence.md](G1c-quiescence.md)), on `phase-1c-search` at `9083146`, in eight commits of one switch each after a first commit that lays their ground (the design's section 9), every switch committed OFF by default, and a tenth commit, of the session's arranging, that turns all eight on together and records the pins once (the ninth delegate's decision of 8 December 2026; "Delegate decisions"), under the conditions of `docs/gates/G1b.md` ruling 11, of the fourth delegate's decision on the starting values, and of the delegate decision of 4 December that part c may be built and tested on the session's MacBook Air (Apple M4) rather than the desktop. Every figure below was measured on that machine under Apple clang 15.0.0 unless it says otherwise. The design is the session's, after the three reviews of "The design review"; five builders build it, one after another, each extending this report.
 
-**Result.** To be written when the last switch is on.
+**Result.** As the builders leave it (the tenth commit, which turns the eight on and records the pins, is the session's): the eight devices are built, each behind its own switch of `SearchOptions`, every switch off by default, every number a range-checked field in the table's tag; with every switch off the search is the quiescence piece's, node for node, and no pin moved in any commit (the bench's signature 15630643317106850130, the search check's four lines and the self-play short run, "as pinned" at every commit). With all eight on, the search check finds nothing at CI's parameters and at 10,000 nodes, every proven claim of every node of the suite's searches is true of the reference at the depth it is of (`check_h_nodes`, over each device alone, all eight together, the numbers far from their defaults and at them), and the fault table over the piece, planted again on the final tree, holds 285 faults: 274 caught by a case that is not a pin, 10 missed and argued (five equivalent, three that change no search the suite makes, two caught by chain digests alone: ruling 20), and one whose code is gone (the first review's simulated reduction, superseded by the reductions themselves). Two reviews were closed in the closing's two commits before it ("The reviews"). The suite is past the common brief's guide under the sanitisers ("The suite under the sanitisers", ruling 15), and the session divides CI's scalar-path job before the merge.
 
 ## What was read
 
@@ -917,6 +917,42 @@ All 26 caught by a case that is not a pin. N22 (the threat set on any mate score
 
 **Its checks**: under "Checks", the null move's commit.
 
+## The whole piece, measured: all eight on against all off
+
+**For scale, nothing tuned** (the design's section 9's list, and the fourth delegate's figures): every switch on against every switch off, every number at its default; the bench's 24 positions, a search to depth 4 and one to depth 6 under a cap of 200,000 nodes, and one under the bench's limit of 5,000 nodes; thread CPU seconds; Apple clang 15.0.0, Release, the MacBook Air, 9 December 2026, load averages 20 at the start and 10 at the end. The arm with all eight on is the null move's arm above, count for count; the arm with all off is the quiescence piece's search, the history commit's "history off" arm count for count.
+
+| | All eight on | All off |
+| --- | ---: | ---: |
+| Positions complete at depth 4 (of 24) | 16 | 14 |
+| Nodes to depth 4, the 14 complete in both | 19,613 | 71,726 |
+| Thread CPU seconds to depth 4 for them | 1.20 | 4.02 |
+| Positions complete at depth 6 (of 24) | 13 | 12 |
+| Nodes to depth 6, the 12 complete in both | 63,695 | 614,520 |
+| Thread CPU seconds to depth 6 for them (nodes a second) | 11.08 (5,749) | 67.20 (9,145) |
+| Depths completed under the bench's limit of 5,000 nodes, summed over 24 | 98 | 81 |
+| Same root turn at depth 4, of the 14 complete in both | 12 | |
+| Mean absolute difference of exact root values at depth 4 (13 roots) | 69.4 | |
+| Proven wins or losses at depth 4 | 1 | 1 |
+| First-turn cut-off share at the main search's cut-offs (depth 4) | 0.739 (16,006 of 21,659) | 0.832 (31,628 of 38,032) |
+| Killer hits (depth 4) | 24,058 | 0 |
+| Inner evaluations a node (step 3) | 0.032 | 0 |
+| **Reverse-futility returns** (every search of the three) | 48,270 | 0 |
+| **Reductions made; searched again after a shallower result above alpha; restored in check** | 11,881; 1,109 (9.3%); 42 (0.35%) | 0 |
+| Deep reductions | 230 | 0 |
+| IIR nodes | 25 | 0 |
+| Null searches; cuts (96.0%); mate threats; refused | 4,893; 4,698; 15; 0 | 0 |
+| Caps reached; cap skips; caps withheld by the guard | 5,765; 1,351,670; 5 | 0 |
+| Rank skips; withheld by the guard or the threat | 18,066; 13 | 0 |
+| **Cutting quiet turns with more than `killer_moves` (4) sub-moves** (depth 4) | 197 of 5,668 (3.5%) | (none counted: history and killers off) |
+| `generators_built` | 924,752 | 1,107,220 |
+| `generators_stopped_by_nodes` | 245 | 260 |
+| `detector_calls` | 106 | 206 |
+| `detector_stopped_by_nodes` | 11 | 19 |
+
+The eight together cut the nodes to depth 6 by nine tenths where both arms complete, and the bench's node limit reaches 17 more depths over the 24 positions; stopped generators and stopped detector calls fall (260 to 245, 19 to 11). FOR FERGUS: the saving comes with a fall in root-turn agreement: at depth 4 the root's turn differs at 2 of the 14 positions complete in both arms, and the exact root values differ by 69.4 on average over 13 (the null move alone accounts for 2 of 15 and 40.5, above). The first-turn cut-off share falls with all eight on (0.739 against 0.832): with the pruning devices on, the nodes left to cut are the harder ones, and history and killers alone raised it (0.840 against 0.832, the history commit). Nodes a second fall (9,145 to 5,749) because the nodes left are dearer (fewer leaves and cut nodes, more generators a node); seconds here are for scale only. Nothing is tuned and no default is decided by these figures (the ninth delegate's decision: all eight go on together in the tenth commit).
+
+**Measured again on the final tree** (15 December 2026, 02:10 to 02:20, load averages 3 to 4, the final fault run beside it): after the review of commits 6 to 8 changed `rank()` to read the recorded score, the null move's measurement (all eight on against the seven others) was run again with the same program on the final tree's libraries. Every count of every position in both arms equals the first run's (1,920 cells; the CPU seconds apart, which are for scale only), so every figure of this section and of the null move's stands for the final tree.
+
 ## The suite under the sanitisers
 
 The suite follows the sixth delegate's conditions 1 to 12 and the seventh's 8 and 15 from its first commit (condition 11 asks for this section; it grows with the suite):
@@ -1048,6 +1084,56 @@ The killers' model case first compared every ply's killers at every node and too
 
 **After the caps, the reductions and rank pruning (builder 4, 9 December 2026): NOT MEASURED under the sanitisers.** The machine's load (11 to 35, the session's runs beside these) and the battery's pause on 8 December left no room for the address and undefined behaviour build. What is known, Release, Apple clang 15.0.0, each case alone at loads of 7 to 30: the late-move caps' cases 0.06 s, about 1 s and 8.1 user s (32.3 x 10^9 instructions for the third); the caps' chain digest 72.5 user s (490.2 x 10^9); the reductions' where case 0.06 s (0.4 x 10^9), their built case 66.2 user s (331.0 x 10^9), their chain digest 69.3 user s (490.0 x 10^9); rank pruning's built case 34.0 user s (168.6 x 10^9); and the honesty sweep's default case, with every row of these commits, 316.8 user s (1,705.2 x 10^9) against builder 3's whole default heuristics suite of 327.4 user s. The three chain digests take `sampled()`'s stride under a sanitiser (6 of 82 positions); the built cases run whole. **The default heuristics cases are now past "about 300 s" in Release**; the session measures them under the sanitisers before the push and divides the scalar-path job if needed (ruling 44 of `G1c-driver.md`), as the brief allows. Nothing was thinned for it.
 
+**Its cost, the final tree** (the closing: the two reviews' commits and the closing's sample, every device's cases; `S/wt-b5a` at the second review's commit with the closing's suite, address and undefined behaviour, RelWithDebInfo, `-DFRACTAL_WERROR=ON`, Apple clang 15.0.0, the MacBook Air; each default case alone under `/usr/bin/time -l`, with `ASAN_OPTIONS=halt_on_error=1:detect_stack_use_after_return=1` and `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`; the widest path, then `FRACTAL_SIMD=scalar`, then the full-sample switch `FRACTAL_FULL_SAMPLE=1` on the widest path; 15 December 2026, 00:16 to 01:42, load averages 3 to 6 with the final fault run beside it; seconds for scale only). Every case passed on every path (exit 0, "0 failed"); the largest resident set was 1,628 MB (the full sample). The cases are ordered by their instructions on the scalar path; a thinned case names its sample:
+
+| Case | Widest path: user s | x 10^9 instructions | `FRACTAL_SIMD=scalar`: user s | x 10^9 instructions | Full sample (widest): user s | x 10^9 instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| the reductions' case | 283.42 | 5,918.4 | 718.72 | 14,467.9 | 282.19 | 5,926.3 |
+| the honesty sweep (5 of 12 positions; 6 of 12 positions; 6 of 84 positions) | 246.29 | 5,101.1 | 728.52 | 14,418.7 | 748.96 | 15,473.9 |
+| the null move's case | 85.05 | 1,842.2 | 244.23 | 5,030.0 | 84.02 | 1,842.0 |
+| rank pruning's case | 81.01 | 1,755.7 | 223.26 | 4,634.9 | 79.63 | 1,755.6 |
+| the mate in two | 80.03 | 1,726.9 | 217.07 | 4,465.1 | 82.47 | 1,727.3 |
+| NM15 (a) (4 of 12 positions) | 31.56 | 721.9 | 90.38 | 1,679.3 | 46.83 | 999.3 |
+| IIR's entry | 17.64 | 391.0 | 36.14 | 760.5 | 18.39 | 391.4 |
+| history's model | 10.54 | 230.1 | 28.30 | 588.7 | 12.12 | 230.3 |
+| IIR's later rules (4 of 11 positions) | 8.44 | 116.3 | 16.92 | 355.6 | 22.04 | 485.5 |
+| the killers' model (3 of 7 positions) | 1.93 | 41.4 | 7.64 | 157.9 | 38.70 | 809.2 |
+| a cleared Search | 1.48 | 31.7 | 6.54 | 134.2 | 1.56 | 31.7 |
+| depth three (4 of 5 positions) | 1.76 | 36.7 | 5.35 | 110.7 | 1.98 | 40.4 |
+| digest: IIR (6 of 82 positions) | 2.18 | 47.5 | 4.90 | 103.2 | 164.84 | 3,621.6 |
+| digest: caps (6 of 82 positions) | 2.19 | 47.3 | 4.95 | 102.8 | 155.32 | 3,601.4 |
+| the caps' case | 1.42 | 30.8 | 4.21 | 88.0 | 1.35 | 30.8 |
+| digest: all eight (6 of 82 positions) | 1.91 | 41.5 | 4.09 | 87.8 | 104.12 | 2,142.1 |
+| digest: reductions (6 of 82 positions) | 2.02 | 41.5 | 4.08 | 87.8 | 94.15 | 2,141.2 |
+| digest: rank (6 of 82 positions) | 1.87 | 41.5 | 4.10 | 87.8 | 94.15 | 2,142.7 |
+| a deeper table cut | 0.61 | 12.3 | 1.83 | 37.8 | 0.63 | 12.3 |
+| digest: reverse futility (6 of 82 positions) | 0.64 | 14.2 | 1.16 | 24.0 | 13.81 | 291.0 |
+| digest: history (6 of 82 positions) | 0.67 | 14.2 | 1.15 | 23.7 | 14.04 | 290.4 |
+| digest: killers (6 of 82 positions) | 0.67 | 14.2 | 1.11 | 23.6 | 13.66 | 290.1 |
+| every switch off (6 of 82 positions) | 0.64 | 14.2 | 2.48 | 23.6 | 13.58 | 293.9 |
+| the tag | 2.35 | 22.1 | 3.74 | 22.1 | 2.28 | 22.1 |
+| a long killer | 0.28 | 5.9 | 0.81 | 16.8 | 0.28 | 6.3 |
+| the caps at depth 1 (7 of 84 positions) | 0.30 | 6.2 | 0.72 | 14.2 | 9.79 | 221.6 |
+| history's arithmetic | 0.22 | 4.8 | 0.19 | 4.9 | 0.22 | 4.8 |
+| the bands (6 of 84 positions) | 0.11 | 2.0 | 0.11 | 2.0 | 0.46 | 8.4 |
+| the options | 0.09 | 1.7 | 0.09 | 1.7 | 0.09 | 1.7 |
+| the rank | 0.10 | 1.7 | 0.09 | 1.7 | 0.09 | 1.7 |
+| IIR's conditions | 0.09 | 1.6 | 0.10 | 1.6 | 0.09 | 1.6 |
+| the reductions' conditions | 0.09 | 1.6 | 0.09 | 1.6 | 0.09 | 1.6 |
+| the layout's limit | 0.09 | 1.6 | 0.08 | 1.6 | 0.09 | 1.6 |
+| the sample's helper (2 of 9 node limits; 5 of 35 positions) | 0.01 | 0.6 | 0.01 | 0.6 | 0.01 | 0.6 |
+| the null move's conditions | 0.01 | 0.3 | 0.01 | 0.3 | 0.01 | 0.3 |
+| history's index | 0.00 | 0.3 | 0.00 | 0.3 | 0.01 | 0.3 |
+| as_shallower | 0.00 | 0.2 | 0.01 | 0.2 | 0.00 | 0.2 |
+| reverse futility's conditions | 0.00 | 0.2 | 0.00 | 0.2 | 0.00 | 0.6 |
+| the caps' conditions | 0.00 | 0.2 | 0.00 | 0.2 | 0.00 | 0.3 |
+| killers by hand | 0.00 | 0.2 | 0.00 | 0.2 | 0.00 | 0.6 |
+| **The suite and the helper's case** | **867.71** | **18,283.7** | **2,363.18** | **47,563.8** | **2,102.05** | **44,844.6** |
+
+After this run the closing gave the honesty sweep a count of every call of the `in_check` seam and the depth-three case a count of the reports' killer hits (C17 and P18b, "Faults planted"); both cases were run again under both paths and passed, at 5,103.2 and 14,418.7 x 10^9 instructions (the sweep) and 36.7 and 110.7 (the depth-three case), as before.
+
+**The suite is far past the common brief's guide on both paths** (1,900 and 3,500 x 10^9 instructions at the committed sample): 18,283.7 x 10^9 on the widest path and 47,563.8 x 10^9 on the scalar one, 867.7 and 2,363.2 user seconds. Every assertion that a kind was reached holds in the sample (each case passed), and nothing was thinned to bring it down (the brief: the session divides the scalar-path job by suite before the merge, ruling 44 of `G1c-driver.md`; ruling 15). Where the cost comes from: the honesty sweep (5,101.1 on the widest path; at the IIR commit it was 992.5 at its own sample) holds every node of its rows to `check_h_nodes`, and its two rows of the late-move reductions at depth three take position 10 of `depth_three_sweep_positions()`, an optional board for each side, by name in a sanitiser build (16,693 and 30,631 nodes against 1,640 and 695 without it): the stride's sample met no search again of a reduced turn and fell below the r 8 row's floors (the earlier builder 5's run of 9 December, which failed "lmr_researches never fired"; the kind is added by name, as the brief requires); the reductions' built case (5,918.4) holds 24 searches at depth 4 for the review of commits 6 to 8's searches again cut short, besides its seven built searches; the null move's case (1,842.2) holds (c)'s position at depth 5 under seven node limits twice (IIR off and on) and its two searches for the second review of commits 4 and 5; rank pruning's case (1,755.7) holds Misc - Timeline Strategos at depth 5. The rules `check_h_nodes` gained in the two reviews' closings are held at every node of every case. The alternatives, not taken: those three parts sampled by a named constant in a sanitiser build (the review's faults they catch were caught in Release and are caught at any sample that keeps one firing element), or moved to `long_` cases, which would leave D10, Y11 and Y12, D16 to the long run.
+
 ## Faults planted
 
 Each fault was planted alone in the builders' worktree, the suite built (Release unless marked A: address and undefined behaviour, RelWithDebInfo), the named cases run, and every file restored byte for byte (a SHA-256 of every source before and after, compared). The design's section 10 asks for at least 50 over the piece; most of its list belongs to the devices' commits. These are the helper's and the machinery's.
@@ -1107,6 +1193,312 @@ The helper's first run in the machinery's commit failed on its own: the heuristi
 - **C14, `plain()` leaving the heuristics as they are**: every switch is off by default, so `plain()` is the same search. The options case checks `plain()` switch by switch and fails on it from the last commit, which turns the defaults on (every device is committed with its switch off: the ninth delegate's decision; corrected in the history commit, which first said "the first commit that turns a default on").
 - **C19, a node's entry carrying no static evaluation**: no node evaluates at step 3 with every switch off. `check_h_nodes` requires the evaluation in exactly the entries of nodes that evaluated. (Caught from the review's commit on, by the default honesty case's every-switch-on row, as R14b: "The first review closed".)
 - **C22, the q-node leaving `result_depth_` as it was**: equivalent, not only in this commit. Every user of a q-node's result needs depth 0, and the member never holds less than 0, so a stale value is never less than what is needed. The q-node writes it all the same, so that the rule "the callee's last act on every return" has no exception.
+
+**The whole table, planted again on the final tree** (the closing; the design's section 10 asks for at least 50 over the piece, each planted alone, each caught by a case that is not a pin, each file restored byte for byte). Every fault of the earlier builders' tables (the helper's, the machinery's, history's, the first review's closing, the killers', reverse futility's, IIR's, the second review's closing, the caps', the reductions', rank pruning's and the null move's), the first review of commits 4 and 5's six, the faults of the two reviews this builder closed (those no case failed, and those each review caught itself), and the 33 faults the review of commits 2 and 3 prepared and never ran (the review of commits 6 to 8, finding 9): 285 in all. Each was planted alone in the builders' copy `S/wt-b5`, which held the final tree's sources (the second review's commit with the closing's suite, whose changes are of a sanitiser build's sample alone), built in Release with warnings as errors (Apple clang 15.0.0), its named cases run in order and, when none failed, every default case of the suite; every file was restored byte for byte, its SHA-256 compared (14 and 15 December 2026, load averages 2 to 8 with the sanitiser run, the long cases and the measurement beside it). KL11 is planted with `(void)keep` (as first planted it did not build under warnings as errors); RK15 is anchored on `rank()` as it now reads the recorded score; IR13, IR14, RK07, RK14, C17, P18b and P25, which a recorded digest caught first, were planted again with every chain digest's case left out, and the row gives what then failed (C17, a verdict's call of `in_check` not counted, failed none until the closing made the honesty sweep count every call of the `in_check` seam against `checks_asked`); K13, C15, C16, C18 and P32 fail a direct assertion of `heuristics_every_switch_off_is_the_quiescence_pieces_search_node_for_node` (a counter that must be 0, or equal to the reports', with every switch off), not its digest. The review of commits 2 and 3's prepared faults were written against `199ca5a`: P10, P11, P12, P15 and P26 are anchored again on the final code (the same changes), P28 is KL11 and is planted as KL11 is, and SIMC, the first review's simulated reduction, has no anchor since the reductions' commit (it is superseded by the real reductions and their faults: LR01 to LR20).
+
+274 caught by a case that is not a pin, 10 missed (each argued below and in ruling 20), 1 neither (SIMC, whose code is gone: above).
+
+| Table | Planted | Caught |
+| --- | ---: | ---: |
+| earlier | 177 | 170 |
+| null | 26 | 26 |
+| review 4-5 (first) | 6 | 6 |
+| review 4-5 (second) | 14 | 14 |
+| review 6-8 | 9 | 8 |
+| review 6-8 (caught by it) | 13 | 13 |
+| review 4-5 (second, caught by it) | 7 | 7 |
+| review 2-3 (unrun) | 33 | 30 |
+
+**Missed, and why** (none can make a claim false in any search the suite makes; ruling 20): LR03 (the first turn reduced: `lmr_after` is 1 or more, so no turn is reduced before one is searched, and the guard holds there too: equivalent); LR15 and R18 (`r_depth` not updated after PVS's search again: that search is at d - 1, the depth needed, and the result before it was a full-depth one, so the take rule takes either whole: equivalent); KL12 (killers read with their switch off: recorded only with it on and cleared at every run, so empty with it off: equivalent); K10 (the quiescence scorer's role test dropped: the scorer made for a q-node takes no quiet order, so its quiet rank is 0 either way: equivalent); RK06 (rank pruning at the root: the root is a PV node in every search of the suite); CP01 (a cap's pass-over not marked a skip: every pass-over of the suite's searches is followed by the cap's stop, itself a skip, or by a cut-off); D01 (a shallower proven mate kept whole at `take()`: only the design's (h), ruling 6); and two the review of commits 2 and 3 prepared, which only the chain digests of the killers' and IIR's commits catch: P18b (a q-node's killer hits not summed into the counter) and P25 (a q-node in check ordering its evasions with no quiet order). Each changes no claim (a counter, and the order of evasions whose cap is a skip); no search of a case that is not a pin reaches a q-node in check that scores a killer sub-move (a q-node's ply holds killers only where main nodes of that ply cut off, which needs a reduction or a null move beside killers and quiescence, as the long all-eight rows have), and the depth-three case's new count of the reports' killer hits against the counter met none at q-nodes. 
+
+
+| Fault | Table | What was planted | Caught by |
+| --- | --- | --- | --- |
+| S01 | earlier | a kind's assertion (a mated q-node, NM15 (a)) compiled out of a sanitiser build | the sample's helper |
+| S03 | earlier | the full-sample switch read in a build without the definition (it thins unless set) | the sample's helper |
+| S04 | earlier | the stride applied from the second element | the sample's helper |
+| S05 | earlier | sample_indices off by one at the list's end | the sample's helper |
+| S06 | earlier | the Lazy SMP case's searches with quiescence off on every thread | `threads_quiescence_q_nodes_on_gos_of_two_and_four_threads` |
+| S07 | earlier | floor_of reversed | the sample's helper |
+| S08 | earlier | an extra index past the list's end accepted when every position is taken | the sample's helper |
+| S09 | earlier | the determinism sweep's node limits sampled outside a sanitiser build (round the helper) | `quiescence_determinism_and_a_sweep_of_node_limits` |
+| S10 | earlier | one of the determinism sweep's six positions dropped | `quiescence_determinism_and_a_sweep_of_node_limits` |
+| M04 | earlier | FRACTAL_FULL_SAMPLE read in a Release build (inside the block), a 0 thins | the sample's helper |
+| M22 | earlier | a kind's assertion guarded by kSanitiserBuild outside the helper's block | the sample's helper |
+| M23 | earlier | the long lists' stride raised to 32 | the sample's helper |
+| X08 | earlier | scan: the case's end marker never met (allow-list to the end of the file), alone | the sample's helper |
+| X08m | earlier | scan: the case's end marker never met, with M22 | the sample's helper |
+| X08r | earlier | the section after the case renamed (no scan code touched), with M22 | the sample's helper |
+| H01 | earlier | the heuristics suite names the build's kind (a kind guarded by it) | the sample's helper |
+| H02 | earlier | the heuristics suite reads the full-sample switch itself | the sample's helper |
+| H03 | earlier | the block's begin marker also written in the heuristics suite | the sample's helper |
+| SIMW | earlier | a simulated reduction of every later turn at a node of depth >= 2, its result taken whole (the review's SIMW), behind no switch | the honesty sweep |
+| SIMWh | earlier | the same behind the history switch | the honesty sweep |
+| R06 | earlier | take() ignores taken_result (C07) | the honesty sweep |
+| R13b | earlier | step 3 evaluates at PV nodes and with a mate score in the window (the review's R13b) | depth three |
+| R14b | earlier | a node's entry without its step-3 evaluation (C19) | the honesty sweep |
+| R15 | earlier | result_depth_ = kMaxPly on every return of node() | the reductions' case |
+| R17 | earlier | a restored node keeps the reduced result depth (C20) | the reductions' case |
+| R18 | earlier | r_depth not updated after PVS's re-search | MISSED |
+| T01 | earlier | the count of typed results not kept (take) | the honesty sweep |
+| T02 | earlier | the count of typed results counted for every result | the honesty sweep |
+| T03 | earlier | the restore depth not reported | the reductions' case |
+| KL01 | earlier | killers not cleared at run() | the killers' model |
+| KL02a | earlier | a killer read from another ply (the parent's, ply - 1) | the killers' model |
+| KL02b | earlier | a killer read from another ply (two below, the same side's) | the killers' model |
+| KL02c | earlier | a killer recorded at another ply (ply + 1) | the killers' model |
+| KL03 | earlier | a killer recorded at a q-node (a quiet evasion that cuts off) | the killers' model |
+| KL04 | earlier | a killer recorded by the replayed hint's cut-off | the killers' model |
+| KL05 | earlier | a killer recorded from a table cut (the entry's turn, unpacked) | the killers' model |
+| KL06 | earlier | the killers switch left out of the tag | the tag |
+| KL07 | earlier | killer_moves left out of the tag | the tag |
+| KL08 | earlier | the killers' default left on | the options |
+| KL09 | earlier | the first and second killers' ranks swapped | the bands |
+| KL10 | earlier | a new killer equal to the first moves it to the second | killers by hand |
+| KL11 | earlier | killer_moves ignored (every sub-move held) (with (void)keep: the first plant did not build) | killers by hand |
+| KL12 | earlier | killers read with their switch off (history on) | MISSED |
+| KL13 | earlier | killers recorded with their switch off and read with it on: recorded only with history | the killers' model |
+| KL14 | earlier | the killer hits not summed into the counter | the killers' model |
+| KL15 | earlier | clear() leaving the killers (clear_heuristics clears history alone) | the killers' model |
+| KL16 | earlier | the quiescence scorer reading the killers (the role test dropped, the order given) | the honesty sweep |
+| KL17 | earlier | the engine's new game leaving the helpers' killers and history | the threads case |
+| RF01 | earlier | reverse futility returning proven | the mate in two |
+| RF02 | earlier | reverse futility at a PV node | reverse futility's conditions |
+| RF03 | earlier | reverse futility in check (no check status asked) | the mate in two |
+| RF03b | earlier | reverse futility in check (the check status asked and not read) | the mate in two |
+| RF04 | earlier | reverse futility with beta a mate score | reverse futility's conditions |
+| RF05 | earlier | reverse futility with alpha a mate score | reverse futility's conditions |
+| RF06 | earlier | a reverse-futility cut stored in the table | the mate in two |
+| RF07 | earlier | the range check of rfp_margin missing (a negative margin accepted) | the options |
+| RF08 | earlier | reverse futility's default left on | the options |
+| RF09 | earlier | the margin not multiplied by the depth | reverse futility's conditions |
+| RF10 | earlier | reverse futility one depth past rfp_depth | reverse futility's conditions |
+| RF11 | earlier | reverse futility at the root | reverse futility's conditions |
+| RF12 | earlier | the switch not read | reverse futility's conditions |
+| RF13 | earlier | the check status asked before the value test | the mate in two |
+| RF14 | earlier | reverse_futility left out of the tag | the tag |
+| RF15 | earlier | rfp_margin left out of the tag | the tag |
+| RF16 | earlier | the cut returns beta instead of its value | the mate in two |
+| RF17 | earlier | the cut taken one margin early (e - margin x (d - 1)) | the mate in two |
+| C19 | earlier | an entry stored without the step-3 evaluation (the review's C19, R14b) | the mate in two |
+| IR01 | earlier | an IIR node returning its result as found (proven, not typed by as_shallower) | IIR's entry |
+| IR02 | earlier | an IIR node's entry stored at d, the depth it was asked for | IIR's entry |
+| IR03 | earlier | IIR at the root | IIR's conditions |
+| IR04 | earlier | IIR with a band hint present (only a replayed hint counted) | IIR's entry |
+| IR05 | earlier | the range check of iir_min_depth missing (iir_min_depth 1 accepted) | the options |
+| IR06 | earlier | IIR's default left on | the options |
+| IR07 | earlier | marked as reduced and not reduced (the depth not lowered) | IIR's entry |
+| IR07b | earlier | searched at d and reported and stored at d - 1 (the children not reduced) | IIR's entry |
+| IR08 | earlier | an IIR node's result depth left at d - 1 | IIR's entry |
+| IR09 | earlier | the switch not read | IIR's conditions |
+| IR10 | earlier | IIR one depth above iir_min_depth only | IIR's conditions |
+| IR11 | earlier | iir left out of the tag | the tag |
+| IR12 | earlier | iir_min_depth left out of the tag | the tag |
+| IR13 | earlier | as_shallower applied at every node (planted again with the chain digests left out) | the honesty sweep |
+| IR14 | earlier | IIR's count not kept (planted again with the chain digests left out) | the honesty sweep |
+| P31 | earlier | quiet_cutoffs_over_killer_size never incremented (the review's P31, H2) | a long killer |
+| P31b | earlier | the over-size count read at >= (a turn of exactly killer_moves sub-moves counted) | a long killer |
+| K21 | earlier | a killer of a multi-sub-move turn keeps every sub-move (killer_moves ignored) | a long killer |
+| K22 | earlier | a killer keeps the turn's last sub-move, not its first | `exit 1 in test_switches_set_the_named_switches_on` |
+| CP01 | earlier | a cap's pass-over not a skip | MISSED |
+| CP02 | earlier | the cap's stop not a skip | the caps' case |
+| CP03 | earlier | the cap applied under the mate guard | the caps' case |
+| CP04 | earlier | the cap at the root | the caps at depth 1 |
+| CP05 | earlier | the cap counting captures (every turn counted as quiet) | the caps' case |
+| CP06 | earlier | the PV factor not applied | the caps' case |
+| CP07 | earlier | a cap at depth 5 (late_move_cap[3] read) | the caps' conditions |
+| CP08 | earlier | the caps' default left on | the options |
+| CP09 | earlier | late_move_caps left out of the tag | the tag |
+| CP10 | earlier | late_move_cap's numbers left out of the tag | the tag |
+| CP11 | earlier | the range check of late_move_cap missing | the options |
+| CP12 | earlier | the stop not reading a hinted sub-move left | the caps' case |
+| CP13 | earlier | the stop not reading a capture left | the caps' case |
+| CP14 | earlier | the replayed hint not counted among the quiet turns | the caps' case |
+| CP15 | earlier | the switch not read | the caps' conditions |
+| CP16 | earlier | a pass-over counted as searched (the quiet count raised) | the caps' case |
+| LR01 | earlier | a reduced result taken as proven (its depth read as the unreduced one) | the reductions' case |
+| LR02 | earlier | a reduced EXACT mate taken as proven EXACT (as_shallower keeps a proven mate whole) | as_shallower |
+| LR03 | earlier | the first turn reduced | MISSED |
+| LR04 | earlier | a capture reduced | the reductions' conditions |
+| LR05 | earlier | a reduction under the mate guard | the reductions' conditions |
+| LR06 | earlier | not searched again after a shallower result passed alpha | the reductions' case |
+| LR07 | earlier | a child in check left reduced (no request to restore) | the reductions' case |
+| LR08 | earlier | a restored child reporting the reduced depth (R17) | the reductions' case |
+| LR09 | earlier | the result-depth member left stale: kMaxPly on every return of node() (R15) | the reductions' case |
+| LR10 | earlier | the reduced result taken when its search again is cut short | the reductions' case |
+| LR11 | earlier | a reduced child of depth 0 | the reductions' conditions |
+| LR12 | earlier | the mate threat ignored by reductions | the reductions' conditions |
+| LR13 | earlier | the reductions' default left on | the options |
+| LR14 | earlier | take() ignores taken_result (R06) | the honesty sweep |
+| LR15 | earlier | r_depth not updated after PVS's search again (R18) | MISSED |
+| LR16 | earlier | lmr left out of the tag | the tag |
+| LR17 | earlier | lmr_r left out of the tag | the tag |
+| LR18 | earlier | a PV node's reduction not lessened | the reductions' conditions |
+| LR19 | earlier | the deeper reduction never taken | the reductions' conditions |
+| LR20 | earlier | the switch not read | the reductions' conditions |
+| LR12b | earlier | the mate threat ignored by reductions at the node (the call passes none) | the reductions' case |
+| LR05b | earlier | the mate guard ignored by reductions at the node (the call passes none) | the reductions' case |
+| RK01 | earlier | board-rank pruning at a PV node | rank pruning's case |
+| RK02 | earlier | board-rank pruning of a one-move turn (rank_min_moves not read) | rank pruning's case |
+| RK03 | earlier | ranks counted from below | the rank |
+| RK04 | earlier | the mate threat ignored by board-rank pruning | rank pruning's case |
+| RK05 | earlier | board-rank pruning under the mate guard | rank pruning's case |
+| RK06 | earlier | board-rank pruning at the root | MISSED |
+| RK07 | earlier | rank_after not read (planted again with the chain digests left out) | rank pruning's case |
+| RK08 | earlier | the bar without the depth | rank pruning's case |
+| RK09 | earlier | board-rank pruning's default left on | the options |
+| RK10 | earlier | rank_pruning left out of the tag | the tag |
+| RK11 | earlier | rank_base left out of the tag | the tag |
+| RK12 | earlier | a turn skipped by rank not a skip | rank pruning's case |
+| RK13 | earlier | a capture skipped by rank (quiet not read) | rank pruning's case |
+| RK14 | earlier | the switch not read (planted again with the chain digests left out) | the honesty sweep |
+| RK15 | earlier | a sub-move ranked on the board it arrives on (anchored on the rank that reads the recorded score) | the rank |
+| K01 | earlier | the malus given to captures (every turn searched before the cut-off lowered) | history's model |
+| K02 | earlier | gravity's sign (h + delta + h x |delta| / H) | history's arithmetic |
+| K05 | earlier | history indexed by the promoted kind | history's index |
+| K06 | earlier | history indexed by the source square | history's index |
+| K07 | earlier | clear() (and the new game) leaving history | a cleared Search |
+| K08 | earlier | clear() clearing history only behind the table test | a cleared Search |
+| K10 | earlier | the quiescence scorer taking a quiet rank (the role test dropped) | MISSED |
+| K11 | earlier | b from the depth, not its square | history's model |
+| K12 | earlier | history updated by the replayed hint's cut-off | history's model |
+| K13 | earlier | history updated with its switch off (quiet_cutoff run and history written whatever the switches) | every switch off |
+| K14 | earlier | a quiet rank of h alone (history_max not added) | the bands |
+| K15 | earlier | history read under the opponent's colour | the bands |
+| K16 | earlier | a quiet replayed hint not lowered before a quiet cut-off | history's model |
+| K17 | earlier | the engine's new game clearing the first search's history only | the threads case |
+| K18 | earlier | L left at 1 with history on | NM15 (a) |
+| K19 | earlier | history's default left on | the options |
+| HK21 | earlier | history_max left out of the tag | the tag |
+| C01 | earlier | as_shallower: proven whenever the value is a mate score (the second draft's rule) | as_shallower |
+| C02 | earlier | as_shallower: the win half keeps its bound (an EXACT mate stays EXACT) | as_shallower |
+| C03 | earlier | as_shallower: the loss half dropped | as_shallower |
+| C04 | earlier | as_shallower: a stalemate's EXACT 0 kept proven | as_shallower |
+| C05 | earlier | as_shallower: an unproven mate score not cleared to the clamp | as_shallower |
+| C06 | earlier | the take rule with > for >= | as_shallower |
+| C08 | earlier | the tag: a number left out (null_divisor) | the tag |
+| C09 | earlier | the tag: a switch left out (iir) | the tag |
+| C10 | earlier | the tag: late_move_cap[3] left out | the tag |
+| C12 | earlier | a range widened (null_min_pieces to 65) | the options |
+| C13 | earlier | set_heuristics leaves iir as it was | the options |
+| C15 | earlier | every node of depth 1 or more evaluates at step 3 | every switch off |
+| C16 | earlier | step 3 wanted for reverse futility with its switch off | every switch off |
+| C17 | earlier | a verdict's call of in_check not counted (planted again with the chain digests left out) | the honesty sweep |
+| C18 | earlier | first_turn_cutoffs counted at every cut-off | every switch off |
+| C21 | earlier | a table cut reports the node's depth as its result's | a deeper table cut |
+| C24 | earlier | a table cut reports the node's depth as the depth it searched at | a deeper table cut |
+| K03 | earlier | history updated in quiescence (a quiet evasion that cuts off), reported | history's model |
+| K04 | earlier | history updated in quiescence (a quiet evasion that cuts off), not reported | history's model |
+| K09 | earlier | the quiescence scorer taking the new L (the history commit's levels) | the q-scorer's shapes |
+| K07s | earlier | clear() leaving history and the new game's clear_heuristics() taken out (the self-play case alone) | the self-play case |
+| N01 | null | the null move twice in a row (null_move_applies ignores the null child) | the null move's conditions |
+| N01b | null | the null move twice in a row (the node passes no null-child flag to the rule) | the null move's case |
+| N02 | null | the null move in check (no check status asked) | the null move's case |
+| N02b | null | the null move in check (the check status asked and not read) | the null move's case |
+| N03 | null | the null move under rules other than the defaults (the rules not read by the rule) | the null move's conditions |
+| N03b | null | the null move under rules other than the defaults (the node reads the pieces alone) | the null move's case |
+| N04 | null | the null move with no piece condition (the node reads the rules alone) | the null move's case |
+| N04b | null | the piece condition counting pawns | the null move's conditions |
+| N04c | null | the piece condition counting an inactive timeline's board | the null move's conditions |
+| N05 | null | the null move at a depth below null_min_depth | the null move's conditions |
+| N06 | null | the null cut proven | the null move's case |
+| N07 | null | the null search's verdict read (a proven EXACT result returned whole) | the null move's case |
+| N08 | null | the null search's result taken into the tally (counted as a turn searched: a verdict suppressed) | the null move's case |
+| N09 | null | a null cut stored in the table | the null move's case |
+| N10 | null | a null cut returning an unclamped mate score | the null move's case |
+| N11 | null | the mate threat never set | the null move's case |
+| N12 | null | the null move's default left on | the options |
+| N13 | null | R without its depth term (null_divisor not read) | the null move's conditions |
+| N14 | null | the null move at a PV node | the null move's conditions |
+| N15 | null | the null move at the root | the null move's conditions |
+| N16 | null | the null move with beta a mate score | the null move's conditions |
+| N17 | null | the null child not told it was reached by a null move | the null move's case |
+| N18 | null | the passed position's side to move left as the node's | the null move's conditions |
+| N19 | null | a null search cut short read as finished | the null move's case |
+| N20 | null | a q-root reached by the null move not reported as its child | the null move's case |
+| N21 | null | the null search made to the node's depth less one (R not read) | the null move's case |
+| X04 | review 4-5 (first) | IIR stores the typed result (as_shallower), not the result as found | IIR's entry |
+| X07 | review 4-5 (first) | history's b at an IIR node reads d, not d - 1 | history's model |
+| X08i | review 4-5 (first) | an IIR node's unproven fallback stored at d | IIR's entry |
+| X10 | review 4-5 (first) | reverse futility strict (cut > beta) | the mate in two |
+| X11 | review 4-5 (first) | reverse futility not marked skipped in its report | the mate in two |
+| X13 | review 4-5 (first) | reverse futility tested against alpha | the mate in two |
+| Y01 | review 4-5 (second) | reverse futility's mate guard on alpha lost at the call site (alpha clamped to -kScoreClamp before the rule reads it) | the mate in two |
+| Y14a | review 4-5 (second) | step 3's guard without its alpha half (a node whose alpha is mated evaluates for reverse futility or the null move) | the mate in two |
+| Y03 | review 4-5 (second) | no table cut while reverse futility is on (reverse futility ahead of the probe's cut) | a deeper table cut |
+| Y06 | review 4-5 (second) | the late-move cap at an IIR node read at d, not d - 1 | IIR's later rules |
+| Y07 | review 4-5 (second) | board rank's bar at an IIR node read at d, not d - 1 | IIR's later rules |
+| Y08 | review 4-5 (second) | late-move reductions at an IIR node read d, not d - 1 | IIR's later rules |
+| Y09 | review 4-5 (second) | a reduced child of an IIR node asked to restore d - 1 (the unreduced node's), not d - 2 | IIR's later rules |
+| Y10 | review 4-5 (second) | an IIR node cut short returns its result untyped | IIR's later rules |
+| Y17 | review 4-5 (second) | IIR at a node whose hint failed to replay (its band not counted as a hint) | IIR's later rules |
+| Y11 | review 4-5 (second) | no IIR at a node the null move reached | the null move's case |
+| Y12 | review 4-5 (second) | no reverse futility at a node the null move reached | the null move's case |
+| D04 | review 4-5 (second) | the late-move cap of the depth asked, not the IIR node searched depth (review D) | IIR's later rules |
+| D17 | review 4-5 (second) | rank bar reads the depth asked, not the IIR node searched depth (review D) | IIR's later rules |
+| F1 | review 4-5 (second) | (the review finding 1 replanted) check_h_nodes asks IIR of a node cut short in its null search | the null move's case |
+| D08 | review 6-8 | the stop ignores a quiet move on an optional board (pulls on whenever a capture may be left) | the caps' case |
+| D09 | review 6-8 | a restored child cuts on an entry of the reduced depth (table test reads the depth asked) | the honesty sweep |
+| D10 | review 6-8 | the full-depth search again after a shallower fail-high: its cut-short result taken | the reductions' case |
+| D11 | review 6-8 | a FULL reduced result (restored / deep entry) inside the window not searched again with the full window | the reductions' case |
+| D12 | review 6-8 | the reduced search with the window (-beta, -a), not the null window | the reductions' case |
+| D16 | review 6-8 | board-rank pruning's mate guard dropped (RK05 again) | rank pruning's case |
+| D18v | review 6-8 | rank() scores a sub-move live and counts its killer hit (D18 on the fixed rank) | the rank |
+| F8 | review 6-8 | rank() reads the live score, not the recorded one (finding 8 replanted) | the rank |
+| D01 | review 6-8 | (h) at the take: a shallower proven mate kept whole (as_shallower bypassed for mate scores at the call; counted as typed) | MISSED |
+| D02 | review 6-8 (caught by it) | (h) at an IIR node: a proven mate returned whole, not as_shallower | the honesty sweep |
+| D03 | review 6-8 (caught by it) | cap at the root (call site passes ply 1 for the root) | the caps at depth 1 |
+| D05 | review 6-8 (caught by it) | mate guard dropped at the pass-over only | the caps' case |
+| D06 | review 6-8 (caught by it) | mate guard dropped at the cap's stop only | the caps' case |
+| D07 | review 6-8 (caught by it) | pass-over decided on turns of any kind (captures counted toward the cap) | the caps' case |
+| D13 | review 6-8 (caught by it) | a shallower result searched again only when it reaches beta (not when in (a, beta)) | the reductions' case |
+| D14 | review 6-8 (caught by it) | the reductions' mate guard reads only the first turn (a mated best ignored) | the reductions' case |
+| D15 | review 6-8 (caught by it) | a child asked to restore restores whether or not in check | the reductions' case |
+| D19 | review 6-8 (caught by it) | an arrival's score recorded on the board the jump leaves | the rank |
+| D20 | review 6-8 (caught by it) | the full-depth search again's result depth not read (r_depth left reduced) | the reductions' case |
+| D21 | review 6-8 (caught by it) | late_move_caps default on | the options |
+| D22 | review 6-8 (caught by it) | lmr default on | the options |
+| D23 | review 6-8 (caught by it) | rank_pruning default on | the options |
+| Y02 | review 4-5 (second, caught by it) | a reverse-futility cut reported as an ordinary cut-off (its end mislabelled) | depth three |
+| Y04 | review 4-5 (second, caught by it) | no IIR at a child that restored its depth (the two reductions do not add) | the honesty sweep |
+| Y05 | review 4-5 (second, caught by it) | IIR's depth test reads the depth asked (the reduced one), not the restored one | the honesty sweep |
+| Y13 | review 4-5 (second, caught by it) | a reverse-futility cut returned without done() (no report; result_depth_ left from a deeper call) | depth three |
+| Y14v | review 4-5 (second, caught by it) | step 3 evaluates for reverse futility or the null move with a mate score in the window (both halves of the guard left out of inner_evaluation_wanted) | the mate in two |
+| Y15 | review 4-5 (second, caught by it) | an IIR node returns a LOWER bound untyped (a proven non-mate lower bound of d - 1 claimed at d) | IIR's entry |
+| Y16 | review 4-5 (second, caught by it) | an IIR node reports its result of d - 1 (and still types it), so its parent types it again | IIR's entry |
+| P01 | review 2-3 (unrun) | Engine::new_game no longer clears history and killers | the threads case |
+| P02 | review 2-3 (unrun) | new_game clears the first search's heuristics only (helpers keep theirs) | the threads case |
+| P03 | review 2-3 (unrun) | clear() resets history and killers only behind the table test | a cleared Search |
+| P04 | review 2-3 (unrun) | run() does not clear the killers | the killers' model |
+| P05 | review 2-3 (unrun) | killer recorded at ply + 1 | the killers' model |
+| P06 | review 2-3 (unrun) | scorer reads the killers of ply - 1 | the killers' model |
+| P07 | review 2-3 (unrun) | a new killer equal to the second changes nothing (no swap) | killers by hand |
+| P08 | review 2-3 (unrun) | the second killer ranks as the first | the bands |
+| P09 | review 2-3 (unrun) | history bonus b = min(d, H), not d x d | history's model |
+| P10 | review 2-3 (unrun) | history malus given to captures searched before the cut (anchored on the final code) | history's model |
+| P11 | review 2-3 (unrun) | a quiet replayed hint not lowered (anchored on the final code) | history's model |
+| P12 | review 2-3 (unrun) | history and killers updated by a capture cut-off (anchored on the final code) | history's model |
+| P13 | review 2-3 (unrun) | history and killers updated at a q-node in check | history's model |
+| P14 | review 2-3 (unrun) | history indexed by the source square | history's index |
+| P15 | review 2-3 (unrun) | history indexed by the promoted kind (anchored on the final code) | history's index |
+| P16 | review 2-3 (unrun) | history update floors instead of truncating | history's arithmetic |
+| P17 | review 2-3 (unrun) | gravity sign wrong on the malus | history's arithmetic |
+| P18 | review 2-3 (unrun) | killer hits of a node not summed into the counter | the killers' model |
+| P18b | review 2-3 (unrun) | killer hits of a q-node (in check) not summed (planted again with the chain digests left out) | MISSED |
+| P19 | review 2-3 (unrun) | history default left on | the self-play case |
+| P20 | review 2-3 (unrun) | killers default left on | the self-play case |
+| P21 | review 2-3 (unrun) | L = 2H + 2 (the first killer rank leaves its band) | the layout's limit |
+| P22 | review 2-3 (unrun) | run() clears history too | history's model |
+| P23 | review 2-3 (unrun) | the scorer reads the opponent's history | the bands |
+| P24 | review 2-3 (unrun) | clear_heuristics leaves the killers | the killers' model |
+| P25 | review 2-3 (unrun) | q-node in check loses the quiet order (planted again with the chain digests left out) | MISSED |
+| P26 | review 2-3 (unrun) | killers recorded by a replayed hint's cut (anchored on the final code) | history's model |
+| P27 | review 2-3 (unrun) | new killer goes to the second slot, the first kept | the bands |
+| P28 | review 2-3 (unrun) | killer keeps every sub-move (keep ignored) (with (void)keep, as KL11) | killers by hand |
+| P29 | review 2-3 (unrun) | history read with no effect on the rank (device removed, updates kept) | the bands |
+| P30 | review 2-3 (unrun) | killers read with no effect on the rank (device removed, records kept) | the bands |
+| SIMC | review 2-3 (unrun) | the same simulated reduction typed by the take rule | ANCHOR 0 |
+| P32 | review 2-3 (unrun) | quiet_cutoffs counted with both switches off too (counter moved above the switch test) | every switch off |
 
 ## Checks
 
@@ -1200,11 +1592,43 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 - The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults), "findings: 0" and "checksum as expected" each; with all eight on 3953747515176712902, and 13763012780783584041 at 10,000 nodes (467 positions, 2,686,601 nodes), "findings: 0" each (figures: the same as before `rank()` read the recorded score).
 - `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
 
+**The closing** (`heuristics: the closing of the piece`; Release, Apple clang 15.0.0, 15 December 2026, load averages 2 to 4 with the final fault run beside it; the final tree: the review of commits 6 to 8's commit with the closing's suite, whose changes are of a sanitiser build's sample alone, and this report):
+
+- `t5d-tests`: "inventory: 29 suites as recorded (t5d-tests.tsv)".
+- Fractal's suites: "total 485 0 0 (485 selected, 774.9 s)", "inventory: 24 suites as recorded (fractal-tests.tsv)": no case added or removed (the final tree, after the closing's last change to the suite; the run before it, 820.4 s, also passed). The heuristics suite's 39 default cases alone (each in one run, 02:39 to 02:46, load averages 3 to 4): 393.3 user s, 5,844 x 10^9 instructions, 992 MB at most: past the design's "about 300 s" (the IIR commit's 24 cases took 327.4) and within its 1 GB; the reviews' closings added the rules of `check_h_nodes` at every node and the parts that close their findings.
+- `check_provenance` "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing"; `check_docs` "0 problem(s)"; `copy_check` "225 files of this repository", "0 match(es) to settle, 3 waived"; `check_search_calls` "15 search sources, 0 findings"; the tools' tests "Ran 133 tests", "OK"; `shadow_check` "shadow warnings: 0" (search.hpp, search.cpp, the suite, fractal_searchcheck.cpp). The workflow file parses as YAML, and it and `tools/inventory/bench-signature.txt` are `f05be36`'s; the self-play pins' files, `tests/test_legality.cpp` and `engine/tests/test_detectors.cpp` are `9083146`'s.
+- The search check on CI's parameters: 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults), "findings: 0" and "checksum as expected" each; with all eight on 3953747515176712902, and 13763012780783584041 at 10,000 nodes (467 positions, 2,686,601 nodes), "findings: 0" each (figures).
+- `check_bench`: "the signature is 15630643317106850130, as pinned"; `check_selfplay --short`: "the short run's slice checksum is 15889321310518509463, as pinned".
+- The long cases (`--long long_heuristics_`, Release, the final tree; 15 December 2026, 01:42 to 02:10, load averages 3 to 4): both passed. The sweep's long case made 3,423 searches (every row to depth 2 over the 84 positions and every row of depth 3 over the 12 of `depth_three_sweep_positions()`; the rank row under quiescence 4, now with the limit off, skipped 1,381 turns and held 23,255 claims and 4,754 stored claims); NM15 (a) on every position found 545 roots equal to the reference, exact and proven (46 passed over), 127,771 claims held. 1,637.4 user s, 26,601 x 10^9 instructions, 1,471 MB at most.
+- The sanitisers: every default case under address and undefined behaviour on the widest path, the scalar path and with the full sample passed ("The suite under the sanitisers", the final tree).
+- `oracles/harness.py verify` and `gate --tier commit` were not run: they cannot run in a worktree (the session runs them on the main tree).
+
 ## Pins
 
-**No pin moved** in the helper's commit, the machinery's, history's, the review's, the killers', reverse futility's, IIR's, the second review's, the late-move caps', late-move reductions', board-rank pruning's, the third review's (of reverse futility and IIR), the null move's, the second review of reverse futility and IIR's or the review of the caps, the reductions and rank pruning's, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
+**No pin moved** in the helper's commit, the machinery's, history's, the review's, the killers', reverse futility's, IIR's, the second review's, the late-move caps', late-move reductions', board-rank pruning's, the third review's (of reverse futility and IIR), the null move's, the second review of reverse futility and IIR's, the review of the caps, the reductions and rank pruning's or the closing, and none moves in any of the nine commits of the builders (the ninth delegate's condition 2: every switch is committed off; the tenth commit, which turns all eight on, records them once). Each commit printed: the bench's signature 15630643317106850130 "as pinned"; the search check on CI's parameters 10077710911993804378 (`--driver plain`), 1885327506247645378 (`--quiescence 0 --heuristics off`), 15845254965699778106 (`--heuristics off`) and 15845254965699778106 (the defaults: the same search until the last commit), "findings: 0" and "checksum as expected" each; the self-play short run 15889321310518509463 "as pinned". Nobody ran `check_bench.py --record` or `check_selfplay.py --record` after the decision; the slice itself is the session's, on the ninth commit's tree.
 
 **Figures, not pins.** What history alone gave when it was on by default (the bench's signature 3054941862574728927; the default line 974511772856051999; the refused slice 6440511451888719879, 29 verdicts, 10 at the cap, 1 undecided) is in the History section, "With history on by default: figures, not pins". `tools/inventory/bench-signature.txt` and `.github/workflows/ci.yml` were restored from `f05be36` by `git checkout`, not typed. The driver's pins and the quiescence piece's pins take `set_heuristics(false)` (each the earlier piece's search, as the quiescence piece set `quiescence_turns = 0` at the driver's pins); none of their numbers changed.
+
+## What the engine gets from the eight on
+
+The engine object builds every search from `SearchOptions`' defaults (`Engine::search_options()`), so whatever the defaults are reaches 5DUCI's `go`, `fractal bench`, `fractal-selfplay` and every thread of Lazy SMP alike; no 5DUCI option, setter or flag of `fractal` or `fractal-selfplay` sets a switch (the ninth delegate's condition 36), and none was added. With every switch off by default, as this piece leaves the tree, the engine searches as the quiescence piece did, node for node (every pin as pinned). When the tenth commit turns the eight on:
+
+- **5DUCI**: each `go` searches with all eight; history is kept across the `go`s of a game on each thread and emptied by `ucinewgame`'s new game on every thread (`Engine::new_game`, the history commit's one edit); killers are emptied at each search. The protocol's text does not change; `info` lines report iterations as before.
+- **Time management** reads complete iterations only (the driver's rule, unchanged): the devices change how many nodes an iteration takes and so how deep a timed search gets (the null move alone took the bench's positions ten depths further under its 5,000-node limit, all eight seventeen: "The whole piece, measured"), never what an iteration reports.
+- **The bench** (`fractal bench`): its signature moves (a pin of the tenth commit). The tree offers no way to run `fractal bench` with the switches on before then without a new flag, which the delegate forbids; the measurement of this report runs the bench's 24 positions under the bench's own node limit through the search's API instead (the rows "depths completed under the bench's limit").
+- **Self-play** (`fractal-selfplay`): both self-play pins move; the slice is recorded once by the tenth commit's `--record`, under the ninth delegate's conditions 11 to 23.
+- **The search check** (`fractal-searchcheck`): CI's default line's `--expect` moves; the `--driver plain` and `--heuristics off` lines do not. With all eight on through `--switches` it printed 3953747515176712902 on CI's parameters and 13763012780783584041 at 10,000 nodes, "findings: 0" each (figures).
+
+## For the tenth commit
+
+What must change when the defaults go on (the ninth delegate's conditions 11 to 19), found by this builder in the tree as it stands:
+
+- **The options case** (`heuristics_options_every_switch_off_and_every_number_its_default_and_range`): its `default_on` map says off for all eight; it must say on for all eight. `plain()` keeps every switch off (its check stays). The tag case reads the defaults back through `Search::tag()`; it needs no change but its printed defaults.
+- **The cases that set switches**: every case of the heuristics suite sets the switches it tests itself (`set_heuristics(false)` and then its own, or `all_on_far`, `all_eight_far`, `chain_options`): none rests on a default (the amendment's item B.4). `h_options()` leaves the switches at the defaults by design ("a case sets them"); every case that uses it sets them. The chain digests (`kSwitchesOff`, `kHistoryAlone`, `kHistoryKillers`, ..., `kAllEight`) are recorded with switches set explicitly, so they do not move; `kAllEight` holds all eight at the numbers the case sets (`null_min_depth` 1, `null_base` 0, `iir_min_depth` 2), not at every default.
+- **Engine-level cases that must pass by the defaults** (condition 12): `threads_a_new_game_clears_every_threads_history_and_killers`, `selfplay_game_alone_equals_game_in_run` and `selfplay_game_streams_independent`; today the first sets history and killers through `EngineSeams::search_options`, and the case `selfplay_game_alone_equals_game_in_run_with_history_and_killers_on` through the tool's seams.
+- **The pins** (condition 13): the bench's signature (the same on the NEON and scalar paths); the three default lines' `--expect` in `.github/workflows/ci.yml`, with "findings: 0" there and at 10,000 nodes; both self-play pins by one `--record`. The `--driver plain` line and both `--heuristics off` lines do not move. The other suites' pinned digests are of searches that set the switches off (`set_heuristics(false)`) or the plain driver, and do not move; the tenth commit's run of the whole suite shows any that does.
+- **The faults kept for it** (only a default-on tree can show them; not planted here): each device's default left OFF (the inverses of K19, KL08, RF08, IR06, CP08, LR13, RK09 and N12, and of the review of commits 6 to 8's D21, D22 and D23, which are CP08, LR13 and RK09 again); `plain()` leaving a switch on (C14, and K20 for history; the same for each of the other seven); the engine-level cases above passing only because a seam sets the switches (each with its seam taken out); the determinism case (`heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_without_a_table`) by the defaults.
+- **The report**: "Result", "Pins" (old to new, with reasons), ruling 1 and the delegate's item, and each device's "switch off by default" line.
 
 ## Delegate decisions
 
@@ -1212,7 +1636,7 @@ Each commit is checked in the builders' worktree, a detached checkout of `phase-
 
 ## Rulings needed
 
-To be written as the switches go on; each ruling with what was built, the alternative and a recommendation.
+Each ruling with what was built, the alternative and a recommendation. Ruling 1's place is the session's (the ninth delegate's decision of 8 December 2026).
 
 1. (Ruling 1's place: the session writes it at the merge, from the ninth delegate's decision of 8 December 2026.)
 2. **An IIR node types every result it returns, a verdict's among them.** As built: a node that reduced itself returns as_shallower of whatever it found, so a mated verdict found there is returned as a proven UPPER bound (the loss half, still proven) and a stalemate's 0 as unproven, though both hold at every depth; its entry stores the verdict as found (EXACT, proven, at kMaxPly), so a later probe still reads it whole. The alternative returns a verdict as found, since a node with no legal turn has none at any depth; it is one more case in the one place the typing is made. **Recommended:** confirm: the design's section 1 has the reduced node return as_shallower of its result without exception, the loss is only a stalemate's proof through the reduced node and the distance half of a mate, and the entry keeps both.
@@ -1222,3 +1646,15 @@ To be written as the switches go on; each ruling with what was built, the altern
 6. **The reductions' built positions (h) and (j) are not built; (g) is.** As built: (e), (f) and the CUT SHORT rule are built and required, and (g), a reduced child's proven win at the reduced depth taken as its LOWER half, is built by the review of commits 6 to 8's closing (`reduced_win_position()`); (h) and (j) are not built ("Late-move reductions"). `as_shallower`'s own case catches the fault (h) names inside the function; at its call (`take()`, the review's D01) it is argued: a reduced child's EXACT proven mate below the unreduced depth arises only from a table cut on such an entry at a child not in check, a checkmated child restoring its depth ("The reviews"). The alternative is (h)'s position, quiescence 4 with a capture line that mates later than a quiet mate in one, reached through a reduction whose child cuts on the longer mate's EXACT entry. **Recommended:** accept for G1, and build (h) with the 1,000 games' positions, where such entries can be found rather than composed.
 7. **At the defaults, a PV node reduces nothing below depth 6.** As built: r = `lmr_r` 1 less `lmr_pv_less` 1 is 0, so the root and every PV node search every turn at full depth until the deeper reduction (d >= 6, 12 turns). The design's words give that; nothing is tuned. The alternative is `lmr_pv_less` 0 or `lmr_r` 2, which is a starting value for G3's ablations, not G1's. **Recommended:** accept, and name it for G3.
 8. **Board-rank pruning's root fault is argued, not caught (RK06); its guard fault (RK05) is caught.** As built: the rank case searches Misc - Timeline Strategos at depth 5 with the devices before rank pruning at their defaults, where a turn weighed past its bar under a mated best is kept, and `check_h_nodes` holds every weighed turn (the review of commits 6 to 8's closing: RK05, as D16, fails it); the root is a PV node in every search the suite makes, so RK06 (rank pruning at the root) changes none. The alternative for RK06 is a search whose aspiration window has width one or less (an `aspiration_delta` of 0), which no case sets. **Recommended:** accept RK06 as equivalent.
+9. **The result's depth and `as_shallower`: one member and one function type every result of less depth than its user needs.** As built: every return of a node and a q-node leaves, as its last act, the depth its result holds at (`result_depth_`, `NodeReport::result_depth`): the depth asked, the restored depth of a reduced child that restored, the entry's depth at a table cut, the depth asked at an IIR node; the caller reads it at once, and the take rule (`taken_result`) takes a child's result whole when that depth reaches the depth it searched the child for, and `as_shallower` of it when less, so that only a proven win as LOWER and a proven loss as UPPER keep their proof; an IIR node returns `as_shallower` of what it stored. Those two places are the only typing; `check_h_nodes` holds every node's result at its result depth and every stored proof at its stored depth against the reference, and the review of the machinery (F3 to F5) and of commits 4 and 5 hold the counts and depths. The alternative is a depth carried in `SearchResult` itself, which every caller would then read; or no typing, every result of a reduced search taken unproven. **Recommended:** confirm; the member adds no field to the result that the table, the driver or the protocol reads, and the halves kept are the ones that hold deeper (the header comment's proof).
+10. **Every number of the heuristics is a field of `SearchOptions` with the fourth delegate's starting value, range-checked and in the table's tag.** As built: 21 rows of `kHeuristicRanges` (`late_move_cap`'s four elements one row), each default the spec's where it gives one (the caps 20, 32, 44, 56 and their PV factor 4; the rank rule's 12, 6 and 2; the null move's 3, 2 and 4 and its two pieces; IIR's 4) and the delegate's elsewhere (`history_max` 16,384, `killer_moves` 4, `rfp_depth` 4, `rfp_margin` 120, the reductions' 3, 4, 6, 12, 1, 2, 1); `check_options()` refuses a value past its range, and `TableTag::HeuristicsTag` holds every one, so that a table is never shared between searches whose numbers differ. Nothing was tuned: no measurement of this piece moved a number. The alternative is constants, which the delegate's condition 3 refuses, or fields outside the tag. **Recommended:** confirm, and leave every value to G3's ablations (spec 12.3).
+11. **Reductions apply at PV nodes and at the root (the first turn never reduced), `lmr_pv_less` 1 less there.** As built: the design's section 6; at the defaults r = 1 − 1 = 0 at a PV node below `lmr_deep_depth`, so the root and the principal line reduce nothing until d ≥ 6 with 12 turns searched (ruling 7). The alternative keeps the root unreduced at every depth, or reduces PV nodes by the full `lmr_r`. **Recommended:** confirm the rule as written; the starting value is G3's to move.
+12. **The null move's piece condition reads one active board, and royals count.** As built: `null_move_pieces` counts, on each active board (rulebook R2: the latest board of an active timeline, in the present or not, whoever is to move there), the mover's pieces that are neither a Pawn nor a Brawn, kings and royal queens among them; one board must hold `null_min_pieces` (2); boards are not summed. So a king and one knight on one board allow it, a king and pawns do not. The alternative does not count royals (a king and two pieces needed: the classical zugzwang guard of "no pieces but pawns and the king"), or sums every active board, or reads the boards in the present only. The design's (d) shows what the guard is for: its zugzwang has a king and a knight, which the condition as built lets through, and the null move's cut there is an unproven LOWER bound whose full-width value is 400 lower. **Recommended:** Fergus's choice; as built the spec's words ("two non-pawn pieces") are read with the king a piece. If the alternative is taken, it is one line of `null_move_pieces` and the unit case's three expectations.
+13. **A killer holds the first `killer_moves` (4) sub-moves of its turn.** As built: a turn of more sub-moves keeps its first four, in the turn's order; an option on any board is a killer sub-move when it equals a held one. FIGURES (all eight on, the bench's 24 positions to depth 4, the measurement below): 197 of the 5,668 quiet turns that cut off in the searches to depth 4 had more than four sub-moves (3.5%); with history and killers alone on, 2 of 24,018 (the rank commit's arm). The alternative holds every sub-move (an array of the turn's size), or `killer_moves` sub-moves chosen by the boards in the present. **Recommended:** confirm the starting value and measure the share again on the 1,000 games, where turns of many timelines are met.
+14. **History is kept across the searches of a game and cleared at a new game.** As built: one table a `Search` (one a thread), kept across `run()` and across iterations, emptied by `clear()` and by the engine's new game on every thread's search (`Search::clear_heuristics`); killers are cleared at each `run()`. NE4 holds as for the table: the same search from a cleared Search gives the same counters (the cleared-search case). The alternative halves history at each `run()` (an age), or clears it at each `go`. **Recommended:** confirm for G1; an age is a G3 question, and it would move the self-play pins.
+15. **The sanitiser sample, and the suite past the common brief's guide.** As built: the heuristics suite's sweeps take `sampled()`'s stride of 16 over the long lists and every `kSanitiserNe4Stride`-th element of the short lists of sweeps (the depth-2 and depth-3 position lists, the chain digests over `positions()`), with the positions a device fires at alone added by name (index 10 and 11 at depth 2, index 1 at depth 3), and the full-sample switch `FRACTAL_FULL_SAMPLE` taking every element; built positions run whole. Measured at the final tree under address and undefined behaviour (each case alone, 15 December 2026, load averages 3 to 6): 867.7 user s and 18,283.7 x 10^9 instructions on the widest path, 2,363.2 and 47,563.8 x 10^9 with `FRACTAL_SIMD=scalar`, 2,102.1 and 44,844.6 x 10^9 with the full sample on the widest path; every case passed on every path ("The suite under the sanitisers", the final tree). That is past the guide of about 1,900 and 3,500 x 10^9 instructions on the two paths, as the IIR commit's was. The alternative is a larger stride (the brief forbids raising it) or fewer built positions under the sanitisers (forbidden: built cases run whole). **Recommended:** the session divides the scalar-path job by suite before the merge (ruling 44 of `G1c-driver.md`, allowed once), as the brief foresees, with the heuristics suite a job of its own on each path; if one job cannot hold it, the three dearest parts added by the reviews' closings (the searches again cut short, the null move's node limits with IIR, Strategos at depth 5) can be sampled by a named constant in a sanitiser build without losing a kind.
+16. **What the measurements show that Fergus should see (nothing tuned from any of them).** The null move's saving comes with a fall in root-turn agreement: on against off with the seven others on, the root's turn at depth 4 differs at 2 of 15 positions and exact root values by 40.5 on average, while the nodes to depth 6 fall by two fifths ("The null move"); all eight together against none, 2 of 14 and 69.4, the nodes to depth 6 by nine tenths ("The whole piece, measured"). No device's re-search share is near 1: reductions searched again after a shallower result above alpha are 9.3% of those made with all eight on (6.5% in the reductions' own measurement). Stopped generators rose under three devices measured alone (history 260 to 366, killers 366 to 444, the caps 419 to 652, all at positions both arms leave at the cap of 200,000 nodes; reverse futility 33 to 243 and stopped detector calls 15 to 118 at Very Small - Open; rank pruning by one at Misc - Timeline Formations) and fell under the reductions and the null move; with all eight on against none, stopped generators fall (260 to 245) and stopped detector calls fall (19 to 11). **Recommended:** keep the root-turn agreement and the stopped counts among the figures the tenth commit and G3's ablations report; nothing to decide at G1.
+17. **The all-eight row's numbers are not `all_on_far`'s.** As built: `all_eight_far` sets reverse futility at depth 1 alone and every late-move cap 8 (deepening off), because with `all_on_far`'s numbers reverse futility (every depth, a margin of 0) cut every node the null move could reach, and caps of 1 stopped every node before the rank rule, so that in every every-switch-on row neither the null move nor rank pruning fired (a probe of 9 December 2026). With `all_eight_far` all eight fire in one search (quiescence 0, the limit off, depth 3); under quiescence 2 and 4 rank pruning does not, and those rows require the other seven. The alternative keeps `all_on_far` and asserts the devices that fire in it, which leaves the null move and rank pruning unseen together with the rest. **Recommended:** accept; `all_on_far` and its rows are unchanged beside it.
+18. **The design's (c) holds its node's rules, not its claims.** As built: the mate-threat search (depth 5 on the bootstrap net) is held by every rule of `check_h_nodes` but its claims are not held to the reference: from ply 4 they took 232 user seconds and 1,541 x 10^9 instructions in Release, against 1.5 s without, which the sanitiser jobs could not carry. The null move's claims are held by the sweep's rows (198,024 claims in the quiescence-0 row alone) and by (d). The alternative holds them in a `long_` case. **Recommended:** accept, and add the long case if a later change touches the threat.
+19. **A sub-move's rank reads the score the generator was given, not a live one (the review of commits 6 to 8, finding 8).** As built since that review's closing: the scorer keeps each move's score as it gave it on the board the move leaves, and `rank()` counts the recorded options of that board scored strictly higher than that recorded score; before, it scored the sub-move again with the live history, which quiet cut-offs in the node's subtree (the same mover two plies down) change after the generator was built, so that a move's own old entry could count as higher. Both are sound (a skip is a skip); the change moved no pin and no chain digest (the rank commit's and the null move's digests, both with history and rank pruning on, are reproduced unchanged), so no decision of those searches had met the drift. The alternative keeps the live score, which the design's words ("the options ... that scored strictly higher under the node's scorer", one binary search a rank) do not describe. **Recommended:** confirm.
+20. **Ten planted faults of the final table are not caught by a case that is not a pin: five are equivalent, three change no search the suite makes, two are caught by chain digests alone.** As built (the fault table on the final tree, "Faults planted"): LR03 (the first turn reduced: `lmr_after` is 1 or more, so no turn is reduced before one has been searched, and the guard holds there too), LR15 and R18 (`r_depth` not updated after PVS's search again: that search is at d - 1, the depth needed, so the take rule takes either result whole), KL12 (killers read with their switch off: they are recorded only with it on and cleared at each run, so with it off they are empty) and K10 (the quiescence scorer's role test dropped: the scorer made for a q-node takes no quiet order, so its quiet rank is 0 either way) are equivalent; RK06 (rank pruning at the root: the root is a PV node in every search but one whose aspiration window has width one or less), CP01 (a cap's pass-over not marked a skip: every pass-over in the suite is followed by the cap's stop or a cut-off) and D01 (a shallower proven mate kept whole at `take()`: only the design's (h), ruling 6) change no search the suite makes; P18b (a q-node's killer hits not summed into the counter) and P25 (a q-node in check ordering its evasions with no quiet order) change no claim and are caught by the killers' and IIR's chain digests alone, since no search of a case that is not a pin reaches a q-node in check that scores a killer sub-move. The alternative is a case for each of the five not equivalent: a search with an `aspiration_delta` of 0, a capped node whose bound reads a capture that is no legal turn, (h)'s position, and a search with killers, quiescence and reductions whose q-nodes in check at a shallow ply score killer sub-moves (the long all-eight rows' kind) with the reports' killer hits held to the counter. **Recommended:** accept the five as equivalent; build the q-node search for P18b and P25 with the tenth commit, whose defaults put killers, quiescence and the reductions in every search; keep the other three for the 1,000 games' positions.

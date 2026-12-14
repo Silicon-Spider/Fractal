@@ -116,6 +116,8 @@
 //    the window, and a restored node's table cut at the restored depth; the design's (g) (a reduced child's proven win taken
 //    as its LOWER half); searches again at full depth cut short; rank pruning's mate guard at Misc - Timeline Strategos; a
 //    sub-move's rank by its recorded score (history moving after the generator was built moves no rank).
+//  - the closing: the honesty sweep counts every call of the in_check seam against checks_asked, and the depth-three case
+//    also holds the reports' killer hits to the counter.
 // THE SAMPLE UNDER A SANITISER: the sweeps over positions() go through sampled()
 // (tests/sanitiser_sample.hpp), which in a sanitiser build takes every kSanitiserStride-th position
 // and prints "n of m positions (a sanitiser build)"; every other build takes every position. Cases on
@@ -1516,6 +1518,14 @@ constexpr std::size_t kCapsFloors[] = {1000, 80, 600, 700};
 constexpr std::size_t kNullFloors[] = {1000, 80, 2000, 2000};
 constexpr std::size_t kAllEightFloors[] = {900, 1000};
 
+// The in_check seam, counted (the closing: C17, a verdict's call of in_check not counted, was caught by a recorded digest
+// alone): every call the search makes through the seam, which checks_asked must count.
+std::uint64_t g_in_check_calls = 0;
+bool counted_in_check(const GameState& s) {
+  ++g_in_check_calls;
+  return t5d::in_check(s);
+}
+
 std::vector<SweepConfig> sweep_configs() {
   std::vector<SweepConfig> out;
   const auto off = [](SearchOptions& x) { x.set_heuristics(false); };
@@ -1741,10 +1751,18 @@ void honesty_sweep(bool long_case) {
   const std::vector<Pos> deep = long_case ? h_positions() : sampled(deep_positions(), "the honesty sweep at depth two", {10, 11}, kSanitiserNe4Stride);
   const std::vector<Pos> three =
       long_case ? depth_three_sweep_positions() : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three", {1}, kSanitiserNe4Stride);
+  // The late-move reductions' rows search a reduced turn again (lmr_researches) at one position of the depth-three list
+  // only, 10, "an optional board for each side", which a sanitiser build's sample adds by name for those rows (its other
+  // depth-three rows leave it out: the null move's row under quiescence 0 searches 192,786 nodes there). Found by the
+  // last builder's run under the sanitisers, which failed "lmr_researches never fired" and the r 8 row's floors.
+  const std::vector<Pos> three_lmr = long_case ? depth_three_sweep_positions()
+                                               : sampled(depth_three_sweep_positions(), "the honesty sweep at depth three, the reductions' rows", {1, 10},
+                                                         kSanitiserNe4Stride);
   for (const SweepConfig& c : sweep_configs()) {
     if (c.long_only && !long_case) continue;
     const int deepest = long_case ? std::max(2, c.depth) : c.depth;
-    const std::vector<Pos>& sample = deepest >= 3 ? three : deepest >= 2 ? deep : shallow;
+    const bool lmr_row = std::string(c.name).rfind("late-move reductions on alone", 0) == 0;
+    const std::vector<Pos>& sample = deepest >= 3 ? (lmr_row ? three_lmr : three) : deepest >= 2 ? deep : shallow;
     HTally all;
     fractal::SearchCounters summed;
     std::vector<std::uint64_t> fired(c.fired.size(), 0);
@@ -1752,9 +1770,16 @@ void honesty_sweep(bool long_case) {
       for (const int depth : deepest >= 3 ? std::vector<int>{deepest} : h_depths(p, deepest)) {
         SearchOptions o = h_options(c.turns, c.limit);
         c.set(o);
-        const Run run = run_search(net1(), p.state, depth, o);
+        SearchSeams seams;
+        seams.in_check = &counted_in_check;
+        g_in_check_calls = 0;
+        const Run run = run_search(net1(), p.state, depth, o, seams);
         const std::string where = p.name + ", depth " + std::to_string(depth) + ", " + c.name;
         check_outcome(run.out, p.state, where);
+        if (g_in_check_calls != run.out.counters.checks_asked) {
+          t5d_test::record_failure(__FILE__, __LINE__, where + ": " + std::to_string(g_in_check_calls) + " calls of in_check, " +
+                                                           std::to_string(run.out.counters.checks_asked) + " counted");
+        }
         all.add(check_h_nodes(run.nodes, 1, o, where));
         for (std::size_t k = 0; k < c.fired.size(); ++k) fired[k] += c.fired[k].second(run.out.counters);
         summed.inner_evaluations += run.out.counters.inner_evaluations;
@@ -1830,6 +1855,12 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
   std::uint64_t quiet_cutoffs = 0;
   std::size_t searches = 0;
   std::size_t pv_finite = 0;  // PV nodes below the root whose window holds no mate score
+  // The counters the reports and the calls make (the closing: C17 and P18b were caught by recorded digests alone): every
+  // call of the in_check seam is counted in checks_asked, and the reports' killer hits, q-nodes' among them, sum to the
+  // counter.
+  std::size_t calls_compared = 0;
+  CallLog calls;
+  g_calls = &calls;
   for (const Pos& p : sampled(depth_three_positions(), "every switch on at depth three", {1, 2}, kSanitiserNe4Stride)) {
     for (const bool far : {true, false}) {
       SearchOptions o = h_options(2, true);
@@ -1839,9 +1870,23 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
         o.set_heuristics(true);
       }
       const std::string where = p.name + ", depth 3, every switch on, " + (far ? "the numbers far from their defaults" : "the defaults");
-      const Run run = run_search(net1(), p.state, 3, o);
+      calls.checks.clear();
+      SearchSeams seams;
+      seams.in_check = &logged_in_check;
+      const Run run = run_search(net1(), p.state, 3, o, seams);
       check_outcome(run.out, p.state, where);
       all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom, false));
+      if (static_cast<std::uint64_t>(calls.checks.size()) != run.out.counters.checks_asked) {
+        t5d_test::record_failure(__FILE__, __LINE__, where + ": " + std::to_string(calls.checks.size()) + " calls of in_check, " +
+                                                         std::to_string(run.out.counters.checks_asked) + " counted");
+      }
+      std::uint64_t reported_hits = 0;
+      for (const NodeLog& n : run.nodes) reported_hits += n.rep.killer_hits;
+      if (reported_hits != run.out.counters.killer_hits) {
+        t5d_test::record_failure(__FILE__, __LINE__, where + ": the reports' killer hits " + std::to_string(reported_hits) + ", the counter " +
+                                                         std::to_string(run.out.counters.killer_hits));
+      }
+      ++calls_compared;
       quiet_cutoffs += run.out.counters.quiet_cutoffs;
       for (const NodeLog& n : run.nodes) {
         if (n.rep.q < 0 && n.rep.ply > 0 && n.rep.pv && !fractal::is_mate_score(n.rep.alpha) && !fractal::is_mate_score(n.rep.beta)) ++pv_finite;
@@ -1849,12 +1894,14 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
       ++searches;
     }
   }
+  g_calls = nullptr;
   drop_qreferences();
   std::printf("  %zu searches with every switch on to depth 3: %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held (%zu of the main "
               "search's nodes), %zu passed over; %zu nodes evaluated at step 3, %zu PV nodes below the root with no mate score in their "
-              "window; %llu quiet cut-offs\n",
+              "window; %llu quiet cut-offs; in_check's calls and the killer hits held to their counters in %zu searches\n",
               searches, all.nodes, all.q_nodes, all.claims, all.stored_claims, all.main_claims, all.too_big, all.evaluated, pv_finite,
-              static_cast<unsigned long long>(quiet_cutoffs));
+              static_cast<unsigned long long>(quiet_cutoffs), calls_compared);
+  CHECK(calls_compared > 0);
   CHECK(all.main_claims > 0);
   CHECK(all.evaluated > 0);
   CHECK(pv_finite > 0);
@@ -3978,7 +4025,9 @@ TEST(heuristics_late_move_caps_a_depth_one_search_is_unchanged) {
   // counter equal with the caps on and off.
   std::size_t compared = 0;
   std::size_t mates = 0;
-  for (const Pos& p : sampled(h_positions(), "a depth-1 search with the caps")) {
+  // (A sanitiser build's sample adds 78, "mate in one", by name: the stride's sample holds no proven win at depth 1, which
+  // the case requires; found by the last builder's run under the sanitisers.)
+  for (const Pos& p : sampled(h_positions(), "a depth-1 search with the caps", {78})) {
     for (const int turns : {2, 0}) {
       SearchOptions off = h_options(turns, true);
       off.set_heuristics(false);
@@ -5771,9 +5820,14 @@ TEST(heuristics_internal_iterative_reduction_every_later_rule_reads_one_less_and
       }
     }
   }
-  std::size_t capped_iir[2] = {0, 0};
+  // (deep_positions() where h_depths reaches 2: in a sanitiser build every kSanitiserNe4Stride-th, each element four
+  // searches here and fourteen in part 4.)
+  std::vector<Pos> reaching;
   for (const Pos& p : deep_positions()) {
-    if (h_depths(p).back() != 2) continue;
+    if (h_depths(p).back() == 2) reaching.push_back(p);
+  }
+  std::size_t capped_iir[2] = {0, 0};
+  for (const Pos& p : sampled(reaching, "the caps at IIR nodes", {}, kSanitiserNe4Stride)) {
     for (int caps = 0; caps < 2; ++caps) {
       for (const int turns : {2, 0}) {
         SearchOptions o = h_options(turns, true);
@@ -5827,10 +5881,6 @@ TEST(heuristics_internal_iterative_reduction_every_later_rule_reads_one_less_and
   std::size_t iir_cut_short = 0;
   std::size_t iir_cut_short_after_a_turn = 0;
   std::size_t limited = 0;
-  std::vector<Pos> reaching;
-  for (const Pos& p : deep_positions()) {
-    if (h_depths(p).back() == 2) reaching.push_back(p);
-  }
   for (const Pos& p : sampled(reaching, "node limits with reverse futility, IIR and the null move", {}, kSanitiserNe4Stride)) {
     for (const int turns : {2, 0}) {
       for (std::uint64_t limit = 20; limit <= 1280; limit *= 2) {
