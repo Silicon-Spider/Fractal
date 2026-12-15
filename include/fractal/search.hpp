@@ -667,6 +667,81 @@
 // generator scores every option after it has built its axes and before it queues anything, and a budget that stops
 // it while it builds them stops it before any score is asked: so a scorer's record is either every option or none
 // (OptionScorer::recorded), and a node whose record is empty skips nothing by rank.
+//
+// THE TWO STATEMENTS (G1c-heuristics, the design's section 1; proof). With every switch on (and so with any of
+// them): (i) no proven claim is false of the full-width value at the depth it is of; (ii) a node proves a loss only
+// when every legal turn was searched, to the depth its claim is of or to a proven win for the reply, and nothing was
+// skipped. A CLAIM is a result a node returns or an entry it stores; THE DEPTH IT IS OF is the result's depth
+// (THE RESULT'S DEPTH, NodeReport::result_depth) for a returned result, the stored depth for an entry (a verdict's
+// kMaxPly: every depth). The full-width value is RESULTS' at that depth, a DEEPER CUT making it a deeper tree's as
+// THE TABLE says.
+// Proof of (i), by induction on the order in which claims are made: a node makes its claims when it returns, after
+// every claim of its subtree and after the entries it read were stored (by this search or by one THE TAG lets share
+// the table: the same switches, numbers and horizon). Suppose every earlier proven claim true at its depth. A node of
+// depth 1 or more ends in one of five ways:
+//  1. Refused or cut short by the node limit or the stop predicate: it stores nothing and its parent uses none of
+//     its result (THE SEARCH); the parent has then skipped a turn (below).
+//  2. A table cut: the entry's claim, unchanged, of the entry's depth; true by the hypothesis. A child asked to
+//     restore learns its check status before any cut, and in check needs an entry of the unreduced depth.
+//  3. AN UNPROVEN CUT (reverse futility; the null move's cut): (v, LOWER, not proven), v no mate score, nothing
+//     stored: no proven claim. The null search's nodes are nodes of the passed position, each held by this same
+//     proof; none of their results reaches the node (THE NULL SEARCH IS NO TURN: never in the tally, take() or a
+//     line, never read as a verdict), and the mate threat it may set only withholds two devices.
+//  4. A verdict: the rules engine's (an exhausted generator over the full set, or the detector's terminated proof,
+//     then in_check; the royal flag only spares a call), EXACT and proven at kMaxPly: true at every depth (a
+//     stalemate's at every depth of 1 or more, THE TABLE).
+//  5. It searched turns. Let d' be the depth it searches at (the depth asked; the restored one at a child that
+//     restored; one less at an IIR node) and n = d' - 1 the depth it needs of each child. Every child's result r
+//     goes through take() and so the take rule, with its depth k read at once after the call; r is true at k by the
+//     hypothesis. If k >= n, r is taken as it is (k > n only at a deeper cut; a restored child's k is n). If k < n
+//     (a reduced turn's shallower result), only proves_win(r) as LOWER and proves_loss(r) as UPPER stay proven, and
+//     those hold at every depth from k (A SHALLOWER RESULT's proof), so at n; the rest prove nothing. So each result
+//     as taken is true of its child at n or proves nothing. node_result() then proves LOWER only when a searched
+//     turn whose worth equals the best is proven worth at least it (Tally::lower_support), so the full-width value
+//     at d' is at least the best; UPPER only when no turn was skipped (the skip flag, below) and every turn searched
+//     is proven worth at most the best (Tally::upper_ok), so every legal turn was searched and the value is at most
+//     it; EXACT with both, or the half of an EXACT mate that RESULTS keeps. The result is true at d'. A node that is
+//     no IIR node returns it of depth d' and stores it at d'. An IIR node stores it at d - 1 with the proof as found,
+//     true there, and returns as_shallower of it of depth d: only the halves that hold deeper stay proven.
+// THE SKIP FLAG keeps every UPPER and EXACT honest: every way a node leaves a legal turn unsearched sets it - the
+// candidate set, a late-move cap's stop and each pass-over, a board-rank skip, a stopped or failed generator or an
+// unfit layout, the detector's witness, a child cut short (the node limit, the stop predicate, a search again cut
+// short with a shallower result in hand: CUT SHORT) - and a node that skipped returns LOWER or NONE, its mated
+// score unproven. An alpha-beta cut-off, a hint cut and a table cut are no skips: each returns LOWER or the entry's
+// claim. A reduction leaves no turn unsearched: it searches it shallower, and the take rule types what it finds.
+// Device by device, the rule that keeps (i):
+//  - history and killers: the main scorer's order only. Which turns are left is not theirs to decide: the candidate
+//    set's stop reads WHAT A SUM TELLS, which holds for any L, and the caps and the rank rule set the skip flag. The
+//    horizon's value is Q, whose scorer reads neither (THE QUIESCENCE SCORER), so no full-width value depends on
+//    them; a q-node in check orders its evasions by them, and its cap is a skip.
+//  - reverse futility and the null move: an unproven cut (3.), under the guard's extension to the window (no mate
+//    score at either edge), which keeps proofs, not claims.
+//  - internal iterative reduction: the typing of a shallower result (5.: its entry at d - 1 as found, its return
+//    as_shallower).
+//  - late-move caps and board-rank pruning: the skip flag; a scorer whose record is empty skips nothing by rank.
+//  - late-move reductions: the typing of a shallower result at the take (5.), a child in check restored to the full
+//    depth (its result of depth n, taken as it is), a shallower result above alpha searched again at n, and CUT
+//    SHORT (nothing of a turn taken whose result in hand was shallower; the node then skipped).
+// Proof of (ii). A node proves a loss (proves_loss: a proven UPPER or EXACT mated score) in one of four ways, each
+// of which meets (ii):
+//  - a verdict of no legal turn: every legal turn, none, was searched, and nothing was skipped (the generator
+//    exhausted over the full set, or the detector's terminated proof);
+//  - a table cut on such an entry: by the hypothesis the node that stored it met (ii) at the entry's depth (THE
+//    TABLE: "searched by this node, or by the node whose entry it used");
+//  - node_result() at a node that searched turns: UPPER and EXACT are proven only with the skip flag clear and
+//    upper_ok, and a node that skipped makes its mated score unproven NONE. So nothing was skipped, every legal turn
+//    was searched, and every result as taken proves its turn worth at most the mated best: proves the reply's win
+//    (proves_win). Such a result is of depth k >= n (searched to the depth the claim is of) or, of less, kept by
+//    as_shallower's win half (searched to a proven win for the reply);
+//  - an IIR node returning as_shallower of a loss proven at d - 1 by the third way: each turn was searched to a
+//    proven win for the reply.
+// Nothing else proves a loss: an unproven cut is a LOWER bound, the null search is never taken and no verdict is
+// read from it, and as_shallower keeps a loss only where it was proven. THE MATE GUARD is what lets a node reach
+// (ii) at all: while it has searched no turn or its best is a mated score, no cap, no rank skip and no reduction
+// applies and the candidate limit widens, so a node all of whose turns are mated searches every one and can prove
+// the loss. The mate threat withholds reductions and rank skips, which claims nothing. Neither statement says a
+// proof is kept: one through a skipped turn, an unproven cut or the distance half of a shallower mate is lost,
+// never falsified.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
