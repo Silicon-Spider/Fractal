@@ -18,6 +18,7 @@
 #   fractal-evalcost what an evaluation costs by bucket, and the attack channel's share (NM6)
 #   fractal-searchcheck the search held to the rules engine on every t0database turn start
 #   fractal-notation every t0database game written as 5DUCI's position and read back
+#   fractal-optional what the t0database games play on optional boards, against the candidate set
 #
 # Configure into build/engine: the harness runs ./build/engine/t5d-gate.
 #   cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -424,6 +425,11 @@ target_link_libraries(fractal-searchcheck PRIVATE fractal_mates fractal_selfplay
 add_executable(fractal-notation tools/bench/fractal_notation.cpp)
 target_link_libraries(fractal-notation PRIVATE fractal_core t5d_core)
 
+# Spec 5.3, 5.5 (NT6): the turns the t0database games play on optional boards, by class, read by
+# the search's own scorer; a measurement for docs/MEASUREMENTS.md, run by no test.
+add_executable(fractal-optional tools/bench/fractal_optional.cpp)
+target_link_libraries(fractal-optional PRIVATE fractal_core t5d_core)
+
 # NM16 (spec 12.1; 9.2, ND13): the self-play games, their cap, their ends and their checksums.
 # The logic and the program's run are a library (tools/bench/selfplay.cpp, selfplay_run.cpp) that
 # Fractal's suite links too (tests/test_selfplay.cpp); the program is its main.
@@ -447,7 +453,7 @@ target_link_libraries(fractal_mates PUBLIC fractal_selfplay fractal_core t5d_cor
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation fractal-selfplay)
+  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation fractal-optional fractal-selfplay)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
