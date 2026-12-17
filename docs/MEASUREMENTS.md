@@ -1505,3 +1505,46 @@ By the scorer's bands these are the first turns outside the candidate set: a tur
 - **A node's own budget does not pass the group everywhere.** Under the search's budget the pull passed it at 1,013 of the 1,096 turn starts in check and not at 83: 34 of 813, 35 of 257 and 14 of 26 by size. Out of check it did not at 757 of 3,026. Where it did not, the budget ended among the candidates or inside the group, and the tool does not say which.
 - **The one-move turns come last in it,** as the search is built, with every quiet rank 0. Each then sums lowest of the group, so a node that takes them from the generator pulls the whole group first.
 - **The generator and the submission test agree on them,** at every turn start counted here: the generator's one-move turns are as many as the quiet moves that pass the submission test alone.
+
+## 24. How many iterations the search completes at four node budgets, on t0database turn starts (2026-12-17)
+
+`docs/gates/test-list-2026-12-17.md` sorts the tests for G3 by what they need, and some act only at depth 4 or more. This entry counts how deep the search as built gets. It sizes nothing and gives no verdict. The counts are the content: a node-limited single-thread search gives the same on every target. The times are for scale.
+
+- **Engine:** the tree at `e72ae17`; nothing under `src/`, `include/` or `engine/` has changed since `8e093da`, and the tool was built on 16 December 2026.
+- **Machine and build:** the desktop of entry 1, GNU g++ 16.2.0 (MSYS2 ucrt64), Release, the AVX-512 path, one thread. Another session was using the machine.
+- **Records:** the relabelled ones (entry 10), 23,308 distinct turn starts, every S-th taken in record order.
+- **Search:** the default options (quiescence 2 turns, 8 captures, 4 evasions; a table of 262,144 entries cleared before each position; the four budgets at 100,000), the bootstrap net, a depth limit of 12.
+- **Commands,** one run each, for N and S of 300 and 10, 1,000 and 20, 7,000 and 50, 50,000 and 250:
+
+  ```
+  fractal-searchcheck --records build/t0db --depth 12 --nodes N --net bootstrap --stride S --repeat 100000
+  ```
+
+- **Every run found nothing.** `--repeat 100000` turns off the tool's second search of each tenth position.
+
+| Nodes a search | 300 | 1,000 | 7,000 | 50,000 |
+| --- | ---: | ---: | ---: | ---: |
+| Positions, with a legal turn | 2,331, 2,262 | 1,166, 1,130 | 467, 449 | 94, 89 |
+| Iterations started | 4,214 | 2,499 | 1,248 | 296 |
+| Searches the node limit stopped | 2,211 | 1,091 | 436 | 86 |
+| Iterations completed, at least; a position with a turn | 2,003; 0.89 | 1,408; 1.25 | 812; 1.81 | 210; 2.36 |
+| Outcomes from an interrupted iteration | 1,569 | 689 | 301 | 48 |
+| Nodes | 668,896 | 1,098,326 | 3,071,114 | 4,301,001 |
+| Of them quiescence nodes | 96.3% | 96.3% | 97.2% | 97.3% |
+| Quiescence nodes in check; ended by the evasion cap | 31,497; 20.2% | 53,111; 18.4% | 126,853; 19.4% | 176,663; 23.9% |
+| Capture searches begun; ended by the capture cap | 113,177; 14.8% | 186,271; 17.1% | 383,263; 23.2% | 505,817; 29.5% |
+| Hints replayed whole; nodes with a hint in the band | 5,508; 5 | 7,560; 9 | 19,234; 368 | 14,725; 1,202 |
+| Aspiration windows failed low, high | 0, 0 | 6, 0 | 18, 1 | 10, 4 |
+| Generators built | 166,389 | 275,666 | 582,141 | 786,370 |
+| Of them stopped, all by nodes | 11 | 13 | 75 | 1,124 |
+| Generator nodes spent | 25,140,713 | 41,824,258 | 124,538,546 | 343,856,276 |
+| Share the stopped ones spent, at least | 4.4% | 3.1% | 6.0% | 32.7% |
+| A generator's nodes: median, 99%, 99.9% | 97, 641, 2,941 | 101, 664, 3,673 | 129, 850, 9,296 | 169, 1,308, 100,188 |
+| Detector calls; a turn found; stopped | 8; 8; 0 | 6; 6; 0 | 30; 26; 1 | 205; 196; 9 |
+| Checksum | 11398291380133319674 | 9410115305848493220 | 17552512964411968750 | 9525489810752531909 |
+| Nodes a second, for scale | 24,212 | 24,140 | 18,572 | 11,824 |
+
+- **Iterations completed** is the iterations started less the searches the limit stopped. A search stopped exactly between two iterations is counted as if it had lost one, so the figure is a lower bound.
+- **The share of the stopped generators** counts each at 100,000 nodes, the least one spends before its budget stops it.
+- **Capture searches begun** are the quiescence nodes not in check that neither cut off on the standing evaluation nor lacked a capture.
+- **The samples differ:** the four runs take different positions, and the last has 94. The columns show a trend, not a comparison position by position.
