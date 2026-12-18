@@ -1513,6 +1513,11 @@ struct NodeReport {
   bool skipped = false;      // a turn was, or may have been, left unsearched
   bool widened = false;      // a turn outside the candidate set was searched
   bool candidate_limited = false;  // the candidate limit applied at this node (below the root, switched on)
+  /// What the candidate limit did with the turns it yielded, for a hook alone (no rule of the search reads these): the
+  /// turns not candidates that it passed over for a hinted sub-move; and whether it stopped the node at a turn pulled
+  /// (one yielded, not searched), not at the generator's bound before a pull.
+  std::uint64_t candidate_passed = 0;
+  bool candidate_pulled = false;
   std::uint64_t yielded = 0;   // turns its generator yielded
   std::uint64_t searched = 0;  // children searched
   bool verdict = false;        // mated or stalemate, from the rules engine

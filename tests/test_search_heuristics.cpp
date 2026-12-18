@@ -677,8 +677,8 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     }
     // EVERY TURN THE GENERATOR YIELDED, ACCOUNTED FOR (the fourth rolling review's K04 and C03: a rank skip or a cap's pass-over
     // made silently passed every rule): taken, passed over by the cap, skipped by rank, the one cut short in its search, the
-    // replayed hint's copy (once, when the generator was exhausted; at most once otherwise), and with the candidate limit the
-    // one not a candidate it stopped at (with a hint for the band, any number passed over: not held).
+    // replayed hint's copy (once, when the generator was exhausted; at most once otherwise), and with the candidate limit each
+    // turn not a candidate passed over for a hinted sub-move and the one pulled that it stopped at.
     if (r.q < 0 && past_step_four && r.yielded > 0) {
       std::uint64_t replayed = 0;
       if (r.hint == fractal::HintUse::Replayed) replayed = 1;
@@ -688,25 +688,25 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       const std::uint64_t passed_over = r.cap_skips >= stop ? r.cap_skips - stop : 0;
       std::uint64_t cut_in_turn = 0;  // a turn yielded and cut short in its search, not taken
       if (r.end == NodeEnd::Aborted && !r.research_cut) cut_in_turn = 1;
-      std::uint64_t least = taken_from_generator + passed_over + r.rank_skips + cut_in_turn;
+      // With the candidate limit (the third verifier's finding 3: one turn of slack where the node stopped at the limit, and
+      // no bound under a hint for the band), the turns not candidates passed over for a hinted sub-move and the one pulled
+      // that it stopped at, as the node reports them; none of either where the limit does not apply.
+      if (!r.candidate_limited && (r.candidate_passed > 0 || r.candidate_pulled)) fail("a turn passed over or stopped at by the candidate limit where it does not apply");
+      if (r.candidate_pulled && r.end != NodeEnd::CandidateLimit) fail("a node stopped at a turn pulled by the candidate limit that did not end there");
+      std::uint64_t pulled_stop = 0;
+      if (r.candidate_pulled) pulled_stop = 1;
+      std::uint64_t least = taken_from_generator + passed_over + r.rank_skips + cut_in_turn + r.candidate_passed + pulled_stop;
       std::uint64_t most = least;
       if (replayed == 1) {
         if (r.end == NodeEnd::Exhausted) ++least;
         ++most;
       }
-      bool held_above = true;
-      if (r.candidate_limited) {
-        if (r.hint == fractal::HintUse::Band || r.hint == fractal::HintUse::Failed) {
-          held_above = false;
-        } else if (r.end == NodeEnd::CandidateLimit) {
-          ++most;
-        }
-      }
       ++tally.accounted;
-      if (r.yielded < least || (held_above && r.yielded > most)) {
+      if (r.yielded < least || r.yielded > most) {
         fail(std::to_string(r.yielded) + " turns yielded, " + std::to_string(taken_from_generator) + " taken, " + std::to_string(passed_over) +
-             " passed over by the cap, " + std::to_string(r.rank_skips) + " skipped by rank, " + std::to_string(cut_in_turn) + " cut short: " + std::to_string(least) +
-             " to " + (held_above ? std::to_string(most) : std::string("any")) + " accounted for");
+             " passed over by the cap, " + std::to_string(r.rank_skips) + " skipped by rank, " + std::to_string(cut_in_turn) + " cut short, " +
+             std::to_string(r.candidate_passed) + " passed over and " + std::to_string(pulled_stop) + " stopped at by the candidate limit: " +
+             std::to_string(least) + " to " + std::to_string(most) + " accounted for");
       }
     }
 
