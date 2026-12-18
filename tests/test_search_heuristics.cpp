@@ -813,7 +813,27 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         const bool final_turn = last + 1 == kids.size();
         std::optional<std::size_t> took = kids[last];
         if (final_turn && r.research_cut) {
-          took = kids[last - 1];
+          // A SEARCH AGAIN CUT SHORT IS PVS'S OWN SECOND SEARCH (the third verifier's finding 1, E2's D3-L08b: a reduced turn's
+          // full-depth search again cut short, its reduced result taken and the report marked, passed every rule): the turn has
+          // two reports or more; the one cut short was asked with PVS's window (-beta, -a), a the node's alpha as it stood
+          // before the turn; and the one taken is a result of the full depth, the node's less one or more.
+          if (last == k) {
+            fail("a node marked as cut short in PVS's search again whose last turn has one search, none again");
+            took.reset();
+          } else {
+            const Value a_now = std::max(r.alpha, best_before);
+            const NodeReport& cut = nodes[kids[last]].rep;
+            const NodeReport& before = nodes[kids[last - 1]].rep;
+            if (cut.alpha != -r.beta || cut.beta != -a_now) {
+              fail("a search again cut short with the window (" + std::to_string(cut.alpha) + ", " + std::to_string(cut.beta) + "), not PVS's (-beta, -a) for a " +
+                   std::to_string(a_now) + " and a beta of " + std::to_string(r.beta));
+            }
+            if (before.result_depth < sd - 1) {
+              fail("a result of depth " + std::to_string(before.result_depth) + " taken before PVS's search again cut short, the node searching at " +
+                   std::to_string(sd));
+            }
+            took = kids[last - 1];
+          }
         } else if (final_turn && r.end == NodeEnd::Aborted) {
           took.reset();
         }
