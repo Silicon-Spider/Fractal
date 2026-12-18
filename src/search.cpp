@@ -1681,8 +1681,10 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
           if (reading.hinted == 0) {
             ++counters_.candidate_stops;
             end = NodeEnd::CandidateLimit;
+            rep.candidate_pulled = true;  // for a hook alone: the stop came at a turn pulled
             break;
           }
+          ++rep.candidate_passed;  // for a hook alone: passed over for a hinted sub-move
           continue;
         }
         widened = true;
