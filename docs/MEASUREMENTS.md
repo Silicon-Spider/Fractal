@@ -1308,3 +1308,243 @@ Each game's profiled searches, summed. Seconds are the sum of single runs, for s
 ### Times, for scale
 
 These figures are not comparable with entries 1 to 19: the machine and compiler are different, and the machine was shared. Each search ran once, so condition 5's spread of three runs is not given: the seconds are single runs, kept beside the counts for scale and stated as a departure from that condition. Three positions have two runs of identical counts, fresh and the game's own: 109.0 and 103.6 s; 478.9 and 461.2 s; 13.7 and 12.0 s. Two more differ only at the root (by 10,334 and 36,660 generator nodes): 210.3 and 153.4 s; 7.9 and 8.9 s. No time here carries a target or a verdict, and none is set beside a desktop figure.
+
+## 23. What the t0database games play on optional boards, against the candidate set (2026-12-16)
+
+Spec §5.5's candidate set [NT6] takes, below the root, only the turns that leave each optional board or capture or promote on it. `fractal-optional` (new, `tools/bench/fractal_optional.cpp`) replays the records and counts, at every turn start: what the game's turn played on optional boards, whether the candidate set holds that turn, where the turn comes in the search's order when it does not, what the optional band holds, and how many legal turns lie inside the set and outside it. It is the count behind `docs/gates/optional-boards-2026-12-16.md`. Nothing is timed: the counts are the program's own and do not depend on the machine.
+
+- **Engine:** `7f8742c`'s. The commit that adds this entry adds the tool and its build lines; no file under `src/`, `include/` or `engine/` differs.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked.
+- **Records:** the relabelled ones (entry 10): 761 files, of which 733 replay to the end in parse mode. Turn starts are counted game by game, 28,683 in all, where entry 10 counts 23,308 distinct ones: a position two games share is counted in each.
+- **Terms.**
+  - An *optional board* is a playable board of the mover's that is not mandatory (T6), by the search's own test.
+  - A move is *from* the board it leaves, and *quiet* unless it captures or promotes.
+  - A turn is *outside the candidate set* when it holds a quiet move from an optional board.
+  - A move is *alone a turn* when, applied by itself to the turn start, it meets the turn's obligations (T5): a branch that rewinds the present (T8, T12), or an arrival on the last mandatory board (T6). It is alone a *legal* turn when it also leaves no royal capturable (C4).
+- **Held to the search.** An optional board and a quiet move are the search's own two tests, so the tool does not check the candidate set's definition. It checks the band arithmetic. For each turn the games played, it sums the search scorer's option scores (the role below the root, no hint, the bootstrap net's ordering values) and reads the sum as the search does (`BandLayout::read`). At all 28,683 turns the reading gives the tool's count of quiet moves from optional boards, and its answer on whether the turn captures or promotes. The tool exits 1 on a difference.
+- **Two budgets for the pull.** At each turn start with an optional board the tool pulls the search's generator under the search's scorer. The generator has 2,000,000 nodes, a wide budget, unless `--as-search` is given. That gives it the budget the search gives a node's own: 100,000 nodes on top of the position's move count, and 100,000 positions held (`SearchOptions`' defaults; spec §5.4). The mode changes the pull that counts turns and nothing else. The test of whether a legal turn lies inside the set pulls one turn, and keeps its 2,000,000 nodes in every run.
+- **Held to the generator.** Wherever the pull went far enough the tool checks three things. All three counts are 0 in each of the three runs that pull, and the tool exits 1 on a difference.
+  - The generator yields the game's turn, known by the position after it: at every turn start counted exactly, and at every one counted to the cap where the game's turn is a candidate.
+  - Its one-move turns outside the candidate set are as many as the quiet moves that pass the submission test alone: at the 3,164 turn starts where 10,000 pulls passed them all, at 3,568 with 100,000, and at 3,282 under the search's budget.
+  - No turn with one quiet move from an optional board comes after a turn with two.
+- **Parse mode and the engine's check ruling agree.** With `--strict` the same 733 games replay, and every count below is the same but those that need the pull of legal turns, which that run leaves out.
+- **Commands** (run times for scale, one run each):
+
+  ```
+  python -I data/t0database/to_5dpgn.py build/t0db               (the relabelled records)
+  fractal-optional --records build/t0db --examples 40                 (75 s)
+  fractal-optional --records build/t0db --strict --turns 0            (under 1 s)
+  fractal-optional --records build/t0db --turns 100000                (9 minutes)
+  fractal-optional --records build/t0db --as-search --turns 1000000   (105 s)
+  ```
+
+### The turns the games played
+
+| | Under 50 boards | 50-99 | 100-199 | All |
+| --- | ---: | ---: | ---: | ---: |
+| Turn starts | 25,419 | 3,089 | 175 | 28,683 |
+| Moves played | 26,627 | 3,883 | 310 | 30,820 |
+| The mover in check (R1) | 2,080 | 601 | 32 | 2,713 |
+| With an optional board | 2,628 (10.3%) | 1,379 (44.6%) | 115 (65.7%) | 4,122 (14.4%) |
+| Of them in check; not | 813; 1,815 | 257; 1,122 | 26; 89 | 1,096; 3,026 |
+| Optional boards a turn start | 0.12 | 0.71 | 1.65 | 0.19 |
+| Played a move from or onto an optional board | 299 (1.18%) | 76 (2.46%) | 2 (1.14%) | 377 (1.31%) |
+| Played a move from one | 275 (1.08%) | 66 (2.14%) | 1 (0.57%) | 342 (1.19%) |
+| Jumps from a mandatory board onto one, in moves | 24 | 10 | 1 | 35 |
+| Outside the candidate set | 137 (0.54%) | 32 (1.04%) | 1 (0.57%) | 170 (0.59%) |
+| Of them in check; not | 120; 17 | 28; 4 | 1; 0 | 149; 21 |
+| A capture or promotion from one and no quiet move, in check; not | 119; 19 | 30; 4 | 0; 0 | 149; 23 |
+
+No turn start has 200 boards or more.
+
+- **The spec's figure holds on these records.** §5.2 quotes Temporal-5D's measurement log, on 692 games: an optional board played in 1.2% / 2.5% / 1.1% of turns. Here it is 1.18% / 2.46% / 1.14%, on 733 games.
+- **The candidate set leaves out 170 of the 28,683 turns played, 0.59%,** and 149 of them were played in check.
+- **In check with an optional board, 298 of 1,096 turns moved from one:** 149 by a capture or promotion and no quiet move, which the candidate set holds, and 149 with a quiet move, which it does not. Not in check it is 44 of 3,026.
+
+### The moves played from optional boards
+
+Every turn start, 346 moves in 342 turns:
+
+| Move | Played | In check | Alone a turn | From an inactive timeline |
+| --- | ---: | ---: | ---: | ---: |
+| A capture or promotion | 173 | 149 | 163 | 2 |
+| Quiet, within the board, by a pawn or brawn | 0 | 0 | 0 | 0 |
+| Quiet, within the board, by another piece | 10 | 2 | 0 | 0 |
+| A quiet jump onto a mandatory board | 4 | 0 | 4 | 0 |
+| A quiet jump onto another optional board | 1 | 0 | 0 | 0 |
+| A quiet branching jump | 158 | 148 | 153 | 0 |
+| All | 346 | 299 | 320 | 2 |
+
+- **320 of the 346 moves are alone a turn,** captures and quiet moves alike.
+- **16 of the 30,820 moves played are quiet moves from an optional board that are not.** Ten stay within the board: six king moves, two rook moves and two knight moves, by the 17 turns `--examples` prints.
+
+### The turns outside the candidate set
+
+Every turn start, by the turn's first quiet move from an optional board:
+
+| First quiet move | Turns | In check | One move | Without them: no check lost | a check lost | A legal turn inside the set | None | In check with one inside | Of them one move |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Within the board, by a piece | 7 | 1 | 0 | 7 | 0 | 7 | 0 | 1 | 0 |
+| A jump onto a mandatory board | 4 | 0 | 4 | | | 4 | 0 | 0 | 0 |
+| A jump onto another optional board | 1 | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
+| A branching jump | 158 | 148 | 153 | 3 | 2 | 89 | 69 | 79 | 77 |
+| All | 170 | 149 | 157 | 11 | 2 | 101 | 69 | 80 | 77 |
+
+- **"Without them"** is the turn with its quiet moves from optional boards taken out. For the 157 one-move turns nothing is left. Each of the other 13 is still a legal turn: 11 lose no check the game's turn gave, and 2 lose one. None leaves a royal capturable.
+- **"A legal turn inside the set":** a generator under the search's scorer yields a first turn that sums at least zero. "None": its first turn sums below zero. There the search pulls from the full set until a turn it has searched is not mated (§5.5, §6.3). No generator ran out of its 2,000,000 nodes.
+- **In check, 146 of the 149 turns are a single quiet branching jump.** At 69 of them no legal turn lay inside the candidate set, and at 77 one did.
+- **Not in check, a legal turn lay inside the set at all 21.**
+
+### The game's turn in the search's order
+
+Where the game's turn lies outside the candidate set: its place among the turns the generator yields from outside the set, under the search's scorer with no hint. The game's turn is known by the position after it. Under each row is the same for those of its turns that are one quiet branching move and nothing else. The last column is the median number of one-move turns from an optional board at the row's turn starts. Every turn start, with the wide budget and up to 100,000 turns pulled:
+
+| Turn starts | | The first | 2nd to 10th | 11th to 100th | 101st to 1,000th | Later | The pull ended first | Sums as the first does | One-move turns there, median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| In check, no legal turn inside the set | 69 | 25 | 35 | 8 | 0 | 1 | 0 | 62 | 2 |
+| Of them one branching move | 69 | 25 | 35 | 8 | 0 | 1 | 0 | 62 | 2 |
+| In check, a legal turn inside the set | 80 | 6 | 19 | 35 | 15 | 3 | 2 | 34 | 4 |
+| Of them one branching move | 77 | 6 | 19 | 33 | 15 | 3 | 1 | 32 | 4 |
+| Not in check | 21 | 0 | 0 | 0 | 3 | 14 | 4 | 0 | 5 |
+| Of them one branching move | 7 | 0 | 0 | 0 | 0 | 7 | 0 | 0 | 5 |
+
+With 10,000 pulled, and again under the search's budget, the places up to the 1,000th are the same. The next two columns then read, row by row: 0 and 1; 0 and 1; 3 and 2; 3 and 1; 12 and 6; 6 and 1.
+
+- **Where no legal turn lies inside the set, the search as built searches the first of these turns,** and goes on only while every turn it has searched is mated (`docs/gates/G1c-rulings-2026-12-04.md`, ruling 4). The game's turn was the first at 25 of the 69: 17 of 49 under 50 boards, and 8 of 20 at 50 to 99.
+- **At 62 of the 69 the game's turn sums as the first turn does:** it is the first at 25, and at 37 the first is another one-move turn. A one-move turn sums lowest of the turns with one quiet move from an optional board, so only another one-move turn ties with it. The quiet rank is 0 for every move until history is built, and turns of one sum come in the generator's fixed order. At the other 7 the first turn sums higher.
+- **Where a legal turn lies inside the set, the search does not come to these turns** unless every candidate is mated. The game's turn is among the first ten of them at 25 of the 80 turn starts in check, and among the first hundred at 60. Out of check it is among the first hundred at none of the 21.
+- **So the search as built, at a node below the root with no hint, leaves out the game's turn at 145 of the 28,683 turn starts, 0.51%,** unless the mate guard widens the node: the 101 with a legal turn inside the set, and 44 of the 69 without.
+- **The 146 one-move branches played in check, by how far a node must pull to meet them.** Ten turns from outside the set reach the game's turn at 85 of the 146: 60 of the 69, and 25 of the 77. A hundred reach it at 126 (68 and 58), and a thousand at 141 (68 and 73). The search's budget reaches it at 144 (68 and 76), and the wide budget with 100,000 pulled at 145 (69 and 76).
+
+### What the optional band holds
+
+The pseudo-legal moves that `generate_moves` lists from the optional boards of turn starts that have one. The turn generator's axes hold two kinds of option more, which no row counts: arrivals, and the branching twin (J6) of every jump between two playable boards (`engine/include/t5d/turngen.hpp`).
+
+| | Under 50 boards | 50-99 | 100-199 | All |
+| --- | ---: | ---: | ---: | ---: |
+| Optional boards | 3,096 | 2,182 | 288 | 5,566 |
+| Of them on an inactive timeline (turn starts that have one) | 150 (81) | 214 (102) | 108 (35) | 472 (218) |
+| Quiet moves an optional board | 52.8 | 55.3 | 52.6 | 53.8 |
+| Captures or promotions an optional board | 3.88 | 4.34 | 2.41 | 3.99 |
+| Quiet moves from optional boards a turn start: mean | 62.1 | 87.5 | 131.7 | 72.6 |
+| Median; 90th percentile; most | 53; 103; 374 | 60; 184; 622 | 125; 192; 700 | 55; 140; 700 |
+| The option space with the optional band over the space without it, as a power of ten: median; 90th percentile; most | 1.13; 2.25; 6.83 | 1.22; 3.87; 8.73 | 2.81; 5.55; 10.05 | 1.18; 2.82; 10.05 |
+
+The last row is the sum over a turn start's optional boards of log10((1 + c + q) / (1 + c)), with c and q a board's capturing and quiet options. It is a ratio of two spaces of options. It is not the ratio of legal turns, and no bound on that ratio follows from it. It is not an upper bound: at the 69 turn starts with no legal turn inside the set, the ratio of legal turns has no finite value. And nothing makes it a lower one, since legality need not thin the two spaces alike.
+
+A board on an inactive timeline is never mandatory while the timeline stays inactive (T6, T11), so below the root a quiet move on it is never a candidate.
+
+The quiet options by class, every turn start:
+
+| Quiet move from an optional board | In check | Not in check | All |
+| --- | ---: | ---: | ---: |
+| Within the board, by a pawn or brawn | 13,054 | 40,769 | 53,823 |
+| Within the board, by another piece | 28,129 | 81,546 | 109,675 |
+| A jump onto a mandatory board | 1,533 | 3,131 | 4,664 |
+| A jump onto another optional board | 2,430 | 11,114 | 13,544 |
+| A branching jump | 29,391 | 88,089 | 117,480 |
+| All | 74,537 | 224,649 | 299,186 |
+
+### Legal turns inside the candidate set and outside it
+
+At turn starts with an optional board, a generator under the search's scorer is pulled for up to 10,000 turns and 2,000,000 generator nodes. The turns that sum at least zero are the candidate set, and they come first. A turn start is counted exactly when the generator was exhausted, and to the cap when the candidates were all counted and the turns after them reached the cap. It is not counted when the candidates alone reached the cap or the nodes ran out. Where the count stopped at the cap, the ratio is a lower bound.
+
+| | Under 50 boards | 50-99 | 100-199 | All | All, 100,000 pulled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Turn starts counted exactly; to the cap; not counted | 2,141; 340; 147 | 913; 297; 169 | 25; 65; 25 | 3,079; 702; 341 | 3,315; 695; 112 |
+| Legal turns inside the candidate set: median; 90th percentile | 100; 929 | 158; 1,898 | 676; 7,268 | 120; 1,316 | 140; 3,974 |
+| The same in check (turn starts) | 9; 136 (806) | 14; 361 (241) | 35; 912 (15) | 10; 157 (1,062) | 10; 182 (1,077) |
+| The same not in check (turn starts) | 210; 1,325 (1,675) | 240; 2,588 (969) | 1,110; 7,476 (75) | 224; 2,037 (2,719) | 260; 6,832 (2,933) |
+| No legal turn inside the set | 49 | 20 | 0 | 69 | 69 |
+| Every legal turn over those inside: median; 90th percentile | 9.9; 40.2 | 9.6; 29.9 | 12.2; 38.8 | 9.8; 37.2 | 11.0; 57.3 |
+| At least 2; 10; 100 times (turn starts with one inside) | 1,999; 1,207; 52 (2,432) | 950; 564; 28 (1,190) | 65; 47; 4 (90) | 3,014; 1,818; 84 (3,712) | 3,334; 2,195; 268 (3,941) |
+
+- **Over the turn starts counted, the legal turns number about ten times the candidate set at the median:** 9.8 times over the 3,712 with a legal turn inside the set, and 11.0 over the 3,941 with 100,000 pulled. A ratio that stopped at the cap is a lower bound, and the tail grows with the cap.
+- **The medians are not bounds on all 4,122 turn starts.** The 341 not counted, 112 with 100,000 pulled, are not left out at random: at each the candidates alone reached the cap, or the generator's nodes ran out.
+- **In check the candidate set is small:** 10 legal turns at the median, against 224 out of check. With 100,000 pulled it is 10 against 260.
+- **Under the search's own budget the full set is not pulled to its end at 968 of the 4,122 turn starts:** 457 of 2,628, 421 of 1,379 and 90 of 115 by size. The other 3,154 are counted exactly. That run's cap of 1,000,000 turns cannot bind: a generator spends a node on every action it tests (`SearchBudget::max_nodes`), so under this budget it yields fewer turns than 100,000 and the position's move count.
+- **The 69 turn starts with no legal turn inside the set** are the 69 of the table before: at each, the game's turn was a single quiet branching jump, played in check.
+
+### One-move turns from an optional board
+
+A quiet move from an optional board that alone is a legal turn, every turn start:
+
+| | In check | Not in check |
+| --- | ---: | ---: |
+| Turn starts with an optional board | 1,096 | 3,026 |
+| Of them with such a move | 579 | 952 |
+| Such moves | 2,756 | 6,832 |
+| A turn start that has one: mean; median; 90th percentile; most | 4.8; 3; 11; 21 | 7.2; 5; 17; 93 |
+| Branching jumps: such moves; turn starts that have one; the game's turn was one | 2,748; 579; 146 | 4,886; 822; 7 |
+| Of those turn starts, with a legal turn inside the set; the game's turn was one | 510; 77 | 822; 7 |
+| Jumps onto a mandatory board: such moves; turn starts that have one; the game's turn was one | 8; 8; 0 | 1,946; 485; 4 |
+| Of those turn starts, with a legal turn inside the set; the game's turn was one | 8; 0 | 485; 4 |
+| Quiet moves that are alone a turn and leave a royal capturable | 1,939 | 4,721 |
+| The game's turn was one of them | 146 | 11 |
+
+- **In check the game played a one-move branch at 146 of the 579 turn starts that had one.** By size it is 117 of 464, 28 of 109 and 1 of 6.
+- **Those 146 are two cases.** At 69 no legal turn lay inside the candidate set, and the game played a one-move branch at every one. At the other 510 a legal turn lay inside it, and the game played the branch at 77, 15%: 68 of 415, 8 of 89 and 1 of 6 by size.
+- **Not in check it played one at 7 of 822:** 6 of 568, 1 of 223 and 0 of 31. It played a one-move jump onto a mandatory board at 4 of the 485 that had one: 3 of 341, 1 of 136 and 0 of 8. A legal turn lay inside the set at every one of them.
+- **In check every turn start with a one-move turn has a branching one.** Eight also have a jump onto a mandatory board, and none of those was played.
+- **A branch that passes is one in eleven.** In check, 2,748 of the 29,391 quiet branching options from optional boards are alone a legal turn: 26.8 options a turn start with an optional board, of which 2.5 pass. By size the options are 24.1, 34.9 and 31.3 a turn start.
+
+### Legal turns with one quiet move from an optional board
+
+By the scorer's bands these are the first turns outside the candidate set: a turn with two such moves comes after all of them. A turn start is counted where the pull passed them all, which is where it met a turn with two or the generator was exhausted. Every turn start, in check and not: with the wide budget and up to 10,000 turns pulled, with the wide budget and up to 100,000, and under the search's budget, where the cap of 1,000,000 is beyond what the budget can yield:
+
+| | In check, 10,000 | Not, 10,000 | In check, 100,000 | Not, 100,000 | In check, the search's budget | Not, the search's budget |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Turn starts where the pull passed them all; where it did not | 1,010; 86 | 2,154; 872 | 1,054; 42 | 2,514; 512 | 1,013; 83 | 2,269; 757 |
+| Such turns a turn start: mean | 498.4 | 2,270.6 | 1,702.4 | 7,208.1 | 550.7 | 2,771.9 |
+| Median; 90th percentile; most | 78; 1,125; 9,818 | 1,990; 4,928; 9,887 | 94; 1,350; 81,384 | 2,386; 15,370; 95,248 | 79; 1,136; 15,670 | 2,126; 6,162; 19,453 |
+| Of them with a branching jump as that move: mean | 228.6 | 1,016.2 | 821.0 | 3,406.7 | 271.4 | 1,301.9 |
+| Median; 90th percentile; most | 30; 560; 5,660 | 752; 2,479; 6,213 | 33; 730; 52,676 | 938; 6,951; 65,700 | 30; 578; 12,004 | 812; 3,195; 14,331 |
+| Turns that are that one move and nothing else, in all | 2,548 | 3,599 | 2,672 | 4,902 | 2,581 | 3,954 |
+
+- **The group is wide and its tail is long.** In check it is 94 turns at the median and 1,702 on average with 100,000 pulled, over the 1,054 turn starts where the pull passed it. At the other 42 the pull ended first, and they are in neither figure. By size the average is 1,275, 2,533 and 11,454, and the median 75, 154 and 888.
+- **A node's own budget does not pass the group everywhere.** Under the search's budget the pull passed it at 1,013 of the 1,096 turn starts in check and not at 83: 34 of 813, 35 of 257 and 14 of 26 by size. Out of check it did not at 757 of 3,026. Where it did not, the budget ended among the candidates or inside the group, and the tool does not say which.
+- **The one-move turns come last in it,** as the search is built, with every quiet rank 0. Each then sums lowest of the group, so a node that takes them from the generator pulls the whole group first.
+- **The generator and the submission test agree on them,** at every turn start counted here: the generator's one-move turns are as many as the quiet moves that pass the submission test alone.
+
+## 24. How many iterations the search completes at four node budgets, on t0database turn starts (2026-12-17)
+
+`docs/gates/test-list-2026-12-17.md` sorts the tests for G3 by what they need, and some act only at depth 4 or more. This entry counts how deep the search as built gets. It sizes nothing and gives no verdict. The counts are the content: a node-limited single-thread search gives the same on every target. The times are for scale.
+
+- **Engine:** the tree at `e72ae17`; nothing under `src/`, `include/` or `engine/` has changed since `8e093da`, and the tool was built on 16 December 2026.
+- **Machine and build:** the desktop of entry 1, GNU g++ 16.2.0 (MSYS2 ucrt64), Release, the AVX-512 path, one thread. Another session was using the machine.
+- **Records:** the relabelled ones (entry 10), 23,308 distinct turn starts, every S-th taken in record order.
+- **Search:** the default options (quiescence 2 turns, 8 captures, 4 evasions; a table of 262,144 entries cleared before each position; the four budgets at 100,000), the bootstrap net, a depth limit of 12.
+- **Commands,** one run each, for N and S of 300 and 10, 1,000 and 20, 7,000 and 50, 50,000 and 250:
+
+  ```
+  fractal-searchcheck --records build/t0db --depth 12 --nodes N --net bootstrap --stride S --repeat 100000
+  ```
+
+- **Every run found nothing.** `--repeat 100000` turns off the tool's second search of each tenth position.
+
+| Nodes a search | 300 | 1,000 | 7,000 | 50,000 |
+| --- | ---: | ---: | ---: | ---: |
+| Positions, with a legal turn | 2,331, 2,262 | 1,166, 1,130 | 467, 449 | 94, 89 |
+| Iterations started | 4,214 | 2,499 | 1,248 | 296 |
+| Searches the node limit stopped | 2,211 | 1,091 | 436 | 86 |
+| Iterations completed, at least; a position with a turn | 2,003; 0.89 | 1,408; 1.25 | 812; 1.81 | 210; 2.36 |
+| Outcomes from an interrupted iteration | 1,569 | 689 | 301 | 48 |
+| Nodes | 668,896 | 1,098,326 | 3,071,114 | 4,301,001 |
+| Of them quiescence nodes | 96.3% | 96.3% | 97.2% | 97.3% |
+| Quiescence nodes in check; ended by the evasion cap | 31,497; 20.2% | 53,111; 18.4% | 126,853; 19.4% | 176,663; 23.9% |
+| Capture searches begun; ended by the capture cap | 113,177; 14.8% | 186,271; 17.1% | 383,263; 23.2% | 505,817; 29.5% |
+| Hints replayed whole; nodes with a hint in the band | 5,508; 5 | 7,560; 9 | 19,234; 368 | 14,725; 1,202 |
+| Aspiration windows failed low, high | 0, 0 | 6, 0 | 18, 1 | 10, 4 |
+| Generators built | 166,389 | 275,666 | 582,141 | 786,370 |
+| Of them stopped, all by nodes | 11 | 13 | 75 | 1,124 |
+| Generator nodes spent | 25,140,713 | 41,824,258 | 124,538,546 | 343,856,276 |
+| Share the stopped ones spent, at least | 4.4% | 3.1% | 6.0% | 32.7% |
+| A generator's nodes: median, 99%, 99.9% | 97, 641, 2,941 | 101, 664, 3,673 | 129, 850, 9,296 | 169, 1,308, 100,188 |
+| Detector calls; a turn found; stopped | 8; 8; 0 | 6; 6; 0 | 30; 26; 1 | 205; 196; 9 |
+| Checksum | 11398291380133319674 | 9410115305848493220 | 17552512964411968750 | 9525489810752531909 |
+| Nodes a second, for scale | 24,212 | 24,140 | 18,572 | 11,824 |
+
+- **Iterations completed** is the iterations started less the searches the limit stopped. A search stopped exactly between two iterations is counted as if it had lost one, so the figure is a lower bound.
+- **The share of the stopped generators** counts each at 100,000 nodes, the least one spends before its budget stops it.
+- **Capture searches begun** are the quiescence nodes not in check that neither cut off on the standing evaluation nor lacked a capture.
+- **The samples differ:** the four runs take different positions, and the last has 94. The columns show a trend, not a comparison position by position.
