@@ -790,8 +790,8 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
     if (r.q < 0 && !r.table_cut && r.end != NodeEnd::Refused) {
       // The node's children are the reports at ply + 1 since the last report at its ply or above (the
       // hook sees nodes in post-order), the null move's child apart; consecutive reports of one position
-      // are one turn searched again (PVS's re-search), of which the last is taken - the first when the
-      // re-search was cut short, none when the node was cut short in that turn's search.
+      // are one turn searched again (PVS's re-search), of which the last is taken - the one before the last
+      // when the re-search was cut short, none when the node was cut short in that turn's search.
       std::vector<std::size_t> kids;
       for (std::size_t j = at; j-- > 0;) {
         if (nodes[j].rep.ply <= r.ply) break;
@@ -3431,7 +3431,7 @@ TEST(heuristics_killers_recorded_where_history_is_updated_at_their_ply_and_clear
   // its killers held to a model the hook keeps from the reports by the design's rule and empties at each
   // run's start - at every node its own ply's, and every ply's at each run's end; a killer sub-move scored
   // only where its own ply's killers hold one. killer_moves at its default (4) and at its bounds (1 and 8).
-  // The seven positions of history's model (a sanitiser build: every kSanitiserNe4Stride-th, three; each
+  // The eight positions of history's model (a sanitiser build: every kSanitiserNe4Stride-th, three; each
   // element is seven searches).
   const std::vector<Pos> sample = sampled(model_positions(), "the killers' model", {}, kSanitiserNe4Stride);
   KillerTally all;
