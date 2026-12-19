@@ -811,7 +811,10 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
         std::size_t last = k;
         while (last + 1 < kids.size() && nodes[kids[last + 1]].state.zobrist() == nodes[kids[k]].state.zobrist()) ++last;
         const bool final_turn = last + 1 == kids.size();
-        std::optional<std::size_t> took = kids[last];
+        // The report this turn's result is taken from, and whether one is taken at all: an index and a flag, not a
+        // std::optional, whose emptied value g++ 16 reports as maybe uninitialised where it is read under the flag.
+        std::size_t took = kids[last];
+        bool took_one = true;
         if (final_turn && r.research_cut) {
           // A SEARCH AGAIN CUT SHORT IS PVS'S OWN SECOND SEARCH (the third verifier's finding 1, E2's D3-L08b: a reduced turn's
           // full-depth search again cut short, its reduced result taken and the report marked, passed every rule): the turn has
@@ -819,7 +822,7 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
           // before the turn; and the one taken is a result of the full depth, the node's less one or more.
           if (last == k) {
             fail("a node marked as cut short in PVS's search again whose last turn has one search, none again");
-            took.reset();
+            took_one = false;
           } else {
             const Value a_now = std::max(r.alpha, best_before);
             const NodeReport& cut = nodes[kids[last]].rep;
@@ -835,7 +838,7 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
             took = kids[last - 1];
           }
         } else if (final_turn && r.end == NodeEnd::Aborted) {
-          took.reset();
+          took_one = false;
         }
         const NodeReport& first = nodes[kids[k]].rep;
         // A search cut short ends the node: a child cut short (refused, or aborted) is in its last turn's reports, never
@@ -947,9 +950,9 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
             }
           }
         }
-        if (took) {
+        if (took_one) {
           ++taken;
-          const NodeReport& kid = nodes[*took].rep;
+          const NodeReport& kid = nodes[took].rep;
           if (kid.result_depth < sd - 1) ++typed;
           best_before = std::max(best_before, static_cast<Value>(-fractal::taken_result(kid.result, kid.result_depth, sd - 1).value));
         }
