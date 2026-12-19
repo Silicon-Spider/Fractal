@@ -668,13 +668,12 @@
 // it while it builds them stops it before any score is asked: so a scorer's record is either every option or none
 // (OptionScorer::recorded), and a node whose record is empty skips nothing by rank.
 //
-// THE TWO STATEMENTS (G1c-heuristics, the design's section 1; proof). With every switch on (and so with any of
-// them): (i) no proven claim is false of the full-width value at the depth it is of; (ii) a node proves a loss only
-// when every legal turn was searched, to the depth its claim is of or to a proven win for the reply, and nothing was
-// skipped. A CLAIM is a result a node returns or an entry it stores; THE DEPTH IT IS OF is the result's depth
-// (THE RESULT'S DEPTH, NodeReport::result_depth) for a returned result, the stored depth for an entry (a verdict's
-// kMaxPly: every depth). The full-width value is RESULTS' at that depth, a DEEPER CUT making it a deeper tree's as
-// THE TABLE says.
+// THE TWO STATEMENTS (G1c-heuristics, the design's section 1; proof). With every switch on, (i) no proven claim is
+// false of the full-width value at the depth it is of; (ii) a node proves a loss only when every legal turn was
+// searched, to the depth its claim is of or to a proven win for the reply, and nothing was skipped. A CLAIM is a
+// result a node returns or an entry it stores; THE DEPTH IT IS OF is the result's depth (THE RESULT'S DEPTH,
+// NodeReport::result_depth) for a returned result, the stored depth for an entry (a verdict's kMaxPly: every
+// depth). The full-width value is RESULTS' at that depth, a DEEPER CUT making it a deeper tree's as THE TABLE says.
 // Proof of (i), by induction on the order in which claims are made: a node makes its claims when it returns, after
 // every claim of its subtree and after the entries it read were stored (by this search or by one THE TAG lets share
 // the table: the same switches, numbers and horizon). Suppose every earlier proven claim true at its depth. A node of
@@ -741,7 +740,8 @@
 // applies and the candidate limit widens, so a node all of whose turns are mated searches every one and can prove
 // the loss. The mate threat withholds reductions and rank skips, which claims nothing. Neither statement says a
 // proof is kept: one through a skipped turn, an unproven cut or the distance half of a shallower mate is lost,
-// never falsified.
+// never falsified. Since both proofs go device by device, each device kept by its own rule whatever the others do,
+// (i) and (ii) follow as well with any of the switches on, not only with all of them.
 
 #ifndef FRACTAL_SEARCH_HPP
 #define FRACTAL_SEARCH_HPP
