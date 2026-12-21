@@ -144,6 +144,8 @@ jobs:
         run: build/engine/fractal-bench --quick --sections mate --no-pin
       - name: Evaluation cost smoke test (NM6's tool, every 50th turn start of each bucket, one pass)
         run: build/engine/fractal-evalcost --records build/t0db --passes 1 --no-pin --stride 50
+      - name: The evaluation's share of search time smoke test (NN12's tool, depth 1, 500 nodes a search, every 250th turn start of each bucket, one pass)
+        run: build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stride 250 --passes 1 --no-pin
       - name: Harness self-test
         run: $PY oracles/harness.py selftest
       - name: Gate, restricted to the four local records
@@ -272,6 +274,8 @@ jobs:
         run: build/engine/fractal-bench --quick --sections mate --no-pin
       - name: Evaluation cost smoke test (NM6's tool, every 50th turn start of each bucket, one pass)
         run: build/engine/fractal-evalcost --records build/t0db --passes 1 --no-pin --stride 50
+      - name: The evaluation's share of search time smoke test (NN12's tool, depth 1, 500 nodes a search, every 250th turn start of each bucket, one pass)
+        run: build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stride 250 --passes 1 --no-pin
       - name: Harness self-test
         run: $PY oracles/harness.py selftest
       - name: Gate, restricted to the four local records
@@ -338,6 +342,8 @@ jobs:
         # turned on by default, and is written here again on purpose, with the reason in the gate
         # report (docs/gates/G1c-heuristics.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
+      - name: The evaluation's share of search time smoke test (NN12's tool, depth 1, 500 nodes a search, every 250th turn start of each bucket, one pass)
+        run: build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stride 250 --passes 1 --no-pin
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
       # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
