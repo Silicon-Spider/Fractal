@@ -1548,3 +1548,170 @@ By the scorer's bands these are the first turns outside the candidate set: a tur
 - **The share of the stopped generators** counts each at 100,000 nodes, the least one spends before its budget stops it.
 - **Capture searches begun** are the quiescence nodes not in check that neither cut off on the standing evaluation nor lacked a capture.
 - **The samples differ:** the four runs take different positions, and the last has 94. The columns show a trend, not a comparison position by position.
+
+## 25. How 251 of NM16's games end with every pruning heuristic off and with all eight on (2026-12-09 and 2026-12-20)
+
+The ninth delegate's decision of 8 December 2026 (its conditions 24 to 30; `docs/gates/G1c-heuristics.md`, ruling 1; `docs/gates/G1c-selfplay.md`, ruling 18) asks for a reading of the same games by the search the branch pins and by the pruning heuristics' last commit, which turns all eight devices on by default. That commit's recording was refused and it is kept out of the branch, so its arm is played on a kept tree. The reading is never the run of record: NM16's 1,000 games are not run, and no rate here is NM16's. It sets no target and gives no verdict, and nothing was tuned from it. Every game is `go nodes N` on one thread and reads no clock, so no figure but the seconds depends on the machine's load or its power.
+
+- **Machine:** MacBook Air, Apple M4, 16 GB, fanless, macOS, Apple clang 15.0.0 with libc++, Release, warnings as errors, the NEON path. Other programs shared the machine throughout.
+- **Engine, every switch off:** the main tree's `fractal-selfplay` at `d9a292c` (the search of `9083146`: quiescence at the horizon, no pruning heuristic). It is the search both self-play pins are recorded on, and the search of the branch today: with every switch off the heuristics piece changes no node of it.
+- **Engine, all eight on:** `a11163c`, the kept last commit (the branch's search with the eight switches of `SearchOptions` on by default), built in a worktree of its own. No copied file differs.
+- **Games:** 0 to 99, 500 to 625 and 800 to 824, 251 in all, fixed by the ninth delegate on 8 December before the all-on search had played any game.
+- **Settings:** the tool's defaults (the cap of 200 turns or 400 boards, 4 root detector retries, the bootstrap net, one thread, 64 MiB of table) and `--records build/t0db`, one process a range of at most 25 consecutive games, `--no-recheck`. Each undecided game was then played alone with the recheck on (the detector under 102,400,000 nodes). A game that reached two hours of processor time was to be stopped and named: none did in either arm's ranges, and three of the games played alone did.
+- **One run each, a departure from the first delegate's condition 5.** The games are counts: a second run of a range prints the same lines (the arm with every switch off was played twice, `G1c-selfplay.md`, "The reading's first arm"). Seconds are single runs, for scale only.
+- **Commands:**
+
+  ```
+  fractal-selfplay --games A..B --records build/t0db --no-recheck     (each range, with each arm's build)
+  fractal-selfplay --games G..G --records build/t0db                  (each undecided game alone, the recheck on)
+  ```
+
+- **When:** every switch off on 9 December, two processes at a time. All eight on on 20 December from 11:03 to 16:07, three processes at a time and one game alone beside them, on mains power.
+
+### The ends
+
+| Games | Devices | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 to 99 (set-ups; 0 to 15 at 300 nodes) | off | 62 | 9 | 28 | 0 | 1 | 100 |
+| 0 to 99 (set-ups; 0 to 15 at 300 nodes) | on | 63 | 7 | 23 | 4 | 3 | 100 |
+| 500 to 625 (set-ups) | off | 81 | 10 | 32 | 0 | 3 | 126 |
+| 500 to 625 (set-ups) | on | 80 | 11 | 26 | 6 | 3 | 126 |
+| 800 to 824 (start-game positions) | off | 10 | 0 | 12 | 1 | 2 | 25 |
+| 800 to 824 (start-game positions) | on | 11 | 0 | 10 | 2 | 2 | 25 |
+| **All** | off | **153** | **19** | **72** | **1** | **6** | 251 |
+| **All** | on | **154** | **18** | **59** | **12** | **8** | 251 |
+
+With every switch off 172 games end in a verdict, 73 at the cap and 6 undecided; with all eight on 172, 71 and 8. No game had a fault.
+
+| Every switch off \ all eight on | Mate | Stalemate | Board cap | Turn cap | Undecided |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mate | 127 | 3 | 11 | 10 | 2 |
+| Stalemate | 4 | 15 | 0 | 0 | 0 |
+| Board cap | 22 | 0 | 47 | 1 | 2 |
+| Turn cap | 0 | 0 | 0 | 1 | 0 |
+| Undecided | 1 | 0 | 1 | 0 | 4 |
+
+- 194 of the 251 pairs end in the same kind of end, and 109 are equal in end, engine turns, T, boards and timelines.
+- Roots that asked their detector: 216 (6 of them again) in 101 games with every switch off; 185 (10 again) in 84 games with all eight on. The roots that asked again are the undecided ends, and with all eight on two more (games 531 and 574), which then ended otherwise.
+
+**Beside the first run** (`G1c-selfplay.md`, "The first run": 5 December, the driver's search before quiescence, which finished games 0 to 52 and 500 to 625):
+
+| Games 0 to 52 and 500 to 625 (179) | Mate | Stalemate | Board cap | Turn cap | Undecided |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| The first run (5 December: the driver's search, no quiescence, no pruning) | 93 | 31 | 49 | 1 | 5 |
+| Every switch off (quiescence, the pinned search) | 114 | 13 | 48 | 0 | 4 |
+| All eight on | 114 | 12 | 37 | 10 | 6 |
+
+### The undecided ends
+
+With every switch off: games 46, 536, 545, 584, 801 and 820 (their table is in `G1c-selfplay.md`, "The reading's first arm"). With all eight on: games 12, 46, 52, 536, 584, 600, 815 and 820.
+
+- **b, undecided with the devices only: 4** (games 12, 52, 600 and 815). **c, undecided without them only: 2** (545 and 801). Undecided in both: 4 (46, 536, 584 and 820), each the same game turn for turn. **b - c = 2**, under the ninth delegate's threshold of 6. With six such pairs a split of 4 and 2 or wider comes by chance about two times in three (1 - 20/64; arithmetic).
+- **Every undecided end of the all-on arm was put to the engine with every switch off.** A diagnostic of the session's, kept outside the repository, replays one engine's game through the other by the tool's own seam (`Seams::engine_turn`): the second engine searches every position as it would, the logged turn is put in place of its own, and at the logged game's last position it is asked as at any other. It is built against each tree's libraries. At all eight last positions the engine with every switch off also found no turn and proved none absent, with the same line of game (engine turns, T, boards, timelines, roots asked and again).
+
+| Game | Start | N | Engine turns | T | Boards | Timelines | Roots asked, again | Alone, the recheck on (the detector under 102,400,000 nodes) | The other engine's own turn was this arm's, along its path | The other engine at the last position | The other engine's own game |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- | --- | --- |
+| 12 | Misc - Timeline Battleground | 300 | 20 | 20 | 339 | 56 | 6, 1 | stopped too, by its budget | 19 of 20 | undecided here too | mate at T 13, 252 boards |
+| 46 | Misc - Timeline Strategos | 258 | 10 | 16 | 80 | 20 | 1, 1 | a turn exists | 10 of 10 | undecided here too | undecided at T 16, 80 boards |
+| 52 | Standard - Defended Pawn | 333 | 26 | 30 | 397 | 83 | 4, 1 | not finished: stopped at 7,227 s of processor time, the two-hour limit, of which the game itself takes about 6,000 s and the recheck had about twenty minutes | 12 of 26 | undecided here too | mate at T 13, 23 boards |
+| 536 | Small | 333 | 16 | 17 | 294 | 106 | 1, 1 | not finished: stopped at 7,209 s of processor time, the two-hour limit | 16 of 16 | undecided here too | undecided at T 17, 294 boards |
+| 584 | Small | 294 | 22 | 24 | 234 | 62 | 1, 1 | stopped too, by its budget | 22 of 22 | undecided here too | undecided at T 24, 234 boards |
+| 600 | Small | 333 | 34 | 35 | 287 | 71 | 2, 1 | stopped too, by its budget | 28 of 34 | undecided here too | board cap at T 35, 403 boards |
+| 815 | t0db-0195 turn 24 | 327 | 21 | 45 | 300 | 61 | 4, 1 | stopped too, by its budget | 19 of 21 | undecided here too | board cap at T 43, 405 boards |
+| 820 | t0db-0684 turn 20 | 327 | 11 | 31 | 275 | 63 | 2, 1 | not finished: stopped at 7,207 s of processor time, the two-hour limit | 11 of 11 | undecided here too | undecided at T 31, 275 boards |
+
+- **So neither of the ninth delegate's thresholds is crossed** (its condition 30): no undecided end of the all-on arm is decided by the other engine at the same position, and b - c is 2. No undecided end was found that the devices' order made.
+- **What the 251 pairs do not show:** that the devices leave the rate of such ends unchanged. 6 of 251 and 8 of 251 can show only a large change.
+- **The two arms end undecided at ten distinct positions.** Under 102,400,000 detector nodes one has a turn (game 46), six stopped too (12, 545, 584, 600, 801 and 815) and three were not finished in two hours of processor time (536, 820 and 52).
+- **Game 600 is the slice's game** that refused the last commit's recording, and the same game with the same line that refused history's alone on 7 December. For it the diagnostic was also run the other way: the engine with every switch off ends its own game at the board cap, and the all-on engine along that path ends there too (25 of its 34 own turns were the other's).
+
+### The games that run to the turn cap
+
+No condition asked for this. With all eight on, 12 games run to the 200-turn cap, against 1 with every switch off:
+
+| Game | Start | N | All eight on: engine turns | T | Boards | Timelines | Every switch off: end | T | Boards | Timelines |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| 5 | Standard - Reversed Royalty | 300 | 200 | 200 | 201 | 1 | mate | 40 | 255 | 57 |
+| 9 | Focused - Just Kings | 300 | 200 | 200 | 392 | 3 | mate | 11 | 25 | 7 |
+| 10 | Focused - Just Pawns | 300 | 200 | 200 | 201 | 1 | mate | 42 | 91 | 12 |
+| 41 | Focused - Just Kings | 297 | 199 | 200 | 396 | 3 | mate | 11 | 25 | 7 |
+| 505 | Focused - Just Kings | 309 | 199 | 200 | 396 | 3 | mate | 11 | 25 | 7 |
+| 521 | Focused - Just Kings | 273 | 199 | 200 | 396 | 3 | mate | 11 | 25 | 7 |
+| 549 | Standard - Reversed Royalty | 282 | 199 | 200 | 201 | 1 | board cap | 30 | 414 | 96 |
+| 553 | Focused - Just Kings | 333 | 199 | 200 | 396 | 3 | mate | 11 | 25 | 7 |
+| 569 | Focused - Just Kings | 273 | 198 | 200 | 396 | 3 | mate | 11 | 25 | 7 |
+| 617 | Focused - Just Kings | 312 | 198 | 200 | 396 | 3 | mate | 11 | 25 | 7 |
+| 812 | t0db-0426 turn 60 | 291 | 140 | 200 | 202 | 1 | mate | 93 | 140 | 11 |
+| 823 | t0db-0533 turn 5 | 276 | 195 | 200 | 202 | 1 | turn cap | 200 | 202 | 1 |
+
+- Ten of the twelve are mates with every switch off, one a board cap and one a turn cap in both.
+- Seven are games of Focused - Just Kings, of its fourteen among the 251: a mate at T 11 with 25 boards and 7 timelines without the devices, 198 to 200 engine turns on 3 timelines with them. The other seven Just Kings games end, with the devices, in 3 mates and 4 stalemates (without them 5 mates and 2 stalemates). Game 41 did the same with history alone on 8 December.
+- The five others (games 5, 10, 549, 812 and 823) each end at T 200 with 201 or 202 boards on one timeline. In four of them the search with every switch off had 11 to 96 timelines at its end; game 823 is the same in both arms.
+- Over all the mates are level, 153 and 154: 22 games at the board cap without the devices are mates with them, 11 mates end at the board cap with them and 10 at the turn cap. Fewer games end at the board cap, 59 against 72, and the games at either cap are 73 and 71.
+- A turn-cap end is ND13's cap, counted as the cap by NM16, and no fault. Both sides of every game are the same engine at 258 to 333 nodes a turn on the bootstrap net, so this is no measure of strength; only a match can read it (§12.3). Nothing was tuned and no device was singled out.
+
+### Power and seconds
+
+- **A departure from the ninth delegate's condition 27** ("on mains power"). The reading itself ran on mains power. The games played alone and the diagnostic's runs began on mains power at 16:09 on 20 December; the supply was taken away some time after 16:47, and they ran on the battery until the session's governor paused the two still running (game 52's) at 19:52. The laptop slept on an empty battery without going down. On mains power again they were resumed at 08:28 on 21 December and ended by 10:18. No run was repeated for it: the games read no clock.
+- **Seconds, for scale only and not comparable between the arms** (other programs and the session's own runs shared the machine, differently each day): with all eight on the games' seconds sum to 45,184 (the longest: game 604, 6,013 s, at the board cap; game 52, 5,751 s; game 552, 3,606 s). With every switch off the first playing of that arm summed to 31,213 s, the longest game 604 at 4,720 s.
+
+## 26. Where the search spends its work in entry 22's dear searches, every pruning heuristic off and all eight on (2026-12-21)
+
+The ninth delegate's condition 19 asks for entry 22's profile again on the tree of the pruning heuristics' last commit, with every device on and with every device off, the off counts to equal entry 22's. That commit is kept out of the branch (`docs/gates/G1c-heuristics.md`, ruling 1), so the profile is taken on the kept tree (the twelfth delegate's condition 42). The counts are the content of this entry. It proposes nothing, and nothing was tuned from it.
+
+- **Machine:** MacBook Air, Apple M4, 16 GB, fanless, macOS, Apple clang 15.0.0 with libc++, Release, the NEON path, on mains power. The two arms ran side by side, with the mates-in-one run and the playing of the records beside them, at load averages 5.6 to 7.9.
+- **Engine:** `a11163c`, the kept last commit, built in a worktree of its own. The program is entry 22's scratch program, outside the tree, linked against that build's libraries, with one flag added that sets every switch of the heuristics on or off (`SearchOptions::set_heuristics`). No file of the tree changed and no pin moved.
+- **Positions:** entry 22's 33: game 300's engine turns 3 and 4, game 725's 23 to 29, game 900's 18 to 21, game 38 at `--nodes 20` (its sixteen turns) and game 0's 29 to 32, each taken before its submit. They are reached by replaying the pinned search's records of those games. The files of 6 December were no longer among the session's, so games 300, 725, 900 and 38 were played again on 21 December by the main tree's build at `8b0c32c` (every switch off), and game 0's record is the reading's (entry 25).
+- **Search:** as self-play sets it (entry 22): one thread, 64 MiB of table, the bootstrap net, 4 root detector retries, the game's own node limit (276, 318, 273, 19 and 300), `quiescence_turns` 2. Each position is searched fresh, by a new Search with an empty table, once with every device off and once with every device on.
+- **One run each, a departure from the first delegate's condition 5:** these are counts. Seconds are single runs beside other long runs, for scale only.
+- **Commands:**
+
+  ```
+  profile --mode fresh --data <the game's record> --game 725 --setting-nodes 300 --turns 23..29 --q 2 --heuristics off     (and on)
+  the same for game 300 (--turns 3..4), game 900 (--turns 18..21, with the t0database records, split and variants),
+  game 38 (--setting-nodes 20 --turns 1..16) and game 0 (--turns 29..32)
+  ```
+
+### Every device off against every device on
+
+Each game's profiled searches, summed:
+
+| game | devices | searches | nodes | q-nodes | generators | gen. nodes: root | below | q not in check | q in check | all | detector calls | det. nodes: all | generators stopped by nodes | detector calls stopped | unproven evaluations | seconds (sum) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 300 | off | 2 | 552 | 548 | 185 | 104,111 | 3,099 | 100,472 | 18,152,407 | 18,360,089 | 181 | 154,731 | 182 | 0 | 0 | 213.3 |
+| 300 | on | 2 | 552 | 548 | 185 | 104,111 | 3,099 | 100,472 | 18,152,407 | 18,360,089 | 181 | 154,731 | 182 | 0 | 0 | 216.3 |
+| 725 | off | 7 | 2,226 | 1,931 | 1,406 | 1,281,372 | 113,386 | 570,390 | 64,305,903 | 66,271,051 | 609 | 34,874,154 | 619 | 323 | 323 | 4886.5 |
+| 725 | on | 7 | 2,226 | 1,931 | 1,406 | 1,281,606 | 113,386 | 570,390 | 64,313,487 | 66,278,869 | 609 | 34,874,154 | 619 | 323 | 323 | 4885.3 |
+| 900 | off | 4 | 1,092 | 1,088 | 414 | 29,762 | 0 | 15,249,357 | 0 | 15,279,119 | 0 | 0 | 124 | 0 | 0 | 1071.0 |
+| 900 | on | 4 | 1,092 | 1,088 | 414 | 32,425 | 0 | 15,249,357 | 0 | 15,281,782 | 0 | 0 | 124 | 0 | 0 | 1072.3 |
+| 38 | off | 16 | 304 | 281 | 135 | 200,043 | 210 | 7,090 | 4,511,422 | 4,718,765 | 47 | 61,603 | 47 | 0 | 0 | 8.1 |
+| 38 | on | 16 | 304 | 281 | 135 | 200,480 | 206 | 7,090 | 4,505,329 | 4,713,105 | 47 | 58,590 | 47 | 0 | 0 | 8.1 |
+| 0 | off | 4 | 1,200 | 1,194 | 120 | 119,783 | 6,870 | 562,973 | 0 | 689,626 | 1 | 1,472 | 2 | 0 | 0 | 6.3 |
+| 0 | on | 4 | 1,200 | 1,194 | 120 | 119,783 | 6,870 | 562,973 | 0 | 689,626 | 1 | 1,472 | 2 | 0 | 0 | 6.3 |
+
+- **Off equals entry 22.** For each of the five games the searches, nodes, q-nodes, generators, generator nodes by kind of node and in all, detector calls and detector nodes equal entry 22's fresh rows at quiescence 2: 105,318,650 generator nodes and 35,091,960 detector nodes over the 33 positions.
+- **With every device on, nothing of the shape changes.** Every position reaches the same depth and searches the same nodes and q-nodes, builds the same number of generators and makes the same detector calls. The same 974 generators are stopped by their node budget, the same 323 detector calls are stopped and the same 323 evaluations are unproven.
+- **What differs is generator nodes, by 4,821 in 105,318,650,** at the root in games 725, 900 and 38, at q-nodes in check in games 725 and 38 and, by four, at nodes below the root in game 38; and in game 38's detector nodes, 58,590 against 61,603. Games 300 and 0 are equal in every count.
+- **Why so little:** at these node limits every one of the 33 searches ends at depth 0 or 1, but game 725's turn 28, and 98.2% of the generator nodes are spent at q-nodes (entry 22). No device prunes or reduces there: a q-node not in check keeps the quiescence scorer whatever the switches, and a q-node in check orders its evasions by killers and history (`include/fractal/search.hpp`, "QUIESCENCE IS UNCHANGED"), which is where the counts of games 725 and 38 differ.
+- **What moves is under the main scorer.** The generator nodes that differ are the root's (+234, +2,663 and +437 in games 725, 900 and 38), those below the root (−4 in game 38) and those of q-nodes in check (+7,584 in game 725 and −6,093 in game 38). The q-nodes not in check, which keep the quiescence scorer, are equal in all five games. That agrees with what NM16's mates in one show of the same scorer at depth one (`docs/gates/G1c-mates.md`, "The kept tree, all eight on"; `docs/gates/G1c-heuristics.md`, ruling 23).
+- **So entry 22's profile stands for the all-on search.** The devices neither move where the dear self-play searches spend their work nor make them cheaper.
+
+### The dear searches
+
+| game | turn | off: depth | nodes | q-nodes | generators | gen. nodes | det. calls / nodes | s | turn | on: depth | nodes | q-nodes | generators | gen. nodes | det. calls / nodes | s | turn |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 300 | 3 | 1 | 276 | 275 | 2 | 104,525 | 0 / 0 | 0.4 | same | 1 | 276 | 275 | 2 | 104,525 | 0 / 0 | 0.4 | same |
+| 300 | 4 | 1 | 276 | 273 | 183 | 18,255,564 | 181 / 154,731 | 212.9 | same | 1 | 276 | 273 | 183 | 18,255,564 | 181 / 154,731 | 215.9 | same |
+| 725 | 23 | 1 | 318 | 317 | 67 | 681,774 | 0 / 0 | 4.6 | same | 1 | 318 | 317 | 67 | 689,262 | 0 / 0 | 4.7 | same |
+| 725 | 24 | 1 | 318 | 317 | 163 | 8,210,273 | 60 / 2,885,820 | 419.3 | same | 1 | 318 | 317 | 163 | 8,210,507 | 60 / 2,885,820 | 419.3 | same |
+| 725 | 25 | 1 | 318 | 317 | 303 | 29,693,411 | 296 / 29,600,000 | 4395.9 | differs | 1 | 318 | 317 | 303 | 29,693,507 | 296 / 29,600,000 | 4395.0 | differs |
+| 725 | 26 | 1 | 318 | 317 | 177 | 9,804,244 | 93 / 875,529 | 22.0 | same | 1 | 318 | 317 | 177 | 9,804,244 | 93 / 875,529 | 21.8 | same |
+| 725 | 27 | 1 | 318 | 317 | 317 | 16,145,449 | 159 / 1,503,377 | 36.6 | same | 1 | 318 | 317 | 317 | 16,145,449 | 159 / 1,503,377 | 36.2 | same |
+| 725 | 28 | 11 | 318 | 29 | 61 | 1,247,281 | 1 / 9,428 | 4.8 | same | 11 | 318 | 29 | 61 | 1,247,281 | 1 / 9,428 | 5.0 | same |
+| 725 | 29 | 1 | 318 | 317 | 318 | 488,619 | 0 / 0 | 3.4 | same | 1 | 318 | 317 | 318 | 488,619 | 0 / 0 | 3.4 | same |
+| 900 | 18 | 1 | 273 | 272 | 2 | 4,708 | 0 / 0 | 0.2 | same | 1 | 273 | 272 | 2 | 4,708 | 0 / 0 | 0.2 | same |
+| 900 | 19 | 1 | 273 | 272 | 85 | 175,189 | 0 / 0 | 0.5 | same | 1 | 273 | 272 | 85 | 175,189 | 0 / 0 | 0.5 | same |
+| 900 | 20 | 1 | 273 | 272 | 76 | 205,317 | 0 / 0 | 1.3 | same | 1 | 273 | 272 | 76 | 205,317 | 0 / 0 | 1.4 | same |
+| 900 | 21 | 1 | 273 | 272 | 251 | 14,893,905 | 0 / 0 | 1069.0 | same | 1 | 273 | 272 | 251 | 14,896,568 | 0 / 0 | 1070.2 | same |
+
+The turn column says whether the fresh search's turn is the game's own (entry 22: fresh and the game's own search chose the same turn at 26 of 33 positions). Seconds here are two to three times entry 22's (4,886.5 s against 2,041.8 s for game 725), for the load.
