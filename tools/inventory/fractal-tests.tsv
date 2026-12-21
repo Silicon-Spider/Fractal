@@ -1,6 +1,7 @@
 test_capi_game.cpp	11	0
 test_engine.cpp	24	0
 test_eval.cpp	24	0
+test_evalshare.cpp	19	0
 test_evaluator.cpp	26	0
 test_features.cpp	21	0
 test_inline_vector.cpp	12	0
