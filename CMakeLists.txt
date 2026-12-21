@@ -17,6 +17,7 @@
 #   fractal-net      writes the bootstrap and test nets to net files, and inspects a net file
 #   fractal-evalcost what an evaluation costs by bucket, and the attack channel's share (NM6)
 #   fractal-searchcheck the search held to the rules engine on every t0database turn start
+#   fractal-evalshare the evaluation's share of search time at a fixed depth (NN12)
 #   fractal-notation every t0database game written as 5DUCI's position and read back
 #   fractal-optional what the t0database games play on optional boards, against the candidate set
 #
@@ -341,8 +342,9 @@ target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 # the engine object - its options, its one end record a go, its limits and NE4's determinism -
 # and the memory division (G1b.md ruling 11); test_threads Lazy SMP (NA8), the suite the
 # thread-sanitiser job is for (NM17). test_selfplay holds NM16's self-play tool (its library,
-# tools/bench/selfplay.cpp) to its definitions. test_engine, test_threads and test_selfplay start
-# threads.
+# tools/bench/selfplay.cpp) to its definitions. test_evalshare holds NN12's tool, the evaluation's
+# share of search time (its library, tools/bench/evalshare.cpp), to its definitions; it starts no
+# thread. test_engine, test_threads and test_selfplay start threads.
 # A second runner, so the copied suite stays exactly
 # the copied suite. test_net_file replaces the program's global operator new and delete with
 # malloc and free, to watch allocations (its header comment).
@@ -356,6 +358,7 @@ add_executable(fractal-tests
   tests/test_capi_game.cpp
   tests/test_engine.cpp
   tests/test_eval.cpp
+  tests/test_evalshare.cpp
   tests/test_evaluator.cpp
   tests/test_features.cpp
   tests/test_inline_vector.cpp
@@ -382,7 +385,7 @@ add_executable(fractal-tests
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
 # test_legality runs generators on threads of their own (a search's tables are kept per thread).
 find_package(Threads REQUIRED)
-target_link_libraries(fractal-tests PRIVATE fractal_mates fractal_selfplay fractal_core t5d_core t5d_tools Threads::Threads)
+target_link_libraries(fractal-tests PRIVATE fractal_evalshare fractal_mates fractal_selfplay fractal_core t5d_core t5d_tools Threads::Threads)
 # test_selfplay reads the repository's split of t0database (data/splits) and its set-up table.
 target_compile_definitions(fractal-tests PRIVATE "FRACTAL_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 
@@ -451,6 +454,19 @@ add_library(fractal_mates STATIC tools/bench/mates_in_one.cpp)
 target_include_directories(fractal_mates PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
 target_link_libraries(fractal_mates PUBLIC fractal_selfplay fractal_core t5d_core)
 
+# NN12 (spec 8.5): the evaluation's share of search time, each position searched to a fixed depth
+# with the evaluator's timers on and off. Its library (tools/bench/evalshare.cpp) is the program's
+# work; Fractal's suite links it too (tests/test_evalshare.cpp).
+add_library(fractal_evalshare STATIC tools/bench/evalshare.cpp)
+target_include_directories(fractal_evalshare PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
+target_link_libraries(fractal_evalshare PUBLIC fractal_core t5d_core)
+target_compile_definitions(fractal_evalshare PRIVATE
+  "FRACTAL_BUILD_TYPE=\"${CMAKE_BUILD_TYPE}\""
+  "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
+  "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
+add_executable(fractal-evalshare tools/bench/fractal_evalshare.cpp)
+target_link_libraries(fractal-evalshare PRIVATE fractal_evalshare fractal_core t5d_core)
+
 # ---- MinGW: no dependence on the toolchain's runtime DLLs ---------------------------
 #
 # With MSYS2's MinGW-w64 g++, libstdc++, libgcc and winpthreads are DLLs of the
@@ -458,7 +474,7 @@ target_link_libraries(fractal_mates PUBLIC fractal_selfplay fractal_core t5d_cor
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-notation fractal-optional fractal-selfplay)
+  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-evalshare fractal-notation fractal-optional fractal-selfplay)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
