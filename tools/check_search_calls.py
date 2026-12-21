@@ -42,7 +42,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # NM16's self-play tool drives the engine object too, and checks the engine's turns and verdicts
 # through the rules engine (its library, tools/bench/selfplay.*, and its program). NM16's mates in
 # one (fractal-searchcheck --mates) run the search and ask the rules engine whether its mates are so
-# (its library, tools/bench/mates_in_one.*).
+# (its library, tools/bench/mates_in_one.*). NN12's tool (fractal-evalshare) runs the search to a
+# fixed depth and times its evaluations (its library, tools/bench/evalshare.*, and its program).
 SOURCES = [
     "include/fractal/search.hpp",
     "src/search.cpp",
@@ -61,6 +62,9 @@ SOURCES = [
     "tools/bench/fractal_selfplay.cpp",
     "tools/bench/mates_in_one.hpp",
     "tools/bench/mates_in_one.cpp",
+    "tools/bench/evalshare.hpp",
+    "tools/bench/evalshare.cpp",
+    "tools/bench/fractal_evalshare.cpp",
 ]
 
 FORBIDDEN_NAMES = [
