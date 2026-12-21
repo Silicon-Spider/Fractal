@@ -491,7 +491,7 @@ PositionSet read_positions(const std::string& dir, std::size_t stride) {
     }
   };
   std::unordered_set<std::pair<std::uint64_t, int>, KeyHash> seen;
-  std::array<std::vector<Position>, kBuckets> buckets;
+  std::vector<Position> taken;
   for (const std::filesystem::path& path : files) {
     t5d::PgnRecord record = t5d::read_pgn(whole_file(path));
     if (record.unreadable) continue;
@@ -514,14 +514,25 @@ PositionSet read_positions(const std::string& dir, std::size_t stride) {
       if (!seen.insert(key).second) continue;
       ++out.distinct;
       const std::size_t boards = s.multiverse().board_count();
-      buckets[bucket_of(boards)].push_back(Position{std::move(s), path.filename().string() + " turn start " + std::to_string(k), boards});
+      taken.push_back(Position{std::move(s), path.filename().string() + " turn start " + std::to_string(k), boards});
     }
   }
+  out.positions = stride_by_bucket(std::move(taken), stride);
+  return out;
+}
+
+std::vector<Position> stride_by_bucket(std::vector<Position> in_record_order, std::size_t stride) {
+  if (stride == 0) throw std::invalid_argument("stride_by_bucket: a stride of 0");
+  std::array<std::vector<Position>, kBuckets> buckets;
+  for (Position& p : in_record_order) buckets[bucket_of(p.boards)].push_back(std::move(p));
+  std::vector<Position> out;
   for (std::vector<Position>& b : buckets) {
-    for (std::size_t i = 0; i < b.size(); i += stride) out.positions.push_back(std::move(b[i]));
+    for (std::size_t i = 0; i < b.size(); i += stride) out.push_back(std::move(b[i]));
   }
   return out;
 }
+
+std::uint64_t evaluation_ns(const fractal::EvaluatorTimes& t) noexcept { return t.facts + t.records + t.leaving + t.head; }
 
 Run search_once(const fractal::Net& net, const fractal::SearchOptions& options, const GameState& s, int depth, bool timed) {
   fractal::Search search(net, options);
@@ -537,8 +548,8 @@ Run search_once(const fractal::Net& net, const fractal::SearchOptions& options, 
   r.evaluator_evaluations = search.evaluator().stats().evaluations;
   r.timed = timed;
   r.search_ns = ns_between(a, b);
-  const fractal::EvaluatorTimes& t = search.evaluator().times();
-  r.eval_ns = t.facts + t.records + t.leaving + t.head;
+  r.phases = search.evaluator().times();
+  r.eval_ns = evaluation_ns(r.phases);
   return r;
 }
 

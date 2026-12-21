@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -226,6 +227,47 @@ TEST(evalshare_evaluation_time_is_read_and_never_above_search_time) {
   CHECK(evaluated >= 3);
 }
 
+TEST(evalshare_evaluation_time_is_the_sum_of_the_four_phases) {
+  // Planted: each phase a different power of ten, so a phase left out or counted twice shows.
+  fractal::EvaluatorTimes t;
+  t.facts = 1;
+  t.records = 10;
+  t.leaving = 100;
+  t.head = 1000;
+  CHECK_EQ(es::evaluation_ns(t), std::uint64_t{1111});
+  CHECK_EQ(es::evaluation_ns(fractal::EvaluatorTimes{}), std::uint64_t{0});
+  // Real timed searches: each run's evaluation time is its four phases' sum, summed here by hand,
+  // and over the runs every phase read some time.
+  Records r;
+  const es::PositionSet set = es::read_positions(r.records, 1);
+  REQUIRE(set.positions.size() == kDistinct);
+  const fractal::SearchOptions o = es::search_options(es::read_settings(base(r)));
+  fractal::EvaluatorTimes total;
+  std::size_t runs = 0;
+  for (std::size_t i = 0; i < set.positions.size(); i += 4) {
+    const es::Run on = es::search_once(net1(), o, set.positions[i].state, 1, true);
+    CHECK_EQ(on.eval_ns, on.phases.facts + on.phases.records + on.phases.leaving + on.phases.head);
+    const es::Run off = es::search_once(net1(), o, set.positions[i].state, 1, false);
+    CHECK_EQ(off.phases.facts + off.phases.records + off.phases.leaving + off.phases.head, std::uint64_t{0});
+    total.facts += on.phases.facts;
+    total.records += on.phases.records;
+    total.leaving += on.phases.leaving;
+    total.head += on.phases.head;
+    ++runs;
+  }
+  CHECK(total.facts > 0);
+  CHECK(total.records > 0);
+  CHECK(total.leaving > 0);
+  CHECK(total.head > 0);
+  std::printf("  planted phases 1+10+100+1000 = %llu; %zu timed searches, each its four phases' sum, every phase read (facts %llu, records "
+              "%llu, leaving %llu, head %llu ns)\n",
+              static_cast<unsigned long long>(es::evaluation_ns(t)), runs, static_cast<unsigned long long>(total.facts),
+              static_cast<unsigned long long>(total.records), static_cast<unsigned long long>(total.leaving),
+              static_cast<unsigned long long>(total.head));
+  // Not vacuous: searches were compared.
+  CHECK(runs >= 3);
+}
+
 TEST(evalshare_timed_and_untimed_searches_are_the_same_search) {
   Records r;
   const es::PositionSet set = es::read_positions(r.records, 1);
@@ -386,6 +428,38 @@ TEST(evalshare_the_stride_keeps_every_nth_in_record_order) {
   CHECK(five.positions.size() < one.positions.size());
 }
 
+TEST(evalshare_the_stride_is_taken_in_each_bucket) {
+  Records r;
+  // Ten positions in record order, in three buckets: indices 0 2 4 6 9 under 50, 1 3 5 8 at 50 to
+  // 99, 7 at 100 to 199. A stride of 2 keeps 0 4 9 | 1 5 | 7. Over the whole record order it would
+  // keep 0 2 4 6 8, and over the buckets put end to end 0 4 9 3 8.
+  const std::vector<std::size_t> boards = {10, 60, 10, 60, 10, 60, 10, 150, 60, 10};
+  const std::vector<es::Position> ps = positions_with_boards(r, boards);
+  std::vector<std::string> names;
+  for (const es::Position& p : ps) names.push_back(p.where);
+  const std::vector<es::Position> two = es::stride_by_bucket(positions_with_boards(r, boards), 2);
+  const std::vector<std::size_t> want = {0, 4, 9, 1, 5, 7};
+  REQUIRE_EQ(two.size(), want.size());
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    CHECK_EQ(two[i].where, names[want[i]]);
+    CHECK_EQ(two[i].boards, boards[want[i]]);
+  }
+  // A stride of 3: 0 6 | 1 8 | 7. A stride of 1 keeps all, bucket by bucket.
+  const std::vector<es::Position> three = es::stride_by_bucket(positions_with_boards(r, boards), 3);
+  const std::vector<std::size_t> want3 = {0, 6, 1, 8, 7};
+  REQUIRE_EQ(three.size(), want3.size());
+  for (std::size_t i = 0; i < want3.size(); ++i) CHECK_EQ(three[i].where, names[want3[i]]);
+  const std::vector<es::Position> one = es::stride_by_bucket(positions_with_boards(r, boards), 1);
+  const std::vector<std::size_t> want1 = {0, 2, 4, 6, 9, 1, 3, 5, 8, 7};
+  REQUIRE_EQ(one.size(), want1.size());
+  for (std::size_t i = 0; i < want1.size(); ++i) CHECK_EQ(one[i].where, names[want1[i]]);
+  CHECK_THROWS_AS(es::stride_by_bucket({}, 0), std::invalid_argument);
+  std::printf("  ten positions in three buckets: stride 2 kept %zu (0 4 9 | 1 5 | 7), stride 3 kept %zu (0 6 | 1 8 | 7), stride 1 all %zu\n",
+              two.size(), three.size(), one.size());
+  // Not vacuous: the stride took from more than one bucket.
+  CHECK(two[0].boards != two[3].boards);
+}
+
 // ---- a position cut short ---------------------------------------------------------------------------
 
 TEST(evalshare_a_position_cut_short_is_counted_apart_and_named) {
@@ -487,6 +561,31 @@ TEST(evalshare_heuristics_and_switches_reach_the_search) {
               static_cast<unsigned long long>(nodes_off), static_cast<unsigned long long>(nodes_on));
   // Not vacuous: the searches went below the root.
   CHECK(nodes_off > 20);
+}
+
+TEST(evalshare_path_reaches_the_searchs_evaluator) {
+  Records r;
+  const fractal::SearchOptions given = es::search_options(es::read_settings(base(r, {"--path", "scalar"})));
+  REQUIRE(given.evaluator.path.has_value());
+  CHECK(*given.evaluator.path == fractal::Path::Scalar);
+  CHECK(!es::search_options(es::read_settings(base(r))).evaluator.path.has_value());
+  CHECK_THROWS_AS(es::read_settings(base(r, {"--path", "nonesuch"})), std::invalid_argument);
+  // Through the program: the options the search held, and the path its evaluator runs, as printed.
+  fractal::SearchOptions held;
+  es::Seams seams;
+  seams.on_search = [&held](const fractal::Search& s) { held = s.options(); };
+  const Ran ran = program(r, base(r, {"--stride", "12", "--path", "scalar"}), seams);
+  CHECK_EQ(ran.status, 0);
+  REQUIRE(held.evaluator.path.has_value());
+  CHECK(*held.evaluator.path == fractal::Path::Scalar);
+  CHECK(has(ran.text, "kernel path scalar (--path);"));
+  CHECK(has(ran.text, "evaluator.path scalar,"));
+  const Ran own = program(r, base(r, {"--stride", "12"}), seams);
+  CHECK(!held.evaluator.path.has_value());
+  CHECK(has(own.text, " (the search's own);"));
+  std::printf("  --path scalar: in the options, as the search held them, and printed as the evaluator's path; without it, the search's own\n");
+  // Not vacuous: both runs ran.
+  CHECK(ran.status == 0 && own.status == 0);
 }
 
 TEST(evalshare_the_default_is_the_searchs_default) {
@@ -596,6 +695,141 @@ TEST(evalshare_the_program_prints_its_header_figures_and_a_stable_checksum) {
               sum_a.c_str());
   // Not vacuous: a checksum was read.
   CHECK(!sum_a.empty());
+}
+
+TEST(evalshare_the_checksum_reads_each_of_its_six_fields) {
+  Records r;
+  const std::vector<es::Position> ps = positions_with_boards(r, {10, 10});
+  es::Measurement m;
+  m.on.push_back({planted(true, 1000, 400, 10, 7), planted(true, 1000, 400, 12, 9)});
+  m.off.push_back({planted(false, 900, 0, 10, 7), planted(false, 900, 0, 12, 9)});
+  const std::uint64_t clean = es::summarise(ps, m).checksum;
+  CHECK_EQ(es::summarise(ps, m).checksum, clean);
+  // Each field of the first pass's timed run, changed alone.
+  std::size_t changed = 0;
+  for (int field = 0; field < 6; ++field) {
+    es::Measurement x = m;
+    es::Run& run = x.on[0][1];
+    switch (field) {
+      case 0: run.result.value += 1; break;
+      case 1: run.result.bound = fractal::Bound::Lower; break;
+      case 2: run.result.proven = !run.result.proven; break;
+      case 3: run.counters.nodes += 1; break;
+      case 4: run.counters.evaluations += 1; break;
+      default: run.stopped = !run.stopped; break;
+    }
+    const std::uint64_t c = es::summarise(ps, x).checksum;
+    if (c != clean) ++changed;
+    CHECK(c != clean);
+  }
+  CHECK_EQ(changed, std::size_t{6});
+  // The times and an untimed run do not enter it.
+  es::Measurement t = m;
+  t.on[0][0].search_ns += 5;
+  t.on[0][0].eval_ns += 5;
+  t.off[0][1].search_ns += 5;
+  CHECK_EQ(es::summarise(ps, t).checksum, clean);
+  std::printf("  the checksum %llu changed by each of value, bound, proven, nodes, evaluations and stopped (%zu of 6), and not by the times\n",
+              static_cast<unsigned long long>(clean), changed);
+  // Not vacuous: a checksum other than FNV's offset.
+  CHECK(clean != 0xCBF29CE484222325ull);
+}
+
+// The number after `"key": {"median": ` (or `"key": ` alone when `median` is false) in the JSON
+// object that starts at the bucket called `name`; NaN when it is not there.
+double json_figure(const std::string& j, const std::string& name, const std::string& key, const std::string& part) {
+  const std::size_t at = j.find("{\"name\": \"" + name + "\"");
+  if (at == std::string::npos) return std::nan("");
+  const std::size_t end = j.find('}', j.find("\"share_less_clock\"", at));
+  const std::size_t k = j.find("\"" + key + "\": {", at);
+  if (k == std::string::npos || k > end) return std::nan("");
+  const std::size_t v = j.find("\"" + part + "\": ", k);
+  if (v == std::string::npos) return std::nan("");
+  return std::strtod(j.c_str() + v + part.size() + 4, nullptr);
+}
+
+std::string percent(double x) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%.1f%%", 100.0 * x);
+  return text;
+}
+
+std::string seconds3(double x) {
+  char text[32];
+  std::snprintf(text, sizeof text, "%.3f", x);
+  return text;
+}
+
+TEST(evalshare_the_table_and_the_json_show_summarises_figures) {
+  Records r;
+  // The program's runs with planted times, collected as the program made them: summarise of those
+  // is what the table and the JSON must show.
+  es::Measurement got;
+  es::Seams seams;
+  seams.on_run = [&got](es::Run& run, std::size_t position, int pass, bool timed) {
+    auto& ways = timed ? got.on : got.off;
+    const std::size_t k = static_cast<std::size_t>(pass);
+    while (ways.size() <= k) ways.emplace_back();
+    const std::uint64_t p = static_cast<std::uint64_t>(pass);
+    run.search_ns = timed ? 2'000'000'000ull : 1'800'000'000ull + p * 100'000'000ull;
+    run.eval_ns = timed ? 800'000'000ull + p * 200'000'000ull : 0;
+    if (ways[k].size() <= position) ways[k].resize(position + 1);
+    ways[k][position] = run;
+  };
+  const std::string json = r.file("figures.json");
+  const Ran ran = program(r, base(r, {"--stride", "4", "--passes", "2", "--json", json}), seams);
+  REQUIRE_EQ(ran.status, 0);
+  const es::PositionSet set = es::read_positions(r.records, 4);
+  REQUIRE_EQ(got.on.size(), std::size_t{2});
+  REQUIRE_EQ(got.on[1].size(), set.positions.size());
+  const es::Summary s = es::summarise(set.positions, got);
+  const es::BucketFigures& all = s.buckets[es::kAll];
+  // By hand, over three positions: pass 1 share 0.4, cost 1/9, less 1/3; pass 2 share 0.5, cost
+  // 1/19, less 9/19. The medians are the means of the two.
+  CHECK(near(all.share.median, 0.45));
+  CHECK(near(all.clock_cost.median, 0.5 * (1.0 / 9.0 + 1.0 / 19.0)));
+  CHECK(near(all.share_less_clock.median, 0.5 * (1.0 / 3.0 + 9.0 / 19.0)));
+  // The table: the cells of the row over all and of the bucket under 50.
+  std::ifstream in(json, std::ios::binary);
+  const std::string j((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::size_t cells = 0;
+  for (const std::size_t b : {std::size_t{0}, es::kAll}) {
+    const es::BucketFigures& f = s.buckets[b];
+    const std::vector<std::string> row = row_of(ran.text, es::kBucketNames[b]);
+    REQUIRE(row.size() >= 16);
+    CHECK_EQ(row[6], seconds3(f.search_s.median));
+    CHECK_EQ(row[7], seconds3(f.untimed_s.median));
+    CHECK_EQ(row[8], seconds3(f.eval_s.median));
+    CHECK_EQ(row[9], percent(f.share.median));
+    CHECK_EQ(row[10], percent(f.share.lowest));
+    CHECK_EQ(row[11], percent(f.share.highest));
+    CHECK_EQ(row[12], percent(f.clock_cost.median));
+    CHECK_EQ(row[13], percent(f.clock_cost.lowest));
+    CHECK_EQ(row[14], percent(f.clock_cost.highest));
+    CHECK_EQ(row[15], percent(f.share_less_clock.median));
+    cells += 10;
+    // The JSON, to its ten digits.
+    const std::string name = es::kBucketNames[b];
+    const auto close_to = [](double a, double want) { return std::fabs(a - want) <= 1e-8 * (1.0 + std::fabs(want)); };
+    CHECK(close_to(json_figure(j, name, "share", "median"), f.share.median));
+    CHECK(close_to(json_figure(j, name, "share", "lowest"), f.share.lowest));
+    CHECK(close_to(json_figure(j, name, "share", "highest"), f.share.highest));
+    CHECK(close_to(json_figure(j, name, "clock_cost", "median"), f.clock_cost.median));
+    CHECK(close_to(json_figure(j, name, "share_less_clock", "median"), f.share_less_clock.median));
+    CHECK(close_to(json_figure(j, name, "search_s", "median"), f.search_s.median));
+    CHECK(close_to(json_figure(j, name, "untimed_s", "median"), f.untimed_s.median));
+    CHECK(close_to(json_figure(j, name, "eval_s", "median"), f.eval_s.median));
+  }
+  const std::vector<std::string> all_row = row_of(ran.text, "all");
+  REQUIRE(all_row.size() >= 10);
+  CHECK_EQ(all_row[9], std::string("45.0%"));
+  std::printf("  planted times through the program: the table's %zu cells and the JSON's figures of the bucket under 50 and over all are "
+              "summarise's (share %s, clock's cost %s, less the clock %s)\n",
+              cells, percent(all.share.median).c_str(), percent(all.clock_cost.median).c_str(), percent(all.share_less_clock.median).c_str());
+  // Not vacuous: the three figures differ from one another, so one printed for another shows.
+  CHECK(percent(all.share.median) != percent(all.share_less_clock.median));
+  CHECK(percent(all.share.median) != percent(all.clock_cost.median));
+  CHECK(percent(all.clock_cost.median) != percent(all.share_less_clock.median));
 }
 
 }  // namespace

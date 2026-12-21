@@ -33,7 +33,8 @@
 // thread. Its SEARCH TIME is the steady clock's reading after run() returns less its reading just
 // before run() is called, in integer nanoseconds: the making of the Search (its table's memory) is
 // outside it. Its EVALUATION TIME is the sum of the evaluator's four timers (EvaluatorTimes:
-// facts, records, leaving rows, pooling and the head) after the run.
+// facts, records, leaving rows, pooling and the head) after the run (evaluation_ns); the four are
+// kept in the run beside it.
 //
 // WHAT EVALUATION TIME IS. The evaluator's timers mark the steady clock at the start of
 // Evaluator::evaluate, after its check that the net is validated, and at the end of each of its
@@ -101,6 +102,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fractal/evaluator.hpp"
 #include "fractal/kernels.hpp"
 #include "fractal/net.hpp"
 #include "fractal/search.hpp"
@@ -163,6 +165,15 @@ struct PositionSet {
 /// The positions of `dir` (header comment, "Positions"), every `stride`-th of each bucket.
 PositionSet read_positions(const std::string& dir, std::size_t stride);
 
+/// The stride of `in_record_order` (header comment, "Positions"): each position put in the bucket
+/// of its `boards`, and the 1st, (S+1)-th, (2S+1)-th, ... of each bucket kept, bucket by bucket,
+/// each in the order given. Throws std::invalid_argument for a stride of 0.
+std::vector<Position> stride_by_bucket(std::vector<Position> in_record_order, std::size_t stride);
+
+/// Evaluation time from the evaluator's timers (header comment, "One search"): the sum of its four
+/// phases, in nanoseconds.
+std::uint64_t evaluation_ns(const fractal::EvaluatorTimes& t) noexcept;
+
 /// One search of one position, one way (header comment, "One search").
 struct Run {
   fractal::SearchResult result;
@@ -172,7 +183,8 @@ struct Run {
   std::uint64_t evaluator_evaluations = 0;  // the evaluator's own count
   bool timed = false;
   std::uint64_t search_ns = 0;
-  std::uint64_t eval_ns = 0;
+  fractal::EvaluatorTimes phases;  // the evaluator's four timers after the run
+  std::uint64_t eval_ns = 0;       // evaluation_ns(phases)
 };
 
 Run search_once(const fractal::Net& net, const fractal::SearchOptions& options, const t5d::GameState& s, int depth, bool timed);
