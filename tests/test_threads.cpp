@@ -750,10 +750,21 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
   // The gate: the main thread waits, at a clock read made after its helper was started (the
   // engine's count of threads started), until that helper's search has ended (its end seam), so
   // that the helper searches alone; every wait is bounded.
+  //
+  // The count the main thread reads at its start must hold the main thread itself. Engine::go
+  // counts the main thread after it has started it, on the caller's thread, so the main thread
+  // can reach its start seam first; the count read there would then lack it, the caller's
+  // increment would look like a helper's start, and the main thread's first clock read, which
+  // comes before any helper is started, would wait its whole bound for a helper that does not
+  // exist yet (seen once in CI's thread-sanitiser job, run 50780641091). So the test's thread
+  // notes the count before each go, and the main thread's start seam waits, bounded, until the
+  // count has passed it: its own start has then been counted, and no helper is started before
+  // the seam returns.
   struct Gate {
     std::mutex m;
     std::condition_variable cv;
     std::thread::id main;
+    std::uint64_t before_go = 0;  // the engine's count before this go, noted by the test's thread
     std::uint64_t started_before = 0;
     bool helper_ended = false;
     bool timed_out = false;
@@ -763,7 +774,23 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
     fractal::EngineSeams seams;
     seams.on_thread = [&g](int index) {
       if (index != 0) return;
+      std::uint64_t before = 0;
+      {
+        std::lock_guard<std::mutex> l(g.m);
+        before = g.before_go;
+      }
+      // Until the go's caller has counted this thread (see the gate's comment); bounded.
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+      bool counted = true;
+      while (g.engine->threads_started() == before) {
+        if (std::chrono::steady_clock::now() >= until) {
+          counted = false;
+          break;
+        }
+        std::this_thread::yield();
+      }
       std::lock_guard<std::mutex> l(g.m);
+      if (!counted) g.timed_out = true;
       g.main = std::this_thread::get_id();
       g.started_before = g.engine->threads_started();
       g.helper_ended = false;
@@ -794,8 +821,13 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
   GoLimits limits;
   limits.depth = 4;
   limits.movetime = 1000000;
-  const auto records = [&limits](Engine& e, const char* variant, std::uint64_t& helper_nodes) {
+  const auto records = [&limits](Gate& g, Engine& e, const char* variant, std::uint64_t& helper_nodes) {
     REQUIRE(!e.set_position(position_of(variant)));
+    {
+      // No go is running: every thread of an earlier go was counted before that go ended.
+      std::lock_guard<std::mutex> l(g.m);
+      g.before_go = e.threads_started();
+    }
     Collector c;
     REQUIRE_EQ(run_go(e, c, limits), std::size_t{1});
     const EndRecord& r = c.ends.back();
@@ -814,18 +846,18 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
   CHECK(used.search_options().history);  // every thread's Search: history and killers on (the seam)
   CHECK(used.search_options().killers);
   std::uint64_t helper = 0;
-  (void)records(used, "Very Small", helper);
+  (void)records(g_used, used, "Very Small", helper);
   const std::uint64_t first_helper = helper;
-  (void)records(used, "Focused - Just Pawns", helper);  // the position searched after the new game: its history tells most
+  (void)records(g_used, used, "Focused - Just Pawns", helper);  // the position searched after the new game: its history tells most
   REQUIRE(!used.new_game());
   std::uint64_t after_helper = 0;
-  const std::string after = records(used, "Focused - Just Pawns", after_helper);
+  const std::string after = records(g_used, used, "Focused - Just Pawns", after_helper);
   Gate g_fresh;
   Engine fresh(make(g_fresh));
   g_fresh.engine = &fresh;
   setup(fresh, 2);
   std::uint64_t fresh_helper = 0;
-  const std::string clean = records(fresh, "Focused - Just Pawns", fresh_helper);
+  const std::string clean = records(g_fresh, fresh, "Focused - Just Pawns", fresh_helper);
   CHECK(!g_used.timed_out);
   CHECK(!g_fresh.timed_out);
   CHECK(first_helper > 0);
@@ -838,7 +870,7 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
   g_again.engine = &again;
   setup(again, 2);
   std::uint64_t again_helper = 0;
-  CHECK(records(again, "Focused - Just Pawns", again_helper) == clean);
+  CHECK(records(g_again, again, "Focused - Just Pawns", again_helper) == clean);
   CHECK(!g_again.timed_out);
   std::printf("  2 threads, the helper searching alone at depth 4 with history and killers on (%llu, %llu and %llu helper nodes): after two gos and a new "
               "game, the records equal a new engine's\n",
