@@ -295,13 +295,13 @@ TEST(evalshare_a_difference_between_passes_or_ways_is_refused) {
   d.on[0][0].eval_ns = 0;
   d.off[1][1].eval_ns = 5;
   d.on[1][0].eval_ns = 2000;
-  d.on[1][1].evaluator_evaluations = 8;
+  d.on[1][1].evaluator_evaluations = 12;
   const es::Summary sd = es::summarise(ps, d);
   // Five: the four faults, and the evaluator's count also differs from the first pass's.
   REQUIRE_EQ(sd.refusals.size(), std::size_t{5});
   CHECK(has(sd.refusals[0], "pass 1, timed, 7 evaluations, no evaluation time"));
   CHECK(has(sd.refusals[1], "pass 2, evaluation time 2000 ns above its search time 1000 ns"));
-  CHECK(has(sd.refusals[2], "pass 2, the evaluator counted 8 evaluations, the search 9"));
+  CHECK(has(sd.refusals[2], "pass 2, the evaluator counted 12 evaluations, the search 9"));
   CHECK(has(sd.refusals[3], "pass 2, timed, differs from pass 1, timed, in the evaluator's evaluations"));
   CHECK(has(sd.refusals[4], "pass 2, untimed, and evaluation time read"));
   // Through the program: a planted run of the second pass refused, exit 1.
