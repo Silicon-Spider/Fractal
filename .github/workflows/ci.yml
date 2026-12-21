@@ -342,8 +342,6 @@ jobs:
         # turned on by default, and is written here again on purpose, with the reason in the gate
         # report (docs/gates/G1c-heuristics.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 15845254965699778106
-      - name: The evaluation's share of search time smoke test (NN12's tool, depth 1, 500 nodes a search, every 250th turn start of each bucket, one pass)
-        run: build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stride 250 --passes 1 --no-pin
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
       # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
@@ -375,6 +373,8 @@ jobs:
         # fault too. It is not NM16's slice, which runs at ND13's cap in the workflow selfplay-slice
         # (the eighth delegate's decision of 6 December 2026).
         run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --short
+      - name: The evaluation's share of search time smoke test (NN12's tool, depth 1, 500 nodes a search, every 250th turn start of each bucket, one pass)
+        run: build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stride 250 --passes 1 --no-pin
 
   sanitise-address-undefined-widest:
     # NM17 (spec 12.1) and spec 8.4 ("no signed overflow: CI builds the scalar path with the
