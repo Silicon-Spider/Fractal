@@ -61,7 +61,9 @@
 // of the clock's measured cost inside the evaluation's intervals. The instrument leans high: the
 // share is at most the reading as measured and at least the reading less the clock, up to the
 // noise of the two passes' times. The steady clock's own read is also timed once (clock_read_ns),
-// and five reads an evaluation over the bucket's evaluations are printed beside the measured cost.
+// rounded to the tenth of a nanosecond the header prints it to, and FIVE READS AN EVALUATION, 5 x
+// that read x the bucket's evaluations, in seconds, are printed beside the measured cost (none for a
+// bucket with no position searched whole).
 //
 // THE SAME SEARCH EVERY PASS. A run is the same search as another when its result (value, bound,
 // proven), its outcome's depth and stopped flag, its evaluator's count of evaluations and every
@@ -84,7 +86,8 @@
 // time, timed and untimed, and the evaluation time, each the median pass's sum in seconds with the
 // lowest and highest pass beside it; the share, the clock's cost and the share less the clock, each
 // the median of its per-pass values with the lowest and highest. The median of an even number of
-// passes is the mean of the middle two.
+// passes is the mean of the middle two. The share printed is therefore the median of each pass's
+// ratio, not the median pass's evaluation seconds over the median pass's search seconds.
 //
 // THE EXIT STATUS (closing): 1 when there is any refusal, 0 otherwise; 2 for an error (a bad option,
 // an unreadable directory, a depth past Search::max_depth(), a search that throws).
@@ -93,6 +96,7 @@
 #define FRACTAL_TOOLS_BENCH_EVALSHARE_HPP
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -235,7 +239,23 @@ struct Closing {
 };
 Closing closing(std::size_t refusals);
 
-/// What one steady-clock read costs here, in nanoseconds: `reads` reads timed together.
+/// What one read of the clock `now` costs, in nanoseconds: `reads` reads timed together, the time
+/// from the read before them to the read after them over `reads`; 0 for no read. `now` returns a
+/// std::chrono time point; a test hands it a clock that moves by a planted step.
+template <class Now>
+double clock_read_ns_of(Now now, std::size_t reads) {
+  if (reads == 0) return 0;
+  std::uint64_t sink = 0;
+  const auto a = now();
+  for (std::size_t i = 0; i < reads; ++i) sink += static_cast<std::uint64_t>(now().time_since_epoch().count());
+  const auto b = now();
+  volatile std::uint64_t keep = sink;
+  (void)keep;
+  const auto n = std::chrono::duration_cast<std::chrono::nanoseconds>(b - a).count();
+  return n > 0 ? static_cast<double>(n) / static_cast<double>(reads) : 0;
+}
+
+/// What one steady-clock read costs here, in nanoseconds: clock_read_ns_of the steady clock.
 double clock_read_ns(std::size_t reads);
 
 /// Test seams; the defaults are no hook.
@@ -244,7 +264,8 @@ struct Seams {
   /// bound), once, before any position is searched. It reads; it sets nothing.
   std::function<void(const fractal::Search&)> on_search;
   /// Called with each run as it is made, its position's index, the pass (0, 1, ...) and whether it
-  /// was timed; it may change the run (a planted result).
+  /// was timed; it may change the run (a planted result). The search made before the passes and
+  /// discarded comes first, as position 0, pass -1, untimed.
   std::function<void(Run&, std::size_t, int, bool)> on_run;
   /// The net the settings name, if the hook gives one (a test's net made once for many runs); null,
   /// or no hook: the program makes it (fractal::test_net(SEED) or fractal::bootstrap_net()).

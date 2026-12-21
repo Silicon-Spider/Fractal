@@ -145,6 +145,12 @@ std::string run_fault(const Run& r) {
 
 double ratio(double part, double whole) { return whole > 0 ? part / whole : std::nan(""); }
 
+// Five clock reads an evaluation over the bucket's evaluations, in seconds (header comment, "The
+// clock's cost"); none (NaN) for a bucket with no position searched whole.
+double five_reads_s(double clock_ns, const BucketFigures& f) {
+  return f.positions == 0 ? std::nan("") : 5.0 * clock_ns * static_cast<double>(f.evaluations) * 1e-9;
+}
+
 // ---- the thread ----------------------------------------------------------------------------------
 
 struct Pinning {
@@ -263,7 +269,7 @@ void print(std::FILE* out, const Header& h, const Summary& sum, const Closing& c
                  fixed(f.evaluations_a_node, 3).c_str(), fixed(f.search_s.median, 3).c_str(), fixed(f.untimed_s.median, 3).c_str(),
                  fixed(f.eval_s.median, 3).c_str(), pct(f.share.median).c_str(), pct(f.share.lowest).c_str(), pct(f.share.highest).c_str(),
                  pct(f.clock_cost.median).c_str(), pct(f.clock_cost.lowest).c_str(), pct(f.clock_cost.highest).c_str(),
-                 pct(f.share_less_clock.median).c_str(), fixed(5.0 * h.clock_ns * static_cast<double>(f.evaluations) * 1e-9, 3).c_str());
+                 pct(f.share_less_clock.median).c_str(), fixed(five_reads_s(h.clock_ns, f), 3).c_str());
   }
   std::fprintf(out, "\ncut short by the node limit: %zu\n", sum.cut_short.size());
   for (const std::string& line : sum.cut_short) std::fprintf(out, "  %s\n", line.c_str());
@@ -294,7 +300,7 @@ void write_json(const std::string& file, const Header& h, const Summary& sum, do
       << ", \"nodes\": " << x.nodes << ", \"evaluations\": " << x.evaluations << ", \"evaluations_a_node\": " << num(x.evaluations_a_node)
       << ",\n     \"search_s\": " << spread_json(x.search_s) << ", \"untimed_s\": " << spread_json(x.untimed_s) << ", \"eval_s\": " << spread_json(x.eval_s)
       << ",\n     \"share\": " << spread_json(x.share) << ", \"clock_cost\": " << spread_json(x.clock_cost)
-      << ", \"share_less_clock\": " << spread_json(x.share_less_clock) << "}";
+      << ", \"share_less_clock\": " << spread_json(x.share_less_clock) << ", \"five_reads_s\": " << num(five_reads_s(h.clock_ns, x)) << "}";
   }
   f << "\n  ]\n}\n";
 }
@@ -332,12 +338,15 @@ int run(const std::vector<std::string>& args, std::FILE* out, const Seams& seams
   h.thread = thread_text(st.pin, pinning);
   const PositionSet set = read_positions(st.records, st.stride);
   h.set = &set;
-  h.clock_ns = clock_read_ns(100000);
+  h.clock_ns = std::round(clock_read_ns(100000) * 10.0) / 10.0;  // as the header prints it
   std::fprintf(stderr, "fractal-evalshare: %zu positions taken of %zu distinct turn starts; %d passes\n", set.positions.size(), set.distinct, st.passes);
 
   // One search before the passes, its run discarded: the first search of a process meets memory
   // the later ones find ready, and no pass's first position should pay for that alone.
-  if (!set.positions.empty()) (void)search_once(net, options, set.positions.front().state, st.depth, false);
+  if (!set.positions.empty()) {
+    Run discarded = search_once(net, options, set.positions.front().state, st.depth, false);
+    if (seams.on_run) seams.on_run(discarded, 0, -1, false);
+  }
   Measurement m;
   const std::size_t n = set.positions.size();
   for (int pass = 0; pass < st.passes; ++pass) {
@@ -661,14 +670,7 @@ Closing closing(std::size_t refusals) {
 }
 
 double clock_read_ns(std::size_t reads) {
-  if (reads == 0) return 0;
-  std::uint64_t sink = 0;
-  const Clock::time_point a = Clock::now();
-  for (std::size_t i = 0; i < reads; ++i) sink += static_cast<std::uint64_t>(Clock::now().time_since_epoch().count());
-  const Clock::time_point b = Clock::now();
-  volatile std::uint64_t keep = sink;
-  (void)keep;
-  return static_cast<double>(ns_between(a, b)) / static_cast<double>(reads);
+  return clock_read_ns_of([] { return Clock::now(); }, reads);
 }
 
 int run_program(const std::vector<std::string>& args, std::FILE* out, const Seams& seams) {
