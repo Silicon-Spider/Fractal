@@ -5,11 +5,14 @@
 // New code, written for Fractal from the spec's text and the session's brief. It reads the copied
 // engine through its public headers and the test net of tests/search_reference.hpp; it implements
 // no rule and takes no position or test from any other implementation or engine. Its records are
-// two short games of the standard board written here from the rulebook's notation. No case starts
+// two short games of the standard board written here from the rulebook's notation, and one longer
+// game of one timeline (knights out and back) whose boards pass 50, written here the same way. No case starts
 // a thread or depends on how long anything took: the times a case compares are planted, and a
 // case that searches compares counts, results and whether a timer read anything. Files go under a
 // directory of the case's own (tests/own_dir.hpp).
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -20,9 +23,12 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -507,6 +513,16 @@ TEST(evalshare_a_position_cut_short_is_counted_apart_and_named) {
   CHECK_EQ(all[2], std::to_string(stopped));
   CHECK_EQ(all[3], std::to_string(whole_nodes));
   CHECK(has(ran.text, "node limit 10;"));
+  // Every run planted stopped: the rows have no position searched whole, and print no figure.
+  es::Seams stopped_all;
+  stopped_all.on_run = [](es::Run& run, std::size_t, int, bool) { run.stopped = true; };
+  const Ran none = program(r, base(r, {"--stride", "12"}), stopped_all);
+  CHECK_EQ(none.status, 0);
+  const std::vector<std::string> none_all = row_of(none.text, "all");
+  REQUIRE_EQ(none_all.size(), std::size_t{17});
+  CHECK_EQ(none_all[1], std::string("0"));
+  CHECK_EQ(none_all[2], std::string("1"));
+  for (std::size_t c = 5; c < none_all.size(); ++c) CHECK_EQ(none_all[c], std::string("-"));
   std::printf("  planted: 1 of 3 cut short, kept out of the share; the program at 10 nodes: %zu of %zu cut short and named, %s searched whole "
               "(%s nodes)\n",
               stopped, set.positions.size(), all[1].c_str(), all[3].c_str());
@@ -760,6 +776,26 @@ std::string seconds3(double x) {
   return text;
 }
 
+// The number after `"key": ` in the JSON object of the bucket called `name`; NaN when it is not
+// there or is null.
+double json_scalar(const std::string& j, const std::string& name, const std::string& key) {
+  const std::size_t at = j.find("{\"name\": \"" + name + "\"");
+  if (at == std::string::npos) return std::nan("");
+  const std::size_t end = j.find("{\"name\": ", at + 1);
+  const std::size_t k = j.find("\"" + key + "\": ", at);
+  if (k == std::string::npos || k > end) return std::nan("");
+  const char* v = j.c_str() + k + key.size() + 4;
+  if (std::string_view(v).starts_with("null")) return std::nan("");
+  return std::strtod(v, nullptr);
+}
+
+// The steady clock's read the header prints ("the steady clock's read here: X ns"); NaN if absent.
+double header_clock_ns(const std::string& text) {
+  const std::string lead = "the steady clock's read here: ";
+  const std::size_t at = text.find(lead);
+  return at == std::string::npos ? std::nan("") : std::strtod(text.c_str() + at + lead.size(), nullptr);
+}
+
 TEST(evalshare_the_table_and_the_json_show_summarises_figures) {
   Records r;
   // The program's runs with planted times, collected as the program made them: summarise of those
@@ -767,6 +803,10 @@ TEST(evalshare_the_table_and_the_json_show_summarises_figures) {
   es::Measurement got;
   es::Seams seams;
   seams.on_run = [&got](es::Run& run, std::size_t position, int pass, bool timed) {
+    if (pass < 0) return;  // the search before the passes, discarded
+    // Evaluations planted large, so that five clock reads an evaluation is not 0.000 s.
+    run.counters.evaluations = 1'000'000'000ull + position * 123'456'789ull;
+    run.evaluator_evaluations = run.counters.evaluations;
     auto& ways = timed ? got.on : got.off;
     const std::size_t k = static_cast<std::size_t>(pass);
     while (ways.size() <= k) ways.emplace_back();
@@ -820,16 +860,183 @@ TEST(evalshare_the_table_and_the_json_show_summarises_figures) {
     CHECK(close_to(json_figure(j, name, "untimed_s", "median"), f.untimed_s.median));
     CHECK(close_to(json_figure(j, name, "eval_s", "median"), f.eval_s.median));
   }
+  // Five clock reads an evaluation: 5 x the header's read x the row's evaluations, in seconds, to
+  // the places printed; and the JSON's read and figure the same.
+  const double x = header_clock_ns(ran.text);
+  REQUIRE(!std::isnan(x) && x > 0);
+  CHECK(std::fabs(std::strtod(j.c_str() + j.find("\"clock_read_ns\": ") + 17, nullptr) - x) <= 1e-9 * x);
+  double five_all = 0;
+  for (const std::size_t b : {std::size_t{0}, es::kAll}) {
+    const es::BucketFigures& f = s.buckets[b];
+    const std::vector<std::string> row = row_of(ran.text, es::kBucketNames[b]);
+    REQUIRE(row.size() == 17);
+    CHECK_EQ(row[4], std::to_string(f.evaluations));
+    const double want = 5.0 * x * static_cast<double>(f.evaluations) * 1e-9;
+    CHECK_EQ(row[16], seconds3(want));
+    const double in_json = json_scalar(j, es::kBucketNames[b], "five_reads_s");
+    CHECK(std::fabs(in_json - want) <= 1e-8 * want);
+    if (b == es::kAll) five_all = want;
+  }
   const std::vector<std::string> all_row = row_of(ran.text, "all");
   REQUIRE(all_row.size() >= 10);
   CHECK_EQ(all_row[9], std::string("45.0%"));
   std::printf("  planted times through the program: the table's %zu cells and the JSON's figures of the bucket under 50 and over all are "
-              "summarise's (share %s, clock's cost %s, less the clock %s)\n",
-              cells, percent(all.share.median).c_str(), percent(all.clock_cost.median).c_str(), percent(all.share_less_clock.median).c_str());
+              "summarise's (share %s, clock's cost %s, less the clock %s); five reads of %.1f ns over %llu evaluations: %s s\n",
+              cells, percent(all.share.median).c_str(), percent(all.clock_cost.median).c_str(), percent(all.share_less_clock.median).c_str(), x,
+              static_cast<unsigned long long>(all.evaluations), seconds3(five_all).c_str());
+  // Not vacuous: the five reads' cell is not 0.
+  CHECK(five_all >= 1.0);
   // Not vacuous: the three figures differ from one another, so one printed for another shows.
   CHECK(percent(all.share.median) != percent(all.share_less_clock.median));
   CHECK(percent(all.share.median) != percent(all.clock_cost.median));
   CHECK(percent(all.clock_cost.median) != percent(all.share_less_clock.median));
+}
+
+// ---- the stride of a record whose boards pass 50 -------------------------------------------------
+
+// One game of the standard board on one timeline: each side's knight goes out and back, thirty
+// turns. Every move adds a board to the timeline (the rulebook: a move on the present board makes
+// the next board), so the turn starts' board counts climb by one a turn start and pass 50 with no
+// time travel; no two turn starts are the same position, for their board counts differ.
+struct KnightRecords {
+  fractal_test::OwnDir dir{"fractal-test-evalshare-knights"};
+  std::string records;
+  KnightRecords() {
+    std::ofstream out(dir.path() / "knights.5dpgn");
+    out << "[Board \"Standard - Turn Zero\"]\n[Mode \"5D\"]\n";
+    for (int turn = 1; turn <= 30; ++turn) out << turn << (turn % 2 == 1 ? ". Nf3 / Nf6\n" : ". Ng1 / Ng8\n");
+    records = dir.path().string();
+  }
+};
+
+std::size_t turn_start_of(const std::string& where) {
+  const std::string lead = " turn start ";
+  return static_cast<std::size_t>(std::stoul(where.substr(where.find(lead) + lead.size())));
+}
+
+TEST(evalshare_read_positions_strides_each_bucket_of_a_long_record) {
+  KnightRecords k;
+  const es::PositionSet one = es::read_positions(k.records, 1);
+  CHECK_EQ(one.files, std::size_t{1});
+  CHECK_EQ(one.replayed, std::size_t{1});
+  // Thirty turns of two moves: 60 moves, 61 turn starts, all distinct.
+  REQUIRE_EQ(one.distinct, std::size_t{61});
+  REQUIRE_EQ(one.positions.size(), std::size_t{61});
+  // The record order, from the names: turn start 0, 1, ..., 60 of the one record.
+  std::vector<es::Position> order = one.positions;
+  std::sort(order.begin(), order.end(), [](const es::Position& a, const es::Position& b) { return turn_start_of(a.where) < turn_start_of(b.where); });
+  for (std::size_t t = 0; t < order.size(); ++t) CHECK_EQ(turn_start_of(order[t].where), t);
+  // The boards climb by one a turn start.
+  for (std::size_t t = 1; t < order.size(); ++t) CHECK_EQ(order[t].boards, order[t - 1].boards + 1);
+  std::size_t under = 0, over = 0;
+  for (const es::Position& p : order) (p.boards < 50 ? under : over) += 1;
+  REQUIRE(under > 0 && over > 0);
+  std::size_t compared = 0, differ = 0;
+  for (const std::size_t stride : {std::size_t{2}, std::size_t{5}, std::size_t{7}}) {
+    const es::PositionSet got = es::read_positions(k.records, stride);
+    CHECK_EQ(got.distinct, std::size_t{61});
+    const std::vector<es::Position> want = es::stride_by_bucket(order, stride);
+    REQUIRE_EQ(got.positions.size(), want.size());
+    for (std::size_t i = 0; i < want.size(); ++i) {
+      CHECK_EQ(got.positions[i].where, want[i].where);
+      CHECK_EQ(got.positions[i].boards, want[i].boards);
+    }
+    // A stride over the whole record order keeps another list.
+    std::vector<std::string> flat;
+    for (std::size_t i = 0; i < order.size(); i += stride) flat.push_back(order[i].where);
+    std::vector<std::string> names;
+    for (const es::Position& p : want) names.push_back(p.where);
+    if (std::multiset<std::string>(flat.begin(), flat.end()) != std::multiset<std::string>(names.begin(), names.end())) ++differ;
+    ++compared;
+  }
+  // By hand, a stride of 5: the turn zero board and the first board make 2 boards at turn start 0,
+  // so turn starts 0 to 47 are under 50 boards and 48 to 60 from 50. Kept: 0, 5, ..., 45, then 48,
+  // 53, 58. A stride over the whole record order would keep 50, 55, 60 after 45.
+  CHECK_EQ(order.front().boards, std::size_t{2});
+  CHECK_EQ(under, std::size_t{48});
+  const es::PositionSet five = es::read_positions(k.records, 5);
+  const std::vector<std::size_t> want5 = {0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 48, 53, 58};
+  REQUIRE_EQ(five.positions.size(), want5.size());
+  for (std::size_t i = 0; i < want5.size(); ++i) CHECK_EQ(turn_start_of(five.positions[i].where), want5[i]);
+  std::printf("  one record of 61 turn starts, %zu under 50 boards (%zu to %zu boards) and %zu from 50: read_positions at strides 2, 5 "
+              "and 7 equal stride_by_bucket of the record order, which a stride over the record order is not at %zu of %zu\n",
+              under, order.front().boards, order.back().boards, over, differ, compared);
+  // Not vacuous: the strides differ from a stride over the whole record order.
+  CHECK(differ >= 2);
+}
+
+// ---- the order of the runs ----------------------------------------------------------------------
+
+TEST(evalshare_the_runs_alternate_and_a_first_search_is_discarded) {
+  Records r;
+  std::vector<std::tuple<std::size_t, int, bool>> calls;
+  std::vector<std::uint64_t> nodes;
+  std::size_t made_as_said = 0;
+  es::Seams seams;
+  seams.on_run = [&calls, &nodes, &made_as_said](es::Run& run, std::size_t position, int pass, bool timed) {
+    calls.emplace_back(position, pass, timed);
+    nodes.push_back(run.counters.nodes);
+    if (run.timed == timed && (timed || run.eval_ns == 0)) ++made_as_said;
+    if (pass < 0) {  // planted into the discarded search: it must change nothing
+      run.counters.nodes += 1000;
+      run.result.value += 1;
+    }
+  };
+  const Ran planted_run = program(r, base(r, {"--stride", "6", "--passes", "2"}), seams);
+  const Ran plain = program(r, base(r, {"--stride", "6"}));  // the checksum is the first pass's
+  CHECK_EQ(planted_run.status, 0);
+  CHECK(has(planted_run.text, "refusals: 0\n"));
+  const std::string lead = "checksum over (value, bound, proven, nodes, evaluations, stopped) of every position in order: ";
+  const std::size_t at_a = planted_run.text.find(lead);
+  const std::size_t at_b = plain.text.find(lead);
+  REQUIRE(at_a != std::string::npos && at_b != std::string::npos);
+  CHECK_EQ(planted_run.text.substr(at_a, planted_run.text.find('\n', at_a) - at_a), plain.text.substr(at_b, plain.text.find('\n', at_b) - at_b));
+  // By hand: the discarded search of position 0 first; then, of two positions and two passes,
+  // timed first where position + pass is even.
+  using C = std::tuple<std::size_t, int, bool>;
+  const std::vector<C> want = {C{0, -1, false}, C{0, 0, true}, C{0, 0, false}, C{1, 0, false}, C{1, 0, true},
+                               C{0, 1, false},  C{0, 1, true}, C{1, 1, true},  C{1, 1, false}};
+  REQUIRE_EQ(calls.size(), want.size());
+  std::size_t same = 0;
+  for (std::size_t i = 0; i < want.size(); ++i) {
+    CHECK(calls[i] == want[i]);
+    if (calls[i] == want[i]) ++same;
+  }
+  // Each run made the way the seam was told, the discarded one untimed; and the discarded search is
+  // position 0's search: its nodes are those of position 0's runs, not position 1's.
+  CHECK_EQ(made_as_said, want.size());
+  CHECK_EQ(nodes[0], nodes[1]);
+  CHECK_EQ(nodes[0], nodes[2]);
+  CHECK(nodes[3] != nodes[1]);
+  std::printf("  %zu runs through the seam, %zu in the order written by hand: the discarded search first, then timed and untimed "
+              "alternating by position and pass; a planted change to the discarded search refused nothing and moved no checksum\n",
+              calls.size(), same);
+  // Not vacuous: both orders were met.
+  CHECK(std::get<2>(calls[1]) != std::get<2>(calls[3]));
+}
+
+// ---- the clock's read ---------------------------------------------------------------------------
+
+TEST(evalshare_the_clock_read_is_the_time_over_the_reads) {
+  // A clock that moves 7 ns at every read: a read before, 1,000 reads, a read after, so 1,001 steps
+  // of 7 ns between the first and the last, over 1,000 reads.
+  std::size_t reads = 0;
+  const auto planted_clock = [&reads] {
+    ++reads;
+    return std::chrono::steady_clock::time_point(std::chrono::nanoseconds(7 * static_cast<std::int64_t>(reads)));
+  };
+  const double ns = es::clock_read_ns_of(planted_clock, 1000);
+  CHECK_EQ(reads, std::size_t{1002});
+  CHECK(near(ns, 7007.0 / 1000.0));
+  reads = 0;
+  CHECK(near(es::clock_read_ns_of(planted_clock, 1), 14.0));
+  CHECK_EQ(reads, std::size_t{3});
+  reads = 0;
+  CHECK_EQ(es::clock_read_ns_of(planted_clock, 0), 0.0);
+  CHECK_EQ(reads, std::size_t{0});
+  std::printf("  a planted clock of 7 ns a read: %.3f ns a read over 1,000 reads (1,002 reads made), 14 over one, 0 for none\n", ns);
+  // Not vacuous: the planted clock was read.
+  CHECK(ns > 7.0);
 }
 
 }  // namespace
