@@ -7,7 +7,7 @@
 - **Evaluation time is the evaluator's own four timers,** read through `Search::evaluator()`. No seam was added to the search or the evaluator, and nothing of the search, the net, a budget or a default changed. No flag or setter was added to `fractal` or `fractal-selfplay`.
 - **No pin moved.** The bench's signature, the search check's four lines and the self-play short run print what they printed ("Checks").
 
-Step 10 of spec §14.2, its last piece: "Then measure the evaluation's share of search time [NN12]." It was built on `phase-1c-search` at `630cfc5` (the whole search: quiescence, and the eight pruning heuristics behind switches that are all off by default), in a worktree, on 21 December 2026. Its commits: `1afe9ea` (the tool, its library and its suite), `cb0e285` (CI's smoke line; the refusal case holds each refusal), `bb91639` (a planted count the case let past, closed), `719d2d7` (the linux-arm step moved clear of the kept-out commit's hunk), and the commit that holds this report.
+Step 10 of spec §14.2, its last piece: "Then measure the evaluation's share of search time [NN12]." It was built on `phase-1c-search` at `630cfc5` (the whole search: quiescence, and the eight pruning heuristics behind switches that are all off by default), in a worktree, on 21 December 2026. Its commits: `1afe9ea` (the tool, its library and its suite), `cb0e285` (CI's smoke line; the refusal case holds each refusal), `bb91639` (a planted count the case let past, closed), `719d2d7` (the linux-arm step moved clear of the kept-out commit's hunk), `f33a455` (this report), and after an independent verifier's round on `f33a455`, `eb00345` (the evaluation time's four phases, the stride in each bucket, the table's and the JSON's figures, the checksum's fields and `--path`, each held by a case) and the commit that holds this report's revision.
 
 ## What it is
 
@@ -15,7 +15,7 @@ Step 10 of spec §14.2, its last piece: "Then measure the evaluation's share of 
 | --- | --- |
 | `tools/bench/evalshare.hpp`, `tools/bench/evalshare.cpp` | New. The library `fractal_evalshare`: the positions and their buckets, the search's options from the command line, one search of one position timed or untimed, the figures and the refusals (`summarise`), the exit status (`closing`) and the program (`run_program`). The header comment defines every term this report uses |
 | `tools/bench/fractal_evalshare.cpp` | New. The program `fractal-evalshare`: hands the command line to `run_program` |
-| `tests/test_evalshare.cpp` | New. 11 cases; it starts no thread (`std::thread`, `std::async` and `std::jthread` do not occur in it; the library's one use of `<thread>` is `std::thread::hardware_concurrency`, to choose the processor to pin), writes only into a directory of its own (`tests/own_dir.hpp`) and depends on no timing |
+| `tests/test_evalshare.cpp` | New. 16 cases; it starts no thread (`std::thread`, `std::async` and `std::jthread` do not occur in it; the library's one use of `<thread>` is `std::thread::hardware_concurrency`, to choose the processor to pin), writes only into a directory of its own (`tests/own_dir.hpp`) and depends on no timing |
 | `CMakeLists.txt` | The library and the program; `fractal-tests` links the library and builds the suite; the program among the MinGW static links; the suite named in the comment of the suites |
 | `tools/check_search_calls.py` | The three new sources among the search's sources: the tool runs the search, so it is held to the search's rule (no per-move exact legality, no unbudgeted verdict function) |
 | `.github/workflows/ci.yml` | One smoke line in each of the three build-job definitions ("CI") |
@@ -26,7 +26,7 @@ Step 10 of spec §14.2, its last piece: "Then measure the evaluation's share of 
 
 The header comment of `tools/bench/evalshare.hpp` holds the definitions in full. In brief:
 
-- **The positions** are fractal-evalcost's and fractal-legality's: every distinct turn start of the records that replay to their end in parse mode, in record order, keyed by Zobrist key and colour to move, in the buckets under 50, 50 to 99, 100 to 199 and 200 boards and over. `--stride N` keeps the 1st, (N+1)-th, ... of each bucket, as fractal-evalcost's does. A position is named by its record's file and its place among that record's turn starts ("t0db-0348.5dpgn turn start 30").
+- **The positions** are fractal-evalcost's and fractal-legality's: every distinct turn start of the records that replay to their end in parse mode, in record order, keyed by Zobrist key and colour to move, in the buckets under 50, 50 to 99, 100 to 199 and 200 boards and over. `--stride N` keeps the 1st, (N+1)-th, ... of each bucket, as fractal-evalcost's does (`stride_by_bucket`). A position is named by its record's file and its place among that record's turn starts ("t0db-0348.5dpgn turn start 30").
 - **The search** is `SearchOptions`' defaults as the tree has them, then `--heuristics off`, then each switch `--switches` names set on (the search check's own forms), then `--path` and `--nodes` if given. Nothing else is set. The tool names no default and depends on none: the suite holds its options to `SearchOptions{}` field by field and node for node.
 - **One search** is a new `Search` (an empty table, an empty evaluator cache, history and killers clear), the evaluator's timers set on or off, and one `Search::run` to the depth on the calling thread. Its search time is the steady clock around `run()` alone; making the `Search` is outside it.
 - **Each pass** searches every position twice, timed and untimed, in an order that alternates by position and pass. One untimed search of the first position comes before the first pass and is discarded: the first search of a process meets memory the later ones find ready.
@@ -59,7 +59,7 @@ over the relabelled records (`docs/MEASUREMENTS.md`, entry 10: 733 records, 23,3
 
 ## What evaluation time is
 
-The sum of the evaluator's four timers (`EvaluatorTimes`: facts, records, leaving rows, pooling and the head), set on with `Evaluator::set_timing` before the run. The timers mark the steady clock at the start of `Evaluator::evaluate`, after its check that the net is validated, and at the end of each of its four phases, the last just before it returns. So it holds, at every static evaluation the search asks for, spec §8.5's list of the work per evaluation:
+The sum of the evaluator's four timers (`EvaluatorTimes`: facts, records, leaving rows, pooling and the head; `evaluation_ns`, the four kept in each run beside it), set on with `Evaluator::set_timing` before the run. The timers mark the steady clock at the start of `Evaluator::evaluate`, after its check that the net is validated, and at the end of each of its four phases, the last just before it returns. So it holds, at every static evaluation the search asks for, spec §8.5's list of the work per evaluation:
 
 - **the relation facts,** read afresh through movegen (the passed multiverses built, movegen on each head for both colours);
 - **the board records:** each from the content cache, or built from the lineage parent's record or from scratch on a miss, with the cache's lookups, confirmations and evictions; a head's on-board relation part where it is computed;
@@ -72,9 +72,9 @@ It does not hold the call into `Evaluator::evaluate` and the copy of its result 
 
 ## The instrument's cost
 
-- **Five steady-clock reads an evaluation,** inside the searches measured. The tool times the read once a run: 21.5 to 33.7 ns here across the runs above, so about 0.1 to 0.2 µs an evaluation. Over a run's evaluations that is the last column: 0.045 s of 114.4 s a pass at depth 1 (0.04%) and 0.010 s of 9.0 s at depth 2 (0.1%).
-- **The measured cost,** (timed - untimed) / untimed search time per pass, is below the noise of this machine: its median ran from -14.6% to +3.9% over all, and its passes from -21.8% to +116.2%, where the five reads come to 0.04% to 0.1%. A negative cost means the untimed passes ran slower; the share less the clock then reads above the share.
-- **How it is printed:** the share as measured (evaluation time over timed search time), the clock's measured cost beside it, and the share less the clock, (evaluation time - (timed - untimed)) / untimed, the reading were the whole measured cost inside the evaluation's intervals. The instrument leans high, by at most the clock's cost, which here is the 0.04% to 0.1% the reads come to (ruling 3).
+- **Five steady-clock reads an evaluation,** inside the searches measured. The tool times the read once a run, 100,000 reads in a tight loop: 21.5 to 33.7 ns here across the runs above, so about 0.1 to 0.2 µs an evaluation. Over a run's evaluations that is the last column, an estimate from that model and not a measurement of the search: 0.045 s of 114.4 s a pass at depth 1 (0.04%) and 0.010 s of 9.0 s at depth 2 (0.1%).
+- **The measured cost,** (timed - untimed) / untimed search time per pass, is below the noise of this machine: its median ran from -14.6% to +3.9% over all, and its passes from -21.8% to +116.2%, where the estimate of five reads comes to 0.04% to 0.1%. The verifier's runs on the same machine measured it at -12.4% to +44% a bucket over one pass. A negative cost means the untimed passes ran slower; the share less the clock then reads above the share.
+- **How it is printed:** the share as measured (evaluation time over timed search time), the clock's measured cost beside it, and the share less the clock, (evaluation time - (timed - untimed)) / untimed, the reading were the whole measured cost inside the evaluation's intervals. The instrument leans high, by the clock's cost. Here that cost is estimated at 0.04% to 0.1% from the five reads; it is not measured, because the measured cost on this machine is noise of about 15% either way and bounds nothing (ruling 3).
 
 ## The tool's output here, for scale
 
@@ -105,54 +105,76 @@ Every 1,000th turn start of each bucket (25 positions: 20 under 50 boards, 4 at 
 
 ## Tests
 
-`tests/test_evalshare.cpp`, 11 cases, each isolated, each printing one line of what it compared and ending with a check that it compared something. It starts no thread. The times it compares are planted; where it searches, it compares counts, results and whether a timer read anything, never a time against a bound. Its records are two games of the standard board written into a directory of its own (Scholar's mate and a queen's gambit: 12 distinct turn starts).
+`tests/test_evalshare.cpp`, 16 cases, each isolated, each printing one line of what it compared and ending with a check that it compared something. It starts no thread. The times it compares are planted; where it searches, it compares counts, results and whether a timer read anything, never a time against a bound. Its records are two games of the standard board written into a directory of its own (Scholar's mate and a queen's gambit: 12 distinct turn starts).
 
 | Case | What it holds |
 | --- | --- |
 | `evalshare_the_share_by_hand_on_planted_times` | The share, the clock's cost, the share less the clock, the seconds and evaluations a node, by hand, for two buckets and over all on three passes of planted times; an even number of passes takes the mean of the middle two |
 | `evalshare_evaluation_time_is_read_and_never_above_search_time` | Real timed searches: evaluation time read where the search evaluated, never above its search time; the evaluator's count equal to the search's |
+| `evalshare_evaluation_time_is_the_sum_of_the_four_phases` | `evaluation_ns` on planted phases of 1, 10, 100 and 1,000 ns (1,111); on real timed searches, each run's evaluation time equal to its four phases summed by hand, every phase above 0 over the runs, and an untimed run's phases all 0 |
 | `evalshare_timed_and_untimed_searches_are_the_same_search` | Timed and untimed, at depths 1 and 2: the same result, depth, stopped flag, nodes, evaluations and every counter; the untimed read no evaluation time |
 | `evalshare_a_difference_between_passes_or_ways_is_refused` | A later pass's node count, an untimed run's value, an evaluation count, a stopped flag: each refused; the five faults a run can show on its own, each refused by name; through the program, a planted difference gives exit 1 and none gives 0 |
 | `evalshare_the_buckets_edges` | 49, 50, 99, 100, 199 and 200 boards, in `bucket_of` and in the figures |
-| `evalshare_the_stride_keeps_every_nth_in_record_order` | Strides 1, 2, 5, 12 and 13 against the record order; the files, the records replayed, the distinct turn starts |
+| `evalshare_the_stride_keeps_every_nth_in_record_order` | Strides 1, 2, 5, 12 and 13 of `read_positions` against the record order (the records' positions are all under 50 boards, one bucket); the files, the records replayed, the distinct turn starts |
+| `evalshare_the_stride_is_taken_in_each_bucket` | `stride_by_bucket`, which `read_positions` hands its positions to, on ten positions planted in three buckets: strides 1, 2 and 3 keep the positions written by hand, which a stride over the whole record order or over the buckets put end to end does not; a stride of 0 refused |
 | `evalshare_a_position_cut_short_is_counted_apart_and_named` | Planted: a stopped position out of the share and named; through the program at 10 nodes, 11 of 12 cut short, each named, and the whole one's nodes alone in the row over all |
 | `evalshare_heuristics_and_switches_reach_the_search` | `--heuristics off` and `--switches` in the options, in order (off first, then the switches named); unknown and repeated names refused; by the nodes at depth 2 (289 with every switch off, 272 with all eight on) and by the options the program printed and the search held |
+| `evalshare_path_reaches_the_searchs_evaluator` | `--path scalar` in the options, in the options the search held, in the printed options and as the evaluator's path in the header; without it, no path set and "the search's own" |
 | `evalshare_the_default_is_the_searchs_default` | The tool's options equal `SearchOptions{}` field by field, as the search held them and as printed; node for node with a default `Search` |
 | `evalshare_the_exit_status` | `closing`: 0 for none, 1 for any; the program: 0 clean, 1 on a refusal, 2 for no `--depth`, no `--records`, an unknown option, depth 0, a depth past the search's greatest, no such directory |
 | `evalshare_the_program_prints_its_header_figures_and_a_stable_checksum` | The header's lines, the table's rows, the same checksum over two passes with the program's own net and one with the suite's, and the JSON |
+| `evalshare_the_checksum_reads_each_of_its_six_fields` | Planted: the value, the bound, the proven bit, the nodes, the evaluations and the stopped flag, each changed alone, each changes the checksum; the times and an untimed run do not |
+| `evalshare_the_table_and_the_json_show_summarises_figures` | The program's runs with planted times (through `Seams::on_run`), collected and given to `summarise`: the table's search, untimed and evaluation seconds, share, clock's cost and share less the clock cells, and the JSON's figures, of the bucket under 50 and over all, equal `summarise`'s; the share over all 45.0% by hand, and the three percentages different from one another |
 
-**What it costs** (Apple clang 15.0.0, Release): `/usr/bin/time -l build/engine/fractal-tests evalshare_`, the 11 cases alone: 1.45 s real, 0.89 s user, 0.22 s sys, 4,226,541,007 instructions retired, 113 MB resident, at a load average of 13.19 (earlier, at 3.7: 1.35 s real, 0.83 s user, 4.19e9 instructions). The suite hands the program the test net it made once, through a seam of the tool's own (`Seams::net`): making a test net takes longer than these searches. Under address and undefined behaviour (`build/asan`, RelWithDebInfo): 11 passed, no report, 4.60 s real, 3.02 s user, at a load average of 4.54. The session measures the CI sanitiser jobs before the push.
+**What it costs** (Apple clang 15.0.0, Release): `/usr/bin/time -l build/engine/fractal-tests evalshare_`, the 16 cases alone: 1.46 s real, 0.94 s user, 0.21 s sys, 4,758,063,579 instructions retired, 128 MB resident, at a load average of 4.71. The instruction count is the steadier figure: the seconds move with the machine's load (the 11 cases of `f33a455` took 1.45 s at a load of 13.19 and the verifier's run of them 1.87 s at 14.59, for 4,226,541,007 and 4,271,897,369 instructions). The five cases added by the fix round add about 0.53e9 instructions, 12.6% over the 11. The suite hands the program the test net it made once, through a seam of the tool's own (`Seams::net`): making a test net takes longer than these searches. Under address and undefined behaviour (`build/asan`, RelWithDebInfo): 16 passed, no report, 6.60 s real, 3.46 s user, at a load average of 4.30. The session measures the CI sanitiser jobs before the push.
 
-**Inventories:** none recorded here. The new suite has 11 cases and starts no thread; the session records both inventories at the carry-over by their own command.
+**Inventories and the sanitiser splits:** none recorded here, and no skip list edited. The new suite has 16 cases and starts no thread. `test_evalshare.cpp` is named in no `--skip-suite` list of `.github/workflows/ci.yml`, so as committed it runs in both scalar-path halves (the steps at lines 559 and 619) and both thread-sanitiser halves (708 and 760), and `tools/check_inventory_split.py` (the steps at lines 80 and 85) fails until the carry-over acts: "a new suite named in neither skip list runs in both until it is given to one". The carry-over has to give the suite to one scalar-path half (a `--skip-suite test_evalshare.cpp` in the other); and, by the pattern of ruling 37 of `docs/gates/G1c-driver.md` (the single-thread search suites left out of the thread-sanitiser job), leave it out of both thread halves and add `--neither test_evalshare.cpp` to the step at line 85. Then it records five inventories by their own command: `fractal-tests.tsv`, `fractal-tests-scalar-first.tsv`, `fractal-tests-scalar-second.tsv`, `fractal-tests-thread-threads.tsv` and `fractal-tests-thread-rest.tsv`. Those are skip lists and inventories, which this piece does not edit.
 
 ## Faults planted
 
-Twenty, each alone, in `tools/bench/evalshare.cpp`: the file's bytes kept, the fault written, `fractal-tests` built in `build/engine` and the suite's 11 cases run, the bytes written back. The file's SHA-256 was `41a17b572f0417b31a420aa5c43d46544bb5f8d07513ace146c59c566723d31f` before every plant and after every restore, and the four files of the piece hashed the same before the round and after it (`evalshare.hpp` `b705abf5...`, `fractal_evalshare.cpp` `b817a898...`, `tests/test_evalshare.cpp` `c8e1c417...`). Every fault was caught by a case that is not a pin. In a first round on `cb0e285`, F20 was caught by none (the case planted an evaluator count one below the search's, which the fault still refused); `bb91639` changed the planted count, and the round below is the second, on that commit, all twenty again.
+Thirty-two, each alone, in `tools/bench/evalshare.cpp`: the file's bytes kept, the fault written, `fractal-tests` built in `build/engine` and the suite's 16 cases run, the bytes written back. The round was made on the sources of `eb00345` (the fix round's commit). The four files of the piece hashed the same before the round and after it (`evalshare.cpp` `6a96946dba76843adfc709934585bdd1987358f38ad341b9c631e4c5e3d4c419`, `evalshare.hpp` `63f45517...`, `fractal_evalshare.cpp` `b817a898...`, `tests/test_evalshare.cpp` `6372c191...`). Thirty-one were caught by a case that is not a pin; V13 by none, and it cannot be (below).
+
+F1 to F20 are the builder's first round, planted again on the changed file (F11 now in `stride_by_bucket`). V1 to V13 are the verifier's faults on `f33a455` that no case caught, with a second form of some of them. In the first rounds, on `cb0e285`, F20 was caught by none (the case planted an evaluator count one below the search's, which the fault still refused); `bb91639` changed the planted count. On `f33a455`, V1, V6, V7, V10, V11, V12 and V13 were caught by none; `eb00345` added the cases that catch the first six.
 
 | Id | Fault | Cases that failed |
 | --- | --- | --- |
-| F1 | Evaluation time taken as the whole search time | share by hand; cut short |
-| F2 | The share's division turned over | share by hand; cut short |
+| F1 | Evaluation time taken as the whole search time | share by hand; cut short; the table and the JSON |
+| F2 | The share's division turned over | share by hand; cut short; the table and the JSON |
 | F3 | A bucket's edge moved (50 boards in the first bucket) | buckets' edges |
-| F4 | The timers left off in the timed pass | never above; the same search; refused; cut short; heuristics and switches; the default; exit status; the program's text |
+| F4 | The timers left off in the timed pass | never above; the four phases; the same search; refused; cut short; heuristics and switches; the path; the default; exit status; the program's text |
 | F5 | A pass's difference not refused (each run compared with the first run itself) | refused |
 | F6 | The untimed runs never compared with the timed | refused |
 | F7 | A cut-short position counted as whole | cut short |
 | F8 | The switches not reaching the search | heuristics and switches |
 | F9 | The default not the search's (the evaluator's cache set to 16,384) | heuristics and switches; the default |
 | F10 | The exit status 0 on a refusal | refused; exit status |
-| F11 | The stride's first position moved | stride; heuristics and switches |
+| F11 | The stride's first position moved | stride; the stride in each bucket; heuristics and switches |
 | F12 | The median taken as the lowest pass | share by hand |
-| F13 | The clock's cost with its sign turned | share by hand |
+| F13 | The clock's cost with its sign turned | share by hand; the table and the JSON |
 | F14 | `--heuristics off` applied after `--switches` | heuristics and switches |
 | F15 | Evaluations a node turned over | share by hand |
 | F16 | An untimed run's evaluation time not refused | refused |
 | F17 | The lowest pass taken from the top | share by hand |
-| F18 | Every run of the program made timed | refused; cut short; heuristics and switches; the default; exit status; the program's text |
+| F18 | Every run of the program made timed | refused; cut short; heuristics and switches; the path; the default; exit status; the program's text; the table and the JSON |
 | F19 | A cut-short position not named | cut short |
 | F20 | The evaluator's count not held to the search's | refused |
+| V1 | The head left out of `evaluation_ns` | the four phases |
+| V1b | The head left out of a run's evaluation time, summed in `search_once` by hand | the four phases |
+| V6 | The stride taken over the buckets put end to end | the stride in each bucket |
+| V6b | The stride taken over the whole record order | the stride in each bucket |
+| V7 | The evaluations left out of the checksum | the checksum's six fields |
+| V7b | The bound left out of the checksum | the checksum's six fields |
+| V10 | `--path` not reaching the search's evaluator | the path |
+| V11 | The table's Share column printing the share less the clock | the table and the JSON |
+| V11b | The table's clock's cost column printing the share | the table and the JSON |
+| V12 | The JSON's `share` writing the clock's cost | the table and the JSON |
+| V12b | The JSON's `eval_s` writing the search seconds | the table and the JSON |
+| V13 | Positions keyed by Zobrist key alone, without the colour to move | none |
 
-The script is outside the tree (`build/g1c-work/nn12/faults.py`); its log keeps each plant's output.
+- **V13 cannot be caught.** `GameState::zobrist()` starts from `Multiverse::zobrist()`, which keys the colour to move itself (`key_.key(to_move_, ...)`). So two turn starts with one key and different colours to move need a 64-bit collision, and dropping the colour from the pair changes no output. The pair is kept, as fractal-evalcost keys it.
+- **Not held by a case:** the search time leaving out the making of the `Search` (the verifier's V3). Only a time shows it, and no case depends on a time. `read_positions` handing its positions to `stride_by_bucket` is held only on one bucket, because the suite's records are two games of the standard board and every turn start of them has under 50 boards. A record with 50 boards would take a long game of time travel, written here by hand.
+
+The script is outside the tree (`build/g1c-work/nn12/faults4.py`); its log keeps each plant's output.
 
 ## CI
 
@@ -166,17 +188,17 @@ build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stri
 
 ## Checks
 
-In the worktree on `bb91639` (the sources of this commit; `719d2d7` changed the workflow alone, and it was parsed again after), Apple clang 15.0.0, Release, warnings as errors.
+In the worktree on `eb00345` (the sources of the fix round; the workflow is `719d2d7`'s, parsed again), Apple clang 15.0.0, Release, warnings as errors.
 
 | Check | What it printed |
 | --- | --- |
 | `cmake --build build/engine` | Built; only the linker's note "ignoring duplicate libraries: 'libt5d_core.a'" |
-| `python3.12 tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests` (no inventory) | "total 528 0 0 (528 selected, 2881.9 s)" (passed, failed, skipped; load averages 3.36 before and 10.04 after); `test_evalshare.cpp  11  0  0`; exit 0. With `--inventory tools/inventory/fractal-tests.tsv` it would report the new suite as unrecorded: the session records it |
-| `python3.12 tools/run_tests.py --exe build/engine/t5d-tests --inventory tools/inventory/t5d-tests.tsv` | "total 366 0 3 (369 selected, 62.3 s)"; "inventory: 29 suites as recorded (t5d-tests.tsv)" |
+| `python3.12 tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests` (no inventory) | "total 533 0 0 (533 selected, 2691.9 s)" (passed, failed, skipped; load averages 3.28 before and 6.92 after); `test_evalshare.cpp  16  0  0`; exit 0. An earlier run of the same commit was paused for 55 minutes by the session's power governor (the battery at 12%) and failed `protocol_run_main_go` on `tools/run_tests.py`'s 300 s limit, the cases after it unreported; this is the run made after the resume. With `--inventory tools/inventory/fractal-tests.tsv` it would report the new suite as unrecorded: the session records it |
+| `python3.12 tools/run_tests.py --exe build/engine/t5d-tests --inventory tools/inventory/t5d-tests.tsv` | "total 366 0 3 (369 selected, 93.9 s)"; "inventory: 29 suites as recorded (t5d-tests.tsv)"; exit 0 |
 | `python3.12 tools/check_provenance.py` | "221 copied files; 177 unchanged, 44 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing" |
-| `python3.12 tools/check_docs.py` | "0 problem(s)" |
-| `python3.12 tools/copy_check.py` | "233 files of this repository" against the pinned sources; "0 match(es) to settle, 3 waived" |
-| `python3.12 tools/check_search_calls.py` | "20 search sources, 0 findings" |
+| `python3.12 tools/check_docs.py` | "0 problem(s)" (run again after this report's revision: "0 problem(s)") |
+| `python3.12 tools/copy_check.py` | "0 match(es) to settle, 3 waived; 0 run(s) of tokens shared by two or more engines and 27 inside copied text left as it was, not reported" |
+| `python3.12 tools/check_search_calls.py` | "check_search_calls: 20 search sources, 0 findings" |
 | `python3.12 -m unittest discover -s tools/tests` | "Ran 134 tests", "OK" |
 | `fractal-searchcheck --records ... --depth 2 --nodes 1000 --stride 50 --net test:1 --driver plain --expect 10077710911993804378` | "findings: 0"; "checksum as expected: 10077710911993804378"; exit 0 |
 | The same, `--quiescence 0 --heuristics off --expect 1885327506247645378` | "findings: 0"; "checksum as expected: 1885327506247645378"; exit 0 |
@@ -184,7 +206,9 @@ In the worktree on `bb91639` (the sources of this commit; `719d2d7` changed the 
 | The same, the defaults, `--expect 15845254965699778106` | "findings: 0"; "checksum as expected: 15845254965699778106"; exit 0 |
 | `tools/check_bench.py --exe build/engine/fractal` | "the signature is 15630643317106850130, as pinned" |
 | `tools/check_selfplay.py --exe build/engine/fractal-selfplay --records ... --short` | "the short run's slice checksum is 15889321310518509463, as pinned" |
-| The new suite under address and undefined behaviour (`build/g1c-work/asan-build.sh`: `build/asan`, RelWithDebInfo, `FRACTAL_SANITIZE=address;undefined`) | 11 passed, 0 failed, no sanitiser report, exit 0 |
+| CI's smoke line, three times | "checksum ... 16048113960377990449" (as on `f33a455`: the fix round changed no result), "refusals: 0", "run: 6.2 s", "6.1 s", "6.2 s" at load averages of 5.38, 5.43 and 5.37; exit 0 |
+| The workflow as YAML (`ruby -ryaml`) | Parses; exit 0 |
+| The new suite under address and undefined behaviour (`build/g1c-work/asan-build.sh`: `build/asan`, RelWithDebInfo, `FRACTAL_SANITIZE=address;undefined`) | "16 passed, 0 failed, 16 run", no sanitiser report, exit 0; 6.60 s real, 3.46 s user at a load average of 4.30 |
 | The shadow check on the three new sources | "sources checked: 3; shadow warnings: 0" |
 | The g++ 16.2 compile of the three new sources (Homebrew g++ 16, the project's flags, warnings as errors; each with the command of a sibling source of the ninja file of `build/gcc16`, its path put in the sibling's place, as the session's script does for files it holds) | `evalshare.cpp`, `fractal_evalshare.cpp`, `tests/test_evalshare.cpp`: 0 errors, 0 warnings each. `CMakeLists.txt`, `tools/check_search_calls.py` and the workflow are not compiled |
 | `oracles/harness.py verify` and `gate --tier commit` | Not run: they cannot run in a worktree (the oracles' builds exist only in the main tree). No file under `oracles/`, `engine/`, `data/` or `docs/rules/` changed |
@@ -207,7 +231,7 @@ Each is this piece's decision, with what was built, the alternative and a recomm
 
 1. **The workload: its depth, its set, and whether it is a plain fixed depth.** Built: `--depth` is required and has no default; `--nodes` is optional, and a position it stops is counted apart and named. Found ("The workload"): depth 1 with no limit runs (every 1,000th turn start, 25 positions: 789 s here for three passes both ways, at load averages of 6 to 11); depth 2 with no limit does not (6 of 48 positions of every 500th turn start pass 200,000 nodes, one of them at depth 1). The alternatives: (a) **depth 1, no limit**, every 50th turn start of each bucket (467 positions, the stride of the search check's lines), three passes: a plain fixed depth, about four hours here; (b) depth 2 with a stated limit of 100,000 nodes a search, the same set, the positions it stops counted apart: closer to the trees a game searches, but not a plain fixed depth, and the positions it leaves out are the widest; (c) depth 2 with no limit on a set chosen to exclude the wide positions, which states the set by its result. **Recommended:** (a) as the measurement of record, with (b) run beside it and reported, and the recommendation reconsidered if the two readings differ by more than their passes' spread.
 2. **What counts as evaluation time.** Built: the evaluator's four phases, from after the validation check to just before the return of `Evaluator::evaluate` ("What evaluation time is"): the facts read through movegen, the records and the cache's work, the leaving rows, pooling and the head. The alternatives: (a) leave the facts out, as "the relation scan" (but spec §8.5 lists it in the work per evaluation, and the evaluator reads the facts at every call); (b) add what the search does with the evaluation (a q-node's defended squares, the check status from the royal flags), which is the search's work on the evaluation's output; (c) a clock around each call, which needs a seam in `src/search.cpp`. **Recommended:** confirm.
-3. **How the clock's cost is treated.** Built: printed, not corrected. The share as measured, the cost measured by searching each position untimed too, the share less that cost, and five clock reads an evaluation estimated from the clock's measured read. Found: the reads come to 0.04% to 0.1% of search time here; the measured cost is noise of this machine (medians from -14.6% to +3.9%). The alternatives: (a) report the share less the clock as the figure (on a loaded machine it moves by the noise, both ways); (b) subtract the estimate of five reads an evaluation (a model of the cost, not a measurement). **Recommended:** confirm; on the desktop, quiet and pinned, the measured cost is read beside the estimate, and the share is reported as measured if the two agree within the passes' spread.
+3. **How the clock's cost is treated.** Built: printed, not corrected. The share as measured, the cost measured by searching each position untimed too, the share less that cost, and five clock reads an evaluation estimated from the clock's measured read. Found: the five reads are estimated at 0.04% to 0.1% of search time here (a model: the read timed in a tight loop, times five, times the evaluations); the measured cost is noise of this machine (medians from -14.6% to +3.9%). The alternatives: (a) report the share less the clock as the figure (on a loaded machine it moves by the noise, both ways); (b) subtract the estimate of five reads an evaluation (a model of the cost, not a measurement). **Recommended:** confirm; on the desktop, quiet and pinned, the measured cost is read beside the estimate, and the share is reported as measured if the two agree within the passes' spread.
 4. **Which net.** Built: `--net test:SEED`, test net 1 by default, or `bootstrap`. Spec §8.5 names a test net (§12.1, NM14): every weight non-zero, so every phase of the evaluation does its full work; the bootstrap net's zeros change the search's tree, not an evaluation's work. **Recommended:** test net 1.
 5. **Positions cut short are left out of the figures.** Built: counted and named apart. The alternative counts their time in (a search the limit stopped is not the fixed-depth search). **Recommended:** confirm; under ruling 1(a) none is cut short.
 6. **A program of its own,** `fractal-evalshare`, its code in `tools/bench/evalshare.*` (the library `fractal_evalshare`, linked by the program and the suite). The alternative is a mode of `fractal-searchcheck`, whose run carries one search and its warm cache through the positions and asks the detector of each. **Recommended:** confirm.
