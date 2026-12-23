@@ -1715,3 +1715,108 @@ Each game's profiled searches, summed:
 | 900 | 21 | 1 | 273 | 272 | 251 | 14,893,905 | 0 / 0 | 1069.0 | same | 1 | 273 | 272 | 251 | 14,896,568 | 0 / 0 | 1070.2 | same |
 
 The turn column says whether the fresh search's turn is the game's own (entry 22: fresh and the game's own search chose the same turn at 26 of 33 positions). Seconds here are two to three times entry 22's (4,886.5 s against 2,041.8 s for game 725), for the load.
+
+## 27. The evaluation's share of search time on the MacBook Air, every pruning heuristic off and all eight on: readings for NN12 (2026-12-23)
+
+The twelfth delegate's decision of 21 December 2026 (its condition 47; `docs/gates/G1c-selfplay.md`, "Delegate decisions") asks for the share read here by the same command in both configurations of the search. **These are readings, not NN12's measurement.** NN12's verdict is the desktop's, on the search Fergus names as finished and on the workload he rules (`docs/gates/G1c-evalshare.md`, ruling 1; the first delegate's conditions, `docs/gates/G1c-driver.md`, "Delegate decisions"). The entry sets no target and gives no verdict, nothing was tuned from it, and its figures are compared with nothing in entries 1 to 19, which are the desktop's.
+
+- **Machine:** MacBook Air, Apple M4 (10 cores), 16 GB, fanless, macOS, the NEON path. **Not quiet.** The owner's programs ran throughout, a game client in front among them; the five busiest at each run's start are at the entry's end, and the load average was 4.0 to 5.4 across workload (a)'s runs and 4.4 to 13.7 across (b)'s at the runs' starts and ends. The session ran nothing else: the runs were made one at a time. One thread, not pinned (the platform gives no pinning), priority as given.
+- **Power:** every run was started on mains power, and a run the machine had slept inside would have been made again: none was. The first run of (b) in each configuration ended on battery, the machine unplugged inside it; every other run began and ended on mains. Between runs the script waited for mains twice.
+- **Build:** Apple clang 15.0.0 with libc++, Release, `-O2 -DNDEBUG`, warnings as errors, as the tool prints it.
+- **Commit:** `7831656` on `phase-1c-search` (CI's run 51191853150), the build `AGENTS.md`'s list was run on; the program is `fractal-evalshare` (`docs/gates/G1c-evalshare.md`).
+- **The search:** the branch's default search, as the tool's header prints it: quiescence at the horizon, the candidate limit on, each generator and each detector call held to 100,000 nodes and 100,000 positions, 40 root detector retries, a table of 262,144 entries; one thread; a new search with an empty table and cache for every position, timed and untimed. **Every switch off** is `--heuristics off`, the branch's default. **All eight on** sets the eight pruning devices' switches with `--switches` on the same build; the last commit, which turns them on by default, is kept out of the branch and was not built for this.
+- **Net:** test net 1 (`--net test:1`): spec §8.5 names a test net, whose every weight is non-zero.
+- **Positions:** every 50th turn start of each of Phase 0's board-count buckets over the t0database record games as the tool reads them (761 files, 733 replayed to their end, 23,308 distinct turn starts): 467 positions, 399 under 50 boards, 64 of 50 to 99, 4 of 100 to 199 and none of 200 or more.
+- **Workloads,** the first two alternatives of ruling 1 of `G1c-evalshare.md`: **(a)** depth 1 with no node limit, three passes a run; **(b)** depth 2 with a limit of 100,000 nodes a search, one pass a run, the positions the limit stops counted apart and left out of the figures. A run of (b) with three passes takes about three and a half hours here, so its three passes were made as three runs.
+- **What a figure is.** The share is evaluation time over timed search time, each summed over a bucket's positions in one pass; evaluation time is the sum of the evaluator's four phase timers. Each pass also searches every position untimed: the clock's cost is (timed - untimed) / untimed, and the share less the clock is (evaluation time - (timed - untimed)) / untimed. A run's figure is the median of its passes.
+- **Runs:** three of each workload in each configuration, the two configurations by turns, one run at a time: 09:57 to 13:50 for (a), 13:50 on 23 December to 00:54 on 24 December, with waits for mains power from 15:02 to 16:22 and from 17:28 to 20:14, for (b).
+- **Commands,** each with `--json FILE`:
+
+  ```
+  build/engine/fractal-evalshare --records build/t0db --depth 1 --stride 50 --passes 3 --net test:1 --heuristics off
+  build/engine/fractal-evalshare --records build/t0db --depth 1 --stride 50 --passes 3 --net test:1 --switches history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning
+  build/engine/fractal-evalshare --records build/t0db --depth 2 --nodes 100000 --stride 50 --passes 1 --net test:1 --heuristics off
+  build/engine/fractal-evalshare --records build/t0db --depth 2 --nodes 100000 --stride 50 --passes 1 --net test:1 --switches history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning
+  ```
+
+### The runs
+
+The checksum is over the value, bound, proof, nodes, evaluations and stop of every position in order: it is the same in the three runs of a workload and configuration, so they searched the same trees and differ in seconds alone.
+
+| Run | Workload | Configuration | Started | Run s | User s | Load average at its start and end | Power at its start and end | Positions | Cut short | Nodes | Checksum |
+| --- | --- | --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | --- |
+| a-off-1 | (a) | every switch off | 23 Dec 09:57 | 2,392.3 | 2,151.8 | 4.60; 5.36 | mains; mains | 467 | 0 | 1,634,091 | 12122052033089213740 |
+| a-on-1 | (a) | all eight on | 23 Dec 10:39 | 2,300.1 | 2,060.2 | 4.51; 4.16 | mains; mains | 467 | 0 | 1,584,803 | 9122223112193047339 |
+| a-off-2 | (a) | every switch off | 23 Dec 11:17 | 2,306.7 | 2,112.7 | 4.16; 4.86 | mains; mains | 467 | 0 | 1,634,091 | 12122052033089213740 |
+| a-on-2 | (a) | all eight on | 23 Dec 11:56 | 2,240.3 | 2,054.1 | 4.71; 4.84 | mains; mains | 467 | 0 | 1,584,803 | 9122223112193047339 |
+| a-off-3 | (a) | every switch off | 23 Dec 12:33 | 2,322.1 | 2,108.0 | 4.84; 4.03 | mains; mains | 467 | 0 | 1,634,091 | 12122052033089213740 |
+| a-on-3 | (a) | all eight on | 23 Dec 13:12 | 2,244.8 | 2,051.4 | 4.03; 4.49 | mains; mains | 467 | 0 | 1,584,803 | 9122223112193047339 |
+| b-off-1 | (b) | every switch off | 23 Dec 13:50 | 4,332.3 | 3,917.9 | 4.49; 4.37 | mains; battery | 400 | 67 | 3,745,964 | 2633517537583147527 |
+| b-on-1 | (b) | all eight on | 23 Dec 16:22 | 3,931.1 | 3,469.4 | 5.15; 5.60 | mains; battery | 422 | 45 | 3,968,989 | 11024727910455399297 |
+| b-off-2 | (b) | every switch off | 23 Dec 20:14 | 4,366.8 | 3,898.7 | 13.69; 5.29 | mains; mains | 400 | 67 | 3,745,964 | 2633517537583147527 |
+| b-on-2 | (b) | all eight on | 23 Dec 21:27 | 4,074.0 | 3,469.2 | 5.35; 8.91 | mains; mains | 422 | 45 | 3,968,989 | 11024727910455399297 |
+| b-off-3 | (b) | every switch off | 23 Dec 22:35 | 4,504.4 | 3,874.9 | 8.52; 5.48 | mains; mains | 400 | 67 | 3,745,964 | 2633517537583147527 |
+| b-on-3 | (b) | all eight on | 23 Dec 23:50 | 3,858.7 | 3,455.8 | 5.53; 6.58 | mains; mains | 422 | 45 | 3,968,989 | 11024727910455399297 |
+
+### (a) Depth 1, no node limit, three passes a run, every switch off
+
+| Boards | Positions | Cut short | Nodes | Evaluations a node | Share, run 1 | Run 2 | Run 3 | Lowest and highest pass of all | Clock's cost, each run | Share less the clock, each run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| <50 | 399 | 0 | 1,041,406 | 1.000 | 65.2% | 65.3% | 65.4% | 64.9% to 66.1% | 0.2%; 0.2%; 0.1% | 65.7%; 65.1%; 65.3% |
+| 50-99 | 64 | 0 | 538,277 | 1.000 | 61.8% | 61.7% | 62.1% | 61.5% to 63.0% | -1.6%; -0.8%; 0.6% | 62.3%; 61.8%; 62.0% |
+| 100-199 | 4 | 0 | 54,408 | 1.000 | 75.2% | 74.9% | 74.7% | 74.1% to 75.5% | -0.8%; -0.1%; -1.5% | 75.1%; 75.4%; 75.0% |
+| 200+ | 0 | 0 | | | | | | | | |
+| all | 467 | 0 | 1,634,091 | 1.000 | 64.5% | 64.6% | 64.8% | 64.4% to 65.5% | -0.5%; -0.2%; 0.3% | 64.8%; 64.6%; 64.7% |
+
+### (a) Depth 1, no node limit, three passes a run, all eight on
+
+| Boards | Positions | Cut short | Nodes | Evaluations a node | Share, run 1 | Run 2 | Run 3 | Lowest and highest pass of all | Clock's cost, each run | Share less the clock, each run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| <50 | 399 | 0 | 996,615 | 1.000 | 65.0% | 65.0% | 65.1% | 64.9% to 65.1% | -2.2%; -0.5%; 0.2% | 65.7%; 65.2%; 64.9% |
+| 50-99 | 64 | 0 | 534,567 | 1.000 | 60.5% | 60.5% | 60.7% | 60.4% to 60.8% | 0.2%; -0.1%; -0.7% | 60.4%; 60.4%; 60.9% |
+| 100-199 | 4 | 0 | 53,621 | 1.000 | 76.0% | 75.5% | 75.8% | 75.2% to 76.1% | -1.3%; 1.2%; -0.6% | 76.3%; 75.6%; 75.4% |
+| 200+ | 0 | 0 | | | | | | | | |
+| all | 467 | 0 | 1,584,803 | 1.000 | 64.0% | 64.0% | 64.1% | 63.9% to 64.1% | -1.4%; -0.2%; -0.1% | 64.5%; 64.1%; 64.0% |
+
+### (b) Depth 2, 100,000 nodes a search, one pass a run, every switch off
+
+| Boards | Positions | Cut short | Nodes | Evaluations a node | Share, run 1 | Run 2 | Run 3 | Lowest and highest pass of all | Clock's cost, each run | Share less the clock, each run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| <50 | 361 | 38 | 3,437,236 | 0.932 | 70.5% | 70.0% | 69.4% | 69.4% to 70.5% | -4.5%; 1.9%; -4.0% | 71.9%; 69.4%; 70.7% |
+| 50-99 | 39 | 25 | 308,728 | 0.948 | 65.3% | 62.8% | 63.1% | 62.8% to 65.3% | 0.0%; 3.5%; 1.8% | 65.3%; 61.5%; 62.4% |
+| 100-199 | 0 | 4 | | | | | | | | |
+| 200+ | 0 | 0 | | | | | | | | |
+| all | 400 | 67 | 3,745,964 | 0.933 | 70.1% | 69.4% | 69.0% | 69.0% to 70.1% | -4.2%; 2.0%; -3.6% | 71.4%; 68.8%; 70.1% |
+
+### (b) Depth 2, 100,000 nodes a search, one pass a run, all eight on
+
+| Boards | Positions | Cut short | Nodes | Evaluations a node | Share, run 1 | Run 2 | Run 3 | Lowest and highest pass of all | Clock's cost, each run | Share less the clock, each run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| <50 | 371 | 28 | 3,240,822 | 0.944 | 73.1% | 72.9% | 73.5% | 72.9% to 73.5% | 1.2%; -0.9%; -0.7% | 72.7%; 73.2%; 73.7% |
+| 50-99 | 49 | 15 | 650,687 | 0.953 | 59.7% | 60.4% | 60.0% | 59.7% to 60.4% | 2.3%; 0.4%; 2.8% | 58.8%; 60.2%; 58.9% |
+| 100-199 | 2 | 2 | 77,480 | 0.888 | 55.5% | 60.0% | 54.5% | 54.5% to 60.0% | 0.7%; 8.8%; -1.3% | 55.2%; 56.5%; 55.1% |
+| 200+ | 0 | 0 | | | | | | | | |
+| all | 422 | 45 | 3,968,989 | 0.945 | 69.8% | 69.8% | 70.1% | 69.8% to 70.1% | 1.4%; -0.5%; 0.1% | 69.4%; 70.0%; 70.0% |
+
+### What the readings show
+
+Over all the positions a workload finishes; a run's figure is the median of its passes.
+
+| Workload | Configuration | Positions | Run 1 | Run 2 | Run 3 | Lowest and highest pass |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| (a) depth 1, no limit | every switch off | 467 | 64.5% | 64.6% | 64.8% | 64.4% to 65.5% |
+| (a) depth 1, no limit | all eight on | 467 | 64.0% | 64.0% | 64.1% | 63.9% to 64.1% |
+| (b) depth 2, 100,000 nodes | every switch off | 400 of 467 | 70.1% | 69.4% | 69.0% | 69.0% to 70.1% |
+| (b) depth 2, 100,000 nodes | all eight on | 422 of 467 | 69.8% | 69.8% | 70.1% | 69.8% to 70.1% |
+
+- **Every figure is above one half:** in each bucket, run and pass, from 54.5% (the two positions of 100 to 199 boards that (b) finishes with all eight on, one run) to 76.1% (the four positions of that bucket in (a), all eight on, one pass). That is this machine's reading on the NEON path with a test net, beside other programs. It is not NN12's verdict, and no verdict is drawn from it.
+- **The two configurations read within a point of each other.** In (a), all eight on reads about half a point below every switch off, in every run and pass (63.9% to 64.1% against 64.4% to 65.5%); the trees differ (1,584,803 nodes against 1,634,091). In (b) the two overlap (69.8% to 70.1% against 69.0% to 70.1%), and they are not over the same positions: the limit stops 67 positions with every switch off and 45 with all eight on.
+- **The two workloads differ by more than their spread.** (b) reads 4.8 points above (a) with every switch off and 5.8 points above with all eight on (median runs), where the runs of one workload and configuration are within 1.1 points of each other and its passes within 1.1. Ruling 1 of `G1c-evalshare.md` asks which is of record.
+- **By bucket,** (a) reads 65.0% to 65.4% under 50 boards, 60.5% to 62.1% from 50 to 99 and 74.7% to 76.0% on the four positions from 100 to 199. (b) reads 69.4% to 73.5% under 50 boards and 59.7% to 65.3% from 50 to 99, and it finishes none of the four from 100 to 199 with every switch off and two of them with all eight on.
+- **The counts are the same in every run of a configuration** (one checksum each), so the spread is the machine's alone.
+- **The clock's measured cost is noise around zero:** -1.4% to +0.3% over all positions in (a) and -4.2% to +2.0% in (b), negative where the untimed searches ran slower than the timed. The five clock reads an evaluation, by the read's measured time (20.2 to 64.3 ns across the runs), come to 0.05% to 0.22% of a pass's search time.
+- **For scale only,** on a loaded machine: a pass's timed searches took 370 to 394 s in (a) and 497 to 587 s in (b), 149 to 157 microseconds an evaluation in (a) and 100 to 109 in (b).
+
+### What else ran
+
+The five busiest programs at each run's start, by `ps`, in percent of one core, by kind: the window server at 42 to 54% in every run; a game client at 24 to 38% in every run; a game shop's helper at 18 to 26% in ten runs; a browser's processes at 13 to 40% in every run; a JavaScript runtime at 26% and 28% in the first two; a shader compiler at 35% in `b-off-2`, the run that began at a load average of 13.7; and system services at 102% and 19% in `b-off-3` and at 73% in `b-on-3`. None is the session's but perhaps the runtime; the session ran nothing beside a run.
