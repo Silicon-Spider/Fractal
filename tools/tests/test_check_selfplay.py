@@ -27,12 +27,19 @@ spec.loader.exec_module(check_selfplay)
 
 # A stand-in for `fractal-selfplay --slice`. Given `--cap-boards 60` it is the short run: its cap
 # line says 60 boards and its slice checksum is 24; otherwise it is the slice, checksum 42. Its mode
-# is STAND_IN, or STAND_IN_SHORT for the short run when that is set. "honest" answers as the tool
-# does; "silent" prints nothing; "two" prints two slice lines; "undecided" prints its lines and
-# exits 1 (a game undecided); "crash" exits 2; "seed" prints another seed; "noslice" prints a header
-# and no slice line; "noargs" exits 2 unless given --slice, --no-recheck and --records; "moved"
-# prints the checksum one more (43, or 25 for the short run); "ignorecap" answers as the slice even
-# when given the cap; "hang" sleeps 10 s before answering honestly.
+# is STAND_IN, or STAND_IN_SHORT for the short run when that is set: words joined by "+", some with
+# an argument after ":". "honest" answers as the tool does: 30 verdicts, 10 at the cap, exit 0.
+# "undecided" (or "undecided:325,600") ends those games undecided (game 600 by default), prints the
+# tool's closing lines for them and exits 1; "fault" (or "fault:25") gives those games a fault, the
+# same way; "faultline" prints a `fault: game` line that the nm16 line does not count. "silent"
+# prints nothing; "two" prints two slice lines; "crash" exits 2; "seed" prints another seed;
+# "noslice" prints a header and no slice line; "noargs" exits 2 unless given --slice, --no-recheck
+# and --records; "moved" prints the checksum one more (43, or 25 for the short run); "ignorecap"
+# answers as the slice even when given the cap; "hang" sleeps 10 s before answering. The rest make
+# a run whose closing lines do not agree: "exit:N" exits N whatever the games did; "words:met",
+# "words:notmet" or "words:TEXT" end the nm16 line so; "nonm16" and "twonm16" print it never or
+# twice; "count:N", "verdicts:N" and "played:N" put N in the line's counts; "unordered" prints the
+# undecided games last first.
 STAND_IN = """\
 import os, sys, time
 args = sys.argv[1:]
@@ -40,22 +47,30 @@ short = "--cap-boards" in args and args[args.index("--cap-boards") + 1:][:1] == 
 mode = os.environ.get("STAND_IN", "honest")
 if short and os.environ.get("STAND_IN_SHORT"):
     mode = os.environ["STAND_IN_SHORT"]
-if mode == "ignorecap":
+tokens = dict((t.split(":", 1) + [""])[:2] for t in mode.split("+"))
+def games(name, default):
+    if name not in tokens:
+        return []
+    return [int(g) for g in (tokens[name] or default).split(",")]
+if "ignorecap" in tokens:
     short = False
-if mode == "hang":
+if "hang" in tokens:
     time.sleep(10)
-if mode == "noargs" and not ("--slice" in args and "--no-recheck" in args and "--records" in args):
+if "noargs" in tokens and not ("--slice" in args and "--no-recheck" in args and "--records" in args):
     sys.exit(2)
-if mode == "crash":
+if "crash" in tokens:
     print("fractal-selfplay: error", file=sys.stderr)
     sys.exit(2)
-checksum = (24 if short else 42) + (1 if mode == "moved" else 0)
-if mode != "silent":
+undecided = games("undecided", "600")
+faults = games("fault", "25")
+checksum = (24 if short else 42) + (1 if "moved" in tokens else 0)
+status = 1 if undecided or faults or "faultline" in tokens else 0
+if "silent" not in tokens:
     print("fractal-selfplay: NM16's self-play games (tools/bench/selfplay.hpp)")
     print("commit           abc")
     print("machine          a laptop (not in any checksum)")
     print("net              bootstrap (spec 8.1)")
-    print("seed             " + ("7" if mode == "seed" else "20261205"))
+    print("seed             " + ("7" if "seed" in tokens else "20261205"))
     print("cap              200 turns or " + ("60" if short else "400") + " boards")
     print("nodes            300 a turn")
     print("openings         k in 1..8")
@@ -63,16 +78,37 @@ if mode != "silent":
     print("budgets          generator 100000")
     print("engine           Threads 1, Hash 64 MiB")
     print("verdicts         cross-checked")
+    print("undecided ends   not rechecked (--no-recheck)")
     print("game   0 | set-up Standard | ... | cap boards")
     print("data game=0 record=game 0 nodes 300")
     print("checksum 99 over 40 games (0 to 975)")
-    if mode != "noslice":
+    if "noslice" not in tokens:
         print("slice checksum %d over 40 games (every 25th)" % checksum)
-    if mode == "two":
+    if "two" in tokens:
         print("slice checksum 43 over 40 games (every 25th)")
-if mode == "undecided":
-    sys.exit(1)
-sys.exit(0)
+    print("seconds          1.000 (for scale only)")
+    count = int(tokens["count"]) if "count" in tokens else len(undecided)
+    verdicts = int(tokens["verdicts"]) if "verdicts" in tokens else 30 - count - len(faults)
+    played = int(tokens["played"]) if "played" in tokens else 40
+    words = "NOT MET" if status else "every game played ended in a verdict or at the cap"
+    if "words" in tokens:
+        words = {"met": "every game played ended in a verdict or at the cap", "notmet": "NOT MET"}.get(tokens["words"], tokens["words"])
+    line = "nm16: %d of 1000 games: %d verdicts, 10 at the cap, %d undecided, %d faults: %s" % (
+        played, verdicts, count, len(faults), words)
+    if "nonm16" not in tokens:
+        print(line)
+    if "twonm16" in tokens:
+        print(line)
+    for g in faults:
+        print("fault: game %d: T 5: the engine's turn (a turn) is illegal: no such move" % g)
+    if "faultline" in tokens:
+        print("fault: game 50: a fault beside another end")
+    for g in (undecided[::-1] if "unordered" in tokens else undecided):
+        print("undecided: game %d (game %d nodes 333 | source set-up Small)" % (g, g))
+    print("complete 40 games")
+if "exit" in tokens:
+    status = int(tokens["exit"])
+sys.exit(status)
 """
 
 SETTINGS = {
@@ -87,6 +123,11 @@ SETTINGS = {
     "verdicts": "cross-checked",
 }
 SHORT_SETTINGS = dict(SETTINGS, cap="200 turns or 60 boards")
+# How the stand-in's forty games end: honestly, and with game 600 undecided ("undecided").
+ENDS = check_selfplay.Ends(30, 10, ())
+ENDS_600 = check_selfplay.Ends(29, 10, (600,))
+ENDS_325_600 = check_selfplay.Ends(28, 10, (325, 600))
+MET_LINE = "nm16: 40 of 1000 games: 30 verdicts, 10 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap\n"
 
 
 class Base(unittest.TestCase):
@@ -106,10 +147,11 @@ class Base(unittest.TestCase):
         values = {"STAND_IN": name, "STAND_IN_SHORT": short or ""}
         return mock.patch.dict(os.environ, values)
 
-    def recorded(self, slice_sum=42, short_sum=24, beside=None):
-        """Both pins as an honest recording writes them, or with the numbers given."""
-        check_selfplay.write_pin(self.pin, slice_sum, SETTINGS)
-        check_selfplay.write_short_pin(self.short_pin, short_sum, SHORT_SETTINGS, slice_sum if beside is None else beside)
+    def recorded(self, slice_sum=42, short_sum=24, beside=None, ends=ENDS, short_ends=ENDS):
+        """Both pins as an honest recording writes them, or with the numbers and the ends given."""
+        check_selfplay.write_pin(self.pin, slice_sum, SETTINGS, ends)
+        check_selfplay.write_short_pin(self.short_pin, short_sum, SHORT_SETTINGS, short_ends,
+                                       slice_sum if beside is None else beside)
 
     def check(self, short=False, timeout=check_selfplay.TIMEOUT_SECONDS):
         return check_selfplay.check(self.command, "records", self.pin, self.short_pin, short=short, timeout=timeout)
@@ -132,25 +174,25 @@ class Base(unittest.TestCase):
 
 class PinTests(Base):
     def test_written_pin_reads_back_with_its_header(self):
-        check_selfplay.write_pin(self.pin, 1234567890123456789, SETTINGS)
-        self.assertEqual(check_selfplay.read_pin(self.pin), (1234567890123456789, SETTINGS))
+        check_selfplay.write_pin(self.pin, 1234567890123456789, SETTINGS, ENDS)
+        self.assertEqual(check_selfplay.read_pin(self.pin), (1234567890123456789, SETTINGS, ENDS))
         self.assertTrue(self.pin.read_text(encoding="utf-8").startswith("# The checksum of NM16's self-play slice"))
 
     def test_pin_with_two_slice_lines_is_an_error(self):
-        check_selfplay.write_pin(self.pin, 1, SETTINGS)
+        check_selfplay.write_pin(self.pin, 1, SETTINGS, ENDS)
         self.pin.write_text(self.pin.read_text(encoding="utf-8") + "slice 2\n", encoding="utf-8")
         with self.assertRaises(check_selfplay.SelfplayError):
             check_selfplay.read_pin(self.pin)
 
     def test_pin_missing_a_setting_is_an_error(self):
-        check_selfplay.write_pin(self.pin, 1, SETTINGS)
+        check_selfplay.write_pin(self.pin, 1, SETTINGS, ENDS)
         text = "".join(l for l in self.pin.read_text(encoding="utf-8").splitlines(True) if not l.startswith("setting seed"))
         self.pin.write_text(text, encoding="utf-8")
         with self.assertRaises(check_selfplay.SelfplayError):
             check_selfplay.read_pin(self.pin)
 
     def test_pin_with_a_stray_line_is_an_error(self):
-        check_selfplay.write_pin(self.pin, 1, SETTINGS)
+        check_selfplay.write_pin(self.pin, 1, SETTINGS, ENDS)
         self.pin.write_text(self.pin.read_text(encoding="utf-8") + "waive everything\n", encoding="utf-8")
         with self.assertRaises(check_selfplay.SelfplayError):
             check_selfplay.read_pin(self.pin)
@@ -159,7 +201,7 @@ class PinTests(Base):
         # Twice with the same text and twice with another: neither is a pin (the first would hide
         # nothing, the second would let a reader take either value).
         for value in (SETTINGS["seed"], "7"):
-            check_selfplay.write_pin(self.pin, 1, SETTINGS)
+            check_selfplay.write_pin(self.pin, 1, SETTINGS, ENDS)
             self.pin.write_text(self.pin.read_text(encoding="utf-8") + f"setting seed {value}\n", encoding="utf-8")
             with self.assertRaisesRegex(check_selfplay.SelfplayError, "seed is given twice"):
                 check_selfplay.read_pin(self.pin)
@@ -171,11 +213,11 @@ class PinTests(Base):
 
 class ShortPinTests(Base):
     def test_short_pin_reads_back_with_its_header_and_beside_line(self):
-        check_selfplay.write_short_pin(self.short_pin, 24, SHORT_SETTINGS, 42)
-        self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (24, SHORT_SETTINGS, 42))
+        check_selfplay.write_short_pin(self.short_pin, 24, SHORT_SETTINGS, ENDS, 42)
+        self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (24, SHORT_SETTINGS, ENDS, 42))
         text = self.short_pin.read_text(encoding="utf-8")
         self.assertTrue(text.startswith("# The checksum of the short run"))
-        self.assertTrue(text.endswith("slice 24\nbeside 42\n"))
+        self.assertTrue(text.endswith("slice 24\nends 30 verdicts, 10 at the cap, 0 undecided\nbeside 42\n"))
 
     def test_short_pin_header_says_what_it_is_and_is_not(self):
         header = " ".join(check_selfplay.SHORT_PIN_HEADER.replace("#", " ").split())
@@ -185,18 +227,18 @@ class ShortPinTests(Base):
             self.assertIn(words, header)
 
     def test_short_pin_without_a_beside_line_is_an_error(self):
-        check_selfplay.write_pin(self.short_pin, 24, SHORT_SETTINGS)
+        check_selfplay.write_pin(self.short_pin, 24, SHORT_SETTINGS, ENDS)
         with self.assertRaisesRegex(check_selfplay.SelfplayError, "0 beside lines"):
             check_selfplay.read_short_pin(self.short_pin)
 
     def test_short_pin_with_two_beside_lines_is_an_error(self):
-        check_selfplay.write_short_pin(self.short_pin, 24, SHORT_SETTINGS, 42)
+        check_selfplay.write_short_pin(self.short_pin, 24, SHORT_SETTINGS, ENDS, 42)
         self.short_pin.write_text(self.short_pin.read_text(encoding="utf-8") + "beside 43\n", encoding="utf-8")
         with self.assertRaisesRegex(check_selfplay.SelfplayError, "2 beside lines"):
             check_selfplay.read_short_pin(self.short_pin)
 
     def test_slice_pin_with_a_beside_line_is_an_error(self):
-        check_selfplay.write_pin(self.pin, 42, SETTINGS)
+        check_selfplay.write_pin(self.pin, 42, SETTINGS, ENDS)
         self.pin.write_text(self.pin.read_text(encoding="utf-8") + "beside 42\n", encoding="utf-8")
         with self.assertRaisesRegex(check_selfplay.SelfplayError, "not a line of the pin"):
             check_selfplay.read_pin(self.pin)
@@ -230,6 +272,7 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(check_selfplay.settings_of(text), SETTINGS)
 
     def test_the_short_runs_arguments_are_the_slices_with_one_cap(self):
+        self.assertEqual((check_selfplay.SLICE_GAMES, check_selfplay.SLICE_STEP), (40, 25))
         self.assertEqual(check_selfplay.SHORT_CAP_BOARDS, 60)
         self.assertEqual(check_selfplay.SHORT_ARGUMENTS, check_selfplay.ARGUMENTS + ["--cap-boards", "60"])
         self.assertEqual(check_selfplay.TIMEOUT_SECONDS, 5400)
@@ -263,12 +306,15 @@ class CheckTests(Base):
         self.assertEqual(status, 1)
         self.assertIn("setting seed", message)
 
-    def test_undecided_slice_fails_even_with_the_pinned_checksum(self):
+    def test_an_undecided_end_the_pin_does_not_name_fails_even_with_the_pinned_checksum(self):
         self.recorded()
         with self.mode("undecided"):
             status, message = self.check()
         self.assertEqual(status, 1)
-        self.assertIn("a game of the slice ended undecided or had a fault", message)
+        self.assertIn("the slice against selfplay-slice.txt: game 600 ended undecided, and the pin does not name it", message)
+        self.assertIn("its games ended 29 verdicts, 10 at the cap, 1 undecided, and the pin holds 30 verdicts, 10 at the "
+                      "cap, 0 undecided", message)
+        self.assertNotIn("as pinned", message)
 
     def test_errors_of_the_run(self):
         self.recorded()
@@ -279,7 +325,7 @@ class CheckTests(Base):
 
     def test_the_slice_check_wants_the_short_pin(self):
         # The plain check holds the pair, so a missing short pin is an error, never a silent pass.
-        check_selfplay.write_pin(self.pin, 42, SETTINGS)
+        check_selfplay.write_pin(self.pin, 42, SETTINGS, ENDS)
         with self.mode("honest"), self.assertRaisesRegex(check_selfplay.SelfplayError, "selfplay-slice-short.txt"):
             self.check()
 
@@ -305,8 +351,8 @@ class ShortCheckTests(Base):
 
     def test_the_short_run_is_held_to_the_short_pin_not_the_slices(self):
         # The slice's pin holds the short run's own number and settings; the short pin another number.
-        check_selfplay.write_pin(self.pin, 24, SHORT_SETTINGS)
-        check_selfplay.write_short_pin(self.short_pin, 23, SHORT_SETTINGS, 24)
+        check_selfplay.write_pin(self.pin, 24, SHORT_SETTINGS, ENDS)
+        check_selfplay.write_short_pin(self.short_pin, 23, SHORT_SETTINGS, ENDS, 24)
         with self.mode("honest"):
             status, message = self.check(short=True)
         self.assertEqual(status, 1)
@@ -319,12 +365,13 @@ class ShortCheckTests(Base):
         self.assertEqual(status, 1)
         self.assertIn("the slice checksum is 24, the pin 23", message)
 
-    def test_undecided_short_run_fails(self):
+    def test_an_undecided_end_the_short_pin_does_not_name_fails(self):
         self.recorded()
         with self.mode("honest", short="undecided"):
             status, message = self.check(short=True)
         self.assertEqual(status, 1)
-        self.assertIn("a game of the short run ended undecided or had a fault", message)
+        self.assertIn("the short run against selfplay-slice-short.txt: game 600 ended undecided, and the pin does not "
+                      "name it", message)
 
     def test_errors_of_the_short_run_name_it_and_its_pin(self):
         self.recorded()
@@ -335,7 +382,7 @@ class ShortCheckTests(Base):
                     self.check(short=True)
 
     def test_the_short_check_wants_the_slices_pin(self):
-        check_selfplay.write_short_pin(self.short_pin, 24, SHORT_SETTINGS, 42)
+        check_selfplay.write_short_pin(self.short_pin, 24, SHORT_SETTINGS, ENDS, 42)
         with self.mode("honest"), self.assertRaisesRegex(check_selfplay.SelfplayError, "selfplay-slice.txt"):
             self.check(short=True)
 
@@ -355,8 +402,8 @@ class PairTests(Base):
     def test_a_run_at_one_cap_fails_against_the_other_pin_on_its_cap_line(self):
         # Each pin holds the other run's cap and otherwise its own run's number and settings: the
         # only problem is the cap line.
-        check_selfplay.write_pin(self.pin, 42, SHORT_SETTINGS)
-        check_selfplay.write_short_pin(self.short_pin, 24, SETTINGS, 42)
+        check_selfplay.write_pin(self.pin, 42, SHORT_SETTINGS, ENDS)
+        check_selfplay.write_short_pin(self.short_pin, 24, SETTINGS, ENDS, 42)
         for short, run in ((False, "the slice"), (True, "the short run")):
             with self.subTest(short=short), self.mode("honest"):
                 status, message = self.check(short=short)
@@ -410,13 +457,13 @@ class RecordTests(Base):
         with self.mode("honest"):
             status, message = self.record()
         self.assertEqual(status, 0, message)
-        self.assertEqual(check_selfplay.read_pin(self.pin), (42, SETTINGS))
+        self.assertEqual(check_selfplay.read_pin(self.pin), (42, SETTINGS, ENDS))
 
     def test_record_writes_both_pins_the_short_one_beside_the_slice(self):
         with self.mode("honest"):
             status, message = self.record()
         self.assertEqual(status, 0, message)
-        self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (24, SHORT_SETTINGS, 42))
+        self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (24, SHORT_SETTINGS, ENDS, 42))
         self.assertIn("recorded the short run's slice checksum 24", message)
         with self.mode("honest"):
             self.assertEqual(self.check()[0], 0)
@@ -429,28 +476,30 @@ class RecordTests(Base):
             status, message = self.record()
         self.assertEqual(status, 0, message)
         self.assertEqual(check_selfplay.read_pin(self.pin)[0], 43)
-        self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (25, SHORT_SETTINGS, 43))
+        self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (25, SHORT_SETTINGS, ENDS, 43))
 
-    def test_undecided_slice_is_not_recorded(self):
-        with self.mode("undecided"):
+    def test_a_slice_with_a_fault_is_not_recorded(self):
+        with self.mode("fault"):
             status, message = self.record()
         self.assertEqual(status, 1)
         self.assertFalse(self.pin.exists())
         self.assertFalse(self.short_pin.exists())
-        self.assertIn("not recorded", message)
+        self.assertIn("not recorded: a game of the slice had a fault, and a fault is never recorded", message)
+        self.assertIn("fault: game 25", message)
 
-    def test_an_undecided_short_run_writes_neither_pin(self):
-        with self.mode("honest", short="undecided"):
+    def test_a_short_run_with_a_fault_writes_neither_pin(self):
+        with self.mode("honest", short="fault"):
             status, message = self.record()
         self.assertEqual(status, 1)
         self.assertFalse(self.pin.exists())
         self.assertFalse(self.short_pin.exists())
-        self.assertIn("a game of the short run ended undecided", message)
+        self.assertIn("not recorded: a game of the short run had a fault", message)
 
     def test_neither_pin_changes_when_a_run_fails(self):
         # Pins already recorded stay as they were, byte for byte, whichever run fails and however.
-        cases = [(m, None) for m in ("undecided", "crash", "silent", "noslice", "two")] + \
-                [("honest", m) for m in ("undecided", "crash", "silent", "noslice", "two")]
+        modes = ("fault", "undecided+fault", "faultline", "crash", "silent", "noslice", "two", "nonm16", "undecided+exit:0",
+                 "exit:1", "undecided+count:0", "undecided:601")
+        cases = [(m, None) for m in modes] + [("honest", m) for m in modes] + [("honest", "undecided")]
         for slice_mode, short_mode in cases:
             with self.subTest(slice=slice_mode, short=short_mode):
                 self.recorded(slice_sum=7, short_sum=8)
@@ -519,6 +568,439 @@ class RecordTests(Base):
             self.assertEqual(self.main("--record")[0], 0)
         self.assertEqual([c[2].get("short") for c in calls], [False, True, None])
         self.assertTrue(all(c[0] == self.pin and c[1] == self.short_pin for c in calls))
+
+
+class PinEndsTests(Base):
+    """The pins' `ends` line and `undecided G` lines (Fergus's ruling of 24 December 2026)."""
+
+    def test_a_pin_names_each_undecided_game_and_reads_back(self):
+        check_selfplay.write_pin(self.pin, 42, SETTINGS, ENDS_325_600)
+        text = self.pin.read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("slice 42\nends 28 verdicts, 10 at the cap, 2 undecided\nundecided 325\nundecided 600\n"))
+        self.assertEqual(check_selfplay.read_pin(self.pin), (42, SETTINGS, ENDS_325_600))
+
+    def test_a_short_pin_names_its_undecided_games_before_its_beside_line(self):
+        check_selfplay.write_short_pin(self.short_pin, 24, SHORT_SETTINGS, ENDS_600, 42)
+        text = self.short_pin.read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("slice 24\nends 29 verdicts, 10 at the cap, 1 undecided\nundecided 600\nbeside 42\n"))
+        self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (24, SHORT_SETTINGS, ENDS_600, 42))
+
+    def test_a_pin_with_no_undecided_game_has_its_ends_line_and_no_more(self):
+        check_selfplay.write_pin(self.pin, 42, SETTINGS, ENDS)
+        lines = [l for l in self.pin.read_text(encoding="utf-8").splitlines() if not l.startswith(("#", "setting "))]
+        self.assertEqual(lines, ["slice 42", "ends 30 verdicts, 10 at the cap, 0 undecided"])
+
+    def edited(self, path, ends, change):
+        """The pin as written with `ends`, then its lines changed by `change` (a list of lines in, one out)."""
+        if path == self.pin:
+            check_selfplay.write_pin(path, 42, SETTINGS, ends)
+        else:
+            check_selfplay.write_short_pin(path, 24, SHORT_SETTINGS, ends, 42)
+        path.write_text("".join(l + "\n" for l in change(path.read_text(encoding="utf-8").splitlines())), encoding="utf-8")
+
+    def test_a_pin_of_the_form_before_the_ends_is_an_error_in_both_checks(self):
+        # A pin recorded before 24 December 2026 has no `ends` line: it is recorded again, never read as clean.
+        for path, read in ((self.pin, check_selfplay.read_pin), (self.short_pin, check_selfplay.read_short_pin)):
+            with self.subTest(path=path.name):
+                self.edited(path, ENDS, lambda lines: [l for l in lines if not l.startswith("ends ")])
+                with self.assertRaisesRegex(check_selfplay.SelfplayError, "0 ends lines, not 1 .*recorded again with --record"):
+                    read(path)
+        self.recorded()
+        self.edited(self.pin, ENDS, lambda lines: [l for l in lines if not l.startswith("ends ")])
+        for short in (False, True):
+            with self.subTest(short=short), self.mode("honest"):
+                with self.assertRaisesRegex(check_selfplay.SelfplayError, "0 ends lines"):
+                    self.check(short=short)
+
+    def test_a_pin_with_two_ends_lines_is_an_error(self):
+        self.edited(self.pin, ENDS, lambda lines: lines + ["ends 30 verdicts, 10 at the cap, 0 undecided"])
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "2 ends lines"):
+            check_selfplay.read_pin(self.pin)
+
+    def test_an_ends_line_must_count_forty_games(self):
+        for line in ("ends 30 verdicts, 9 at the cap, 0 undecided", "ends 30 verdicts, 10 at the cap, 1 undecided"):
+            with self.subTest(line=line):
+                self.edited(self.pin, ENDS, lambda lines, line=line: [line if l.startswith("ends ") else l for l in lines])
+                with self.assertRaisesRegex(check_selfplay.SelfplayError, "the ends line counts (39|41) games, not 40"):
+                    check_selfplay.read_pin(self.pin)
+
+    def test_an_ends_line_in_other_words_is_not_a_line_of_the_pin(self):
+        for line in ("ends 30 verdicts, 10 at the cap", "ends 30 verdicts, 10 at the cap, 0 undecided, 0 faults",
+                     "ends clean", "undecided 600 and others", "undecided: game 600"):
+            with self.subTest(line=line):
+                self.edited(self.pin, ENDS, lambda lines, line=line: lines + [line])
+                with self.assertRaisesRegex(check_selfplay.SelfplayError, "not a line of the pin"):
+                    check_selfplay.read_pin(self.pin)
+
+    def test_the_undecided_lines_must_be_as_many_as_the_ends_line_counts(self):
+        # One named where none is counted, and none named where one is counted.
+        self.edited(self.pin, ENDS, lambda lines: lines + ["undecided 600"])
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "1 undecided lines, where the ends line counts 0"):
+            check_selfplay.read_pin(self.pin)
+        self.edited(self.pin, ENDS_600, lambda lines: [l for l in lines if not l.startswith("undecided ")])
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "0 undecided lines, where the ends line counts 1"):
+            check_selfplay.read_pin(self.pin)
+
+    def test_the_undecided_games_ascend_each_once(self):
+        for games in ((600, 325), (600, 600)):
+            with self.subTest(games=games):
+                self.edited(self.pin, ENDS_325_600, lambda lines, games=games:
+                            [l for l in lines if not l.startswith("undecided ")] + [f"undecided {g}" for g in games])
+                with self.assertRaisesRegex(check_selfplay.SelfplayError, "not in ascending order, each once"):
+                    check_selfplay.read_pin(self.pin)
+
+    def test_an_undecided_game_is_one_of_the_slices(self):
+        for game in (601, 46, 1000, 1025):
+            with self.subTest(game=game):
+                self.edited(self.pin, ENDS_600, lambda lines, game=game:
+                            [f"undecided {game}" if l.startswith("undecided ") else l for l in lines])
+                with self.assertRaisesRegex(check_selfplay.SelfplayError, f"game {game} is not one of the slice's"):
+                    check_selfplay.read_pin(self.pin)
+        for game in (0, 25, 975):
+            with self.subTest(game=game):
+                check_selfplay.write_pin(self.pin, 42, SETTINGS, check_selfplay.Ends(29, 10, (game,)))
+                self.assertEqual(check_selfplay.read_pin(self.pin)[2].undecided, (game,))
+
+    def test_the_headers_say_what_an_undecided_line_means(self):
+        header = " ".join(check_selfplay.PIN_HEADER.replace("#", " ").split())
+        for words in ("each line `undecided G` names a game that ended undecided", "NM16's clause is NOT MET",
+                      "the check says so at every run", "this pin holds NE4, and the 1,000 games hold the clause",
+                      "Never edited by hand"):
+            self.assertIn(words, header)
+        short = " ".join(check_selfplay.SHORT_PIN_HEADER.replace("#", " ").split())
+        self.assertIn("each line `undecided G` names a game that ended undecided before 60 boards", short)
+
+    def test_named(self):
+        self.assertEqual(check_selfplay.named((600,)), "game 600")
+        self.assertEqual(check_selfplay.named((325, 600)), "games 325 and 600")
+        self.assertEqual(check_selfplay.named((25, 325, 600)), "games 25, 325 and 600")
+
+
+class OutcomeTests(unittest.TestCase):
+    """A run's closing lines read: the nm16 line, the undecided and fault lines, and the exit status."""
+
+    NOT_MET = "nm16: 40 of 1000 games: %d verdicts, %d at the cap, %d undecided, %d faults: NOT MET\n"
+
+    def test_a_run_with_every_game_decided(self):
+        self.assertEqual(check_selfplay.outcome_of(MET_LINE, 0), check_selfplay.Outcome(ENDS, ()))
+
+    def test_undecided_games_are_read_by_number(self):
+        text = self.NOT_MET % (29, 10, 1, 0) + "undecided: game 600 (game 600 nodes 333 | source set-up Small)\n"
+        self.assertEqual(check_selfplay.outcome_of(text, 1), check_selfplay.Outcome(ENDS_600, ()))
+        text = self.NOT_MET % (28, 10, 2, 0) + "undecided: game 325 (x)\nundecided: game 600 (y)\n"
+        self.assertEqual(check_selfplay.outcome_of(text, 1), check_selfplay.Outcome(ENDS_325_600, ()))
+
+    def test_the_headers_undecided_ends_line_is_not_a_game(self):
+        text = "undecided ends   not rechecked (--no-recheck)\nundecided ends   rechecked by the detector under 600 nodes\n" + MET_LINE
+        self.assertEqual(check_selfplay.outcome_of(text, 0).ends, ENDS)
+
+    def test_a_fault_is_read_with_its_line(self):
+        line = "fault: game 25: T 5: the engine's turn (a turn) is illegal: no such move"
+        outcome = check_selfplay.outcome_of(self.NOT_MET % (29, 10, 0, 1) + line + "\n", 1)
+        self.assertEqual(outcome.faults, (line,))
+        self.assertEqual(outcome.ends, check_selfplay.Ends(29, 10, ()))
+
+    def test_a_fault_counted_with_no_line_is_still_a_fault(self):
+        outcome = check_selfplay.outcome_of(self.NOT_MET % (29, 10, 0, 1), 1)
+        self.assertEqual(len(outcome.faults), 1)
+        self.assertIn("1 counted in the nm16 line", outcome.faults[0])
+
+    def test_a_fault_line_the_nm16_line_does_not_count_is_still_a_fault(self):
+        # The tool prints a `fault: game` line for a game that holds a fault text, whatever its end.
+        outcome = check_selfplay.outcome_of(self.NOT_MET % (30, 10, 0, 0) + "fault: game 50: beside another end\n", 1)
+        self.assertEqual(outcome.faults, ("fault: game 50: beside another end",))
+
+    def test_one_nm16_line_exactly(self):
+        for text, count in (("complete 40 games\n", 0), (MET_LINE + MET_LINE, 2)):
+            with self.subTest(count=count), self.assertRaisesRegex(check_selfplay.SelfplayError, f"{count} nm16 lines, not 1"):
+                check_selfplay.outcome_of(text, 0)
+
+    def test_the_nm16_line_counts_forty_games_played(self):
+        text = MET_LINE.replace("40 of 1000", "39 of 1000").replace("30 verdicts", "29 verdicts")
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "counts 39 games played, not 40"):
+            check_selfplay.outcome_of(text, 0)
+
+    def test_the_nm16_lines_ends_are_as_many_as_its_games(self):
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "counts 39 ends for 40 games"):
+            check_selfplay.outcome_of(MET_LINE.replace("30 verdicts", "29 verdicts"), 0)
+
+    def test_the_undecided_lines_are_as_many_as_the_nm16_line_counts(self):
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "0 `undecided: game` lines, where its nm16 line counts 1"):
+            check_selfplay.outcome_of(self.NOT_MET % (29, 10, 1, 0), 1)
+        text = self.NOT_MET % (29, 10, 1, 0) + "undecided: game 325 (x)\nundecided: game 600 (y)\n"
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "2 `undecided: game` lines, where its nm16 line counts 1"):
+            check_selfplay.outcome_of(text, 1)
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "1 `undecided: game` lines, where its nm16 line counts 0"):
+            check_selfplay.outcome_of(MET_LINE + "undecided: game 600 (y)\n", 0)
+
+    def test_the_last_words_agree_with_the_lines(self):
+        undecided = self.NOT_MET % (29, 10, 1, 0) + "undecided: game 600 (y)\n"
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "ends 'every game played ended in a verdict or at the cap'"):
+            check_selfplay.outcome_of(undecided.replace("NOT MET", check_selfplay.NM16_MET), 1)
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "ends 'NOT MET', and its lines count 0 undecided and 0 with"):
+            check_selfplay.outcome_of(MET_LINE.replace(check_selfplay.NM16_MET, "NOT MET"), 1)
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "neither"):
+            check_selfplay.outcome_of(MET_LINE.replace(check_selfplay.NM16_MET, "met"), 0)
+
+    def test_the_exit_status_agrees_with_the_lines(self):
+        undecided = self.NOT_MET % (29, 10, 1, 0) + "undecided: game 600 (y)\n"
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "the run exited 0, and its lines count 1 undecided"):
+            check_selfplay.outcome_of(undecided, 0)
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "the run exited 1, and its lines count 0 undecided and 0 with"):
+            check_selfplay.outcome_of(MET_LINE, 1)
+        fault = self.NOT_MET % (29, 10, 0, 1) + "fault: game 25: x\n"
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "the run exited 0, and its lines count 0 undecided and 1 with"):
+            check_selfplay.outcome_of(fault, 0)
+
+    def test_the_undecided_games_are_the_slices_in_order(self):
+        text = self.NOT_MET % (28, 10, 2, 0) + "undecided: game 600 (y)\nundecided: game 325 (x)\n"
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "not in ascending order"):
+            check_selfplay.outcome_of(text, 1)
+        text = self.NOT_MET % (29, 10, 1, 0) + "undecided: game 601 (y)\n"
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "game 601 is not one of the slice's"):
+            check_selfplay.outcome_of(text, 1)
+
+
+class CheckEndsTests(Base):
+    """A run held to the ends its pin names: an undecided game the pin names passes and says NM16 NOT MET."""
+
+    def test_a_named_undecided_game_passes_and_the_line_says_not_met(self):
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided", short="honest"):
+            status, message = self.check()
+        self.assertEqual(status, 0, message)
+        self.assertEqual(message, "check_selfplay: the slice checksum is 42, as pinned (selfplay-slice.txt); NM16 NOT MET: "
+                                  "game 600 of the slice ended undecided, as pinned")
+
+    def test_two_named_undecided_games_pass_and_both_are_in_the_line(self):
+        self.recorded(ends=ENDS_325_600)
+        with self.mode("undecided:325,600", short="honest"):
+            status, message = self.check()
+        self.assertEqual(status, 0, message)
+        self.assertTrue(message.endswith("; NM16 NOT MET: games 325 and 600 of the slice ended undecided, as pinned"), message)
+
+    def test_a_pin_that_names_no_game_says_nothing_of_nm16(self):
+        self.recorded()
+        with self.mode("honest"):
+            for short in (False, True):
+                status, message = self.check(short=short)
+                self.assertEqual(status, 0, message)
+                self.assertNotIn("NM16", message)
+
+    def test_a_named_game_that_ends_decided_fails(self):
+        self.recorded(ends=ENDS_600)
+        with self.mode("honest"):
+            status, message = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("the slice against selfplay-slice.txt: the pin names game 600 as undecided, and the run's did not end "
+                      "so", message)
+        self.assertIn("its games ended 30 verdicts, 10 at the cap, 0 undecided, and the pin holds 29 verdicts, 10 at the cap, "
+                      "1 undecided", message)
+
+    def test_another_undecided_game_than_the_named_one_fails_on_both(self):
+        # As many undecided as the pin counts, and another game: the counts agree and the games do not.
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided:325"):
+            status, message = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("game 325 ended undecided, and the pin does not name it", message)
+        self.assertIn("the pin names game 600 as undecided, and the run's did not end so", message)
+        self.assertNotIn("its games ended", message)
+
+    def test_one_undecided_game_more_or_fewer_than_named_fails(self):
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided:325,600"):
+            status, message = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("game 325 ended undecided, and the pin does not name it", message)
+        self.assertNotIn("the pin names game", message)
+        self.recorded(ends=ENDS_325_600)
+        with self.mode("undecided:600"):
+            status, message = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("the pin names game 325 as undecided, and the run's did not end so", message)
+        self.assertNotIn("does not name", message)
+        self.recorded(ends=check_selfplay.Ends(27, 10, (25, 325, 600)))
+        with self.mode("undecided:600"):
+            status, message = self.check()
+        self.assertIn("the pin names games 25 and 325 as undecided", message)
+        self.recorded()
+        with self.mode("undecided:325,600"):
+            status, message = self.check()
+        self.assertIn("games 325 and 600 ended undecided, and the pin does not name them", message)
+
+    def test_the_counts_are_held_beside_the_games(self):
+        # The pinned games, and a verdict where the pin holds a game at the cap.
+        self.recorded(ends=check_selfplay.Ends(28, 11, (600,)))
+        with self.mode("undecided"):
+            status, message = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("its games ended 29 verdicts, 10 at the cap, 1 undecided, and the pin holds 28 verdicts, 11 at the cap, "
+                      "1 undecided", message)
+        self.assertNotIn("does not name", message)
+
+    def test_a_fault_fails_whatever_the_pin_holds(self):
+        for ends, mode in ((ENDS, "fault"), (ENDS_600, "undecided+fault"), (ENDS, "faultline"), (ENDS_600, "fault")):
+            with self.subTest(mode=mode, ends=ends):
+                self.recorded(ends=ends)
+                with self.mode(mode):
+                    status, message = self.check()
+                self.assertEqual(status, 1)
+                self.assertIn("a game of the slice had a fault, and a fault never passes: fault: game", message)
+                self.assertNotIn("as pinned", message)
+
+    def test_a_fault_fails_with_every_other_line_as_pinned(self):
+        # The pin holds the faulted run's own counts, 29 verdicts and 10 at the cap, and 39 is not 40: no pin can.
+        self.recorded()
+        self.pin.write_text(self.pin.read_text(encoding="utf-8").replace("ends 30 verdicts", "ends 29 verdicts"), encoding="utf-8")
+        with self.mode("fault"), self.assertRaisesRegex(check_selfplay.SelfplayError, "counts 39 games, not 40"):
+            self.check()
+
+    def test_a_run_whose_closing_lines_do_not_agree_is_an_error_naming_the_run(self):
+        modes = ("undecided+exit:0", "exit:1", "nonm16", "twonm16", "undecided+count:0", "count:1", "played:39",
+                 "verdicts:5", "undecided+words:met", "words:notmet", "words:met in part", "undecided:601",
+                 "undecided:325,600+unordered", "fault+exit:0")
+        for pinned in (ENDS, ENDS_600):
+            self.recorded(ends=pinned, short_ends=pinned)
+            for mode in modes:
+                for short, name in ((False, "the slice"), (True, "the short run")):
+                    with self.subTest(mode=mode, short=short, pinned=pinned), self.mode(mode):
+                        with self.assertRaisesRegex(check_selfplay.SelfplayError, f"^{name} \\(held to "):
+                            self.check(short=short)
+
+    def test_the_short_check_says_not_met_for_a_game_the_slices_pin_names(self):
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided", short="honest"):
+            status, message = self.check(short=True)
+        self.assertEqual(status, 0, message)
+        self.assertEqual(message, "check_selfplay: the short run's slice checksum is 24, as pinned (selfplay-slice-short.txt, "
+                                  "beside the slice's 42 in selfplay-slice.txt); NM16 NOT MET: selfplay-slice.txt names game "
+                                  "600 of the slice as undecided")
+
+    def test_the_short_check_names_its_own_undecided_games_first(self):
+        self.recorded(ends=ENDS_325_600, short_ends=ENDS_600)
+        with self.mode("undecided:325,600", short="undecided"):
+            status, message = self.check(short=True)
+        self.assertEqual(status, 0, message)
+        self.assertTrue(message.endswith("; NM16 NOT MET: game 600 of the short run ended undecided, as pinned; "
+                                         "selfplay-slice.txt names games 325 and 600 of the slice as undecided"), message)
+
+    def test_the_short_run_is_held_to_the_short_pins_ends_not_the_slices(self):
+        # The slice's pin names game 600 and the short pin none: a short run that ends it undecided fails.
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided"):
+            status, message = self.check(short=True)
+        self.assertEqual(status, 1)
+        self.assertIn("the short run against selfplay-slice-short.txt: game 600 ended undecided, and the pin does not name "
+                      "it", message)
+        # And the other way round: the short pin names it, the slice's does not, and the slice ends it undecided.
+        self.recorded(short_ends=ENDS_600)
+        with self.mode("undecided"):
+            status, message = self.check()
+        self.assertEqual(status, 1)
+        self.assertIn("the slice against selfplay-slice.txt: game 600 ended undecided, and the pin does not name it", message)
+
+    def test_main_exits_0_and_prints_not_met_for_a_named_game(self):
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided", short="honest"):
+            status, out = self.main()
+            self.assertEqual(status, 0, out)
+            self.assertIn("NM16 NOT MET: game 600 of the slice ended undecided, as pinned", out)
+            status, out = self.main("--short")
+            self.assertEqual(status, 0, out)
+            self.assertIn("NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided", out)
+        with self.mode("undecided+fault", short="honest"):
+            status, out = self.main()
+        self.assertEqual(status, 1, out)
+        with self.mode("undecided+exit:0", short="honest"):
+            status, out = self.main()
+        self.assertEqual(status, 2, out)
+
+
+class RecordEndsTests(Base):
+    """The recording: an undecided game is recorded by number, a fault never."""
+
+    def test_an_undecided_game_of_the_slice_is_recorded_by_number(self):
+        with self.mode("undecided", short="honest"):
+            status, message = self.record()
+            self.assertEqual(status, 0, message)
+            self.assertEqual(check_selfplay.read_pin(self.pin), (42, SETTINGS, ENDS_600))
+            self.assertEqual(check_selfplay.read_short_pin(self.short_pin), (24, SHORT_SETTINGS, ENDS, 42))
+            self.assertEqual(message.splitlines()[-1], "check_selfplay: NM16 NOT MET: recorded as undecided, by number: game "
+                                                       "600 of the slice. The gate report says why each is recorded.")
+            self.assertEqual(self.check()[0], 0)
+            self.assertEqual(self.check(short=True)[0], 0)
+        with self.mode("honest"):
+            self.assertEqual(self.check()[0], 1)
+
+    def test_an_undecided_game_of_both_runs_is_recorded_in_both_pins(self):
+        with self.mode("undecided:325,600", short="undecided:325"):
+            status, message = self.record()
+        self.assertEqual(status, 0, message)
+        self.assertEqual(check_selfplay.read_pin(self.pin)[2], ENDS_325_600)
+        self.assertEqual(check_selfplay.read_short_pin(self.short_pin)[2], check_selfplay.Ends(29, 10, (325,)))
+        self.assertIn("recorded as undecided, by number: games 325 and 600 of the slice; game 325 of the short run.", message)
+
+    def test_a_recording_with_every_game_decided_says_nothing_of_nm16(self):
+        with self.mode("honest"):
+            status, message = self.record()
+        self.assertEqual(status, 0, message)
+        self.assertNotIn("NM16", message)
+        self.assertEqual(len(message.splitlines()), 2)
+
+    def test_a_game_undecided_in_the_short_run_alone_is_not_recorded(self):
+        # Each record of the short run is the opening part of the slice's: such a pair is not one tool's two runs.
+        for slice_mode, short_mode in (("honest", "undecided"), ("undecided", "undecided:325"), ("undecided", "undecided:325,600")):
+            with self.subTest(slice=slice_mode, short=short_mode), self.mode(slice_mode, short=short_mode):
+                with self.assertRaisesRegex(check_selfplay.SelfplayError, "ended undecided in the short run and not in the "
+                                                                          "slice.*neither pin recorded"):
+                    self.record()
+            self.assertFalse(self.pin.exists())
+            self.assertFalse(self.short_pin.exists())
+
+    def test_a_fault_is_never_recorded_beside_an_undecided_game(self):
+        for slice_mode, short_mode in (("undecided+fault", "honest"), ("undecided", "fault"), ("faultline", "honest"),
+                                       ("undecided", "faultline")):
+            with self.subTest(slice=slice_mode, short=short_mode), self.mode(slice_mode, short=short_mode):
+                status, message = self.record()
+                self.assertEqual(status, 1)
+                self.assertIn("a fault is never recorded", message)
+                self.assertFalse(self.pin.exists())
+                self.assertFalse(self.short_pin.exists())
+
+    def test_a_faulted_run_that_prints_no_checksum_is_refused_for_its_fault(self):
+        # The fault is what the recording reports, whatever else the run left out.
+        for slice_mode, short_mode in (("fault+noslice", "honest"), ("honest", "fault+noslice")):
+            with self.subTest(slice=slice_mode, short=short_mode), self.mode(slice_mode, short=short_mode):
+                status, message = self.record()
+                self.assertEqual(status, 1)
+                self.assertIn("a fault is never recorded", message)
+                self.assertFalse(self.pin.exists())
+                self.assertFalse(self.short_pin.exists())
+
+    def test_a_run_whose_closing_lines_do_not_agree_is_not_recorded(self):
+        for mode in ("undecided+exit:0", "exit:1", "nonm16", "twonm16", "undecided+count:0", "played:39", "undecided:601"):
+            for slice_mode, short_mode, name in ((mode, "honest", "the slice"), ("honest", mode, "the short run")):
+                with self.subTest(slice=slice_mode, short=short_mode), self.mode(slice_mode, short=short_mode):
+                    with self.assertRaisesRegex(check_selfplay.SelfplayError, f"^{name} .*neither pin recorded"):
+                        self.record()
+                    self.assertFalse(self.pin.exists())
+                    self.assertFalse(self.short_pin.exists())
+
+    def test_main_records_an_undecided_game_and_then_checks_it(self):
+        with self.mode("undecided", short="honest"):
+            status, out = self.main("--record")
+            self.assertEqual(status, 0, out)
+            self.assertIn("NM16 NOT MET: recorded as undecided, by number: game 600 of the slice", out)
+            self.assertIn("undecided 600\n", self.pin.read_text(encoding="utf-8"))
+            self.assertNotIn("undecided", "".join(l for l in self.short_pin.read_text(encoding="utf-8").splitlines(True)
+                                                  if not l.startswith("#") and not l.startswith("ends ")))
+            self.assertEqual(self.main()[0], 0)
+            self.assertEqual(self.main("--short")[0], 0)
+        with self.mode("undecided:325,600", short="honest"):
+            status, out = self.main()
+            self.assertEqual(status, 1, out)
+            self.assertIn("game 325 ended undecided, and the pin does not name it", out)
 
 
 if __name__ == "__main__":
