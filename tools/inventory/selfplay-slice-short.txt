@@ -6,6 +6,8 @@
 # tools/inventory/selfplay-slice.txt; the line `beside` is that pin's checksum from the same
 # recording. Recorded only by `--record`, which records the slice and this pin together. Never
 # edited by hand.
+# The line `ends` counts the forty games' ends at this cap, and each line `undecided G` names a
+# game that ended undecided before 60 boards (docs/gates/G1c-rulings-2026-12-24.md).
 setting net bootstrap (spec 8.1), FNV-1a 64 8786805536016560375 of its gen-1 net file as `fractal-net bootstrap` writes it
 setting seed 20261205
 setting cap 200 turns or 60 boards, whichever first (T >= or B >=), tested before the engine is asked
@@ -15,5 +17,6 @@ setting retries 4 (the root asks its detector at most 5 times)
 setting budgets generator 100000 nodes (plus the position's moves) and 100000 positions; detector 100000 nodes and 100000 positions
 setting engine Threads 1, Hash 64 MiB, `go nodes N`, no clock
 setting verdicts cross-checked by the detector under 1000000 nodes, at a start as in a game
-slice 15889321310518509463
-beside 6520802781558933272
+slice 4379147599067268971
+ends 18 verdicts, 22 at the cap, 0 undecided
+beside 3231556643579234487
