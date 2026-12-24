@@ -215,7 +215,7 @@ One step in each of the three build-job definitions (linux, windows, linux-arm),
 build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stride 250 --passes 1 --no-pin
 ```
 
-94 positions (every 250th of each bucket), 66 searched whole and 28 cut short, one pass; no `--expect`. Here it took 6.1, 11.5 and 7.6 s (the tool's own "run" line) at load averages of 5.03, 4.79 and 10.44, with checksum 16048113960377990449 and "refusals: 0" each time. It exits 1 if a position's timed and untimed searches differ, so it holds NE4's determinism and the timers' reading on every target, and no more. Nothing was added to a sanitiser job. The workflow parses (`ruby -ryaml`).
+94 positions (every 250th of each bucket), 66 searched whole and 28 cut short, one pass; no `--expect`. Here it took 6.1, 11.5 and 7.6 s (the tool's own "run" line) at load averages of 5.03, 4.79 and 10.44, with checksum 16048113960377990449 and "refusals: 0" each time. (The line searches with `SearchOptions`' defaults and has no `--expect`. Since 24 December 2026 the defaults have the eight pruning devices on, and the line prints checksum 12852652534692549118 here, "refusals: 0", "run: 3.2 s": [G1c-step10.md](G1c-step10.md), "NE4 on every CI target".) It exits 1 if a position's timed and untimed searches differ, so it holds NE4's determinism and the timers' reading on every target, and no more. Nothing was added to a sanitiser job. The workflow parses (`ruby -ryaml`).
 
 ## Checks
 
