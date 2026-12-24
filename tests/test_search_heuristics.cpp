@@ -31,7 +31,7 @@
 // was held, by kind, so that a case can assert that what it is about was reached.
 //
 // THE CASES (the design's numbers are its section 10's):
-//  - the options: every switch off by default and in plain(); every number's default and range (the
+//  - the options: every switch on by default and off in plain(); every number's default and range (the
 //    design's section 8), each end accepted and each value past it refused;
 //  - the tag: every switch and every number held by name; each set in turn, a table bound under the
 //    defaults refuses the search, and a HeuristicsTag with any one field changed refuses the bind;
@@ -272,6 +272,7 @@ struct HTally {
   std::size_t read_in_check = 0;       // nodes not asked to restore whose step-3 check status was asked and found in check
   std::size_t rank_recounted = 0;      // turns weighed by rank whose sums were counted again by brute force
   std::size_t accounted = 0;           // nodes of the main search each of whose generator's turns was accounted for
+  std::size_t best_taken = 0;          // nodes of the main search held to the best of the results they took
 
   void add(const HTally& t) {
     nodes += t.nodes;
@@ -300,6 +301,7 @@ struct HTally {
     read_in_check += t.read_in_check;
     rank_recounted += t.rank_recounted;
     accounted += t.accounted;
+    best_taken += t.best_taken;
   }
 };
 
@@ -968,6 +970,24 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       if (r.searched > 0 && r.shallower_taken != typed) {
         fail(std::to_string(r.shallower_taken) + " results typed as shallower, its children's reports show " + std::to_string(typed));
       }
+      // THE BEST OF WHAT IT TOOK (ruling 20, "What the new rule's depth clause does not hold": the third verifier's C-MINE, a
+      // reduced result taken and stated at the full depth after PVS's search again was cut short, passed every rule): a node
+      // that took turns, none the detector's witness, reports as its best the best of the results it took, each as the take
+      // rule typed it (the reports chosen above: a search again's last, the one before it where PVS's was cut short, none of
+      // a turn the node was cut short in); and its result's value is that best, or, where the best is a mate score and the
+      // result unproven, the clamp of its sign (node_result's and as_shallower's rule: an unproven score is never a mate).
+      if (r.searched > 0 && taken == r.searched && !r.witness) {
+        ++tally.best_taken;
+        if (r.best != best_before) {
+          fail("a best of " + std::to_string(r.best) + " reported, the best of the " + std::to_string(taken) + " results it took is " +
+               std::to_string(best_before));
+        }
+        const Value clamp = best_before > 0 ? fractal::kScoreClamp : -fractal::kScoreClamp;
+        if (res.value != best_before && !(fractal::is_mate_score(best_before) && !res.proven && res.value == clamp)) {
+          fail("a result of value " + std::to_string(res.value) + ", the best of the " + std::to_string(taken) + " results it took " +
+               std::to_string(best_before));
+        }
+      }
     }
     if (r.iir && r.end != NodeEnd::Refused && !r.table_cut) {
       // An IIR node returns as_shallower of what it found, and stores what it found at the depth it searched.
@@ -1194,12 +1214,12 @@ std::uint64_t digest(const SearchOutcome& out, bool even) {
   return h;
 }
 
-// THE DEFAULT OF EACH SWITCH as this tree leaves it: every one off (amendment 1, B.1). The piece's tenth commit, which turns
-// all eight on together, changes them here, in this one place: the options case and the tag case read what they expect of
-// SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1).
+// THE DEFAULT OF EACH SWITCH as this tree leaves it: every one on. Each device was committed with its switch off (amendment
+// 1, B.1), and the piece's tenth commit turned all eight on together, here, in this one place: the options case and the tag
+// case read what they expect of SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1).
 const std::map<std::string, bool>& switch_defaults() {
-  static const std::map<std::string, bool> defaults{{"history", false}, {"killers", false}, {"reverse_futility", false}, {"null_move", false},
-                                                    {"iir", false},     {"late_move_caps", false}, {"lmr", false}, {"rank_pruning", false}};
+  static const std::map<std::string, bool> defaults{{"history", true}, {"killers", true}, {"reverse_futility", true}, {"null_move", true},
+                                                    {"iir", true},     {"late_move_caps", true}, {"lmr", true}, {"rank_pruning", true}};
   return defaults;
 }
 
@@ -1207,9 +1227,9 @@ const std::map<std::string, bool>& switch_defaults() {
 
 // ==== The options and the tag (the design's sections 7 and 8) =============================================
 
-TEST(heuristics_options_every_switch_off_and_every_number_its_default_and_range) {
-  // The switches: every one off by default (each is built behind its switch; the piece's last commit
-  // turns all eight on together), and in plain().
+TEST(heuristics_options_every_switch_on_by_default_off_in_plain_and_every_number_its_default_and_range) {
+  // The switches: every one on by default (each was built behind its switch, off; the piece's last
+  // commit turned all eight on together), and every one off in plain().
   const SearchOptions d;
   const SearchOptions p = SearchOptions::plain();
   struct Switch {
@@ -1220,7 +1240,7 @@ TEST(heuristics_options_every_switch_off_and_every_number_its_default_and_range)
                              {"reverse_futility", &SearchOptions::reverse_futility}, {"null_move", &SearchOptions::null_move},
                              {"iir", &SearchOptions::iir},               {"late_move_caps", &SearchOptions::late_move_caps},
                              {"lmr", &SearchOptions::lmr},               {"rank_pruning", &SearchOptions::rank_pruning}};
-  // The defaults of the switches as this tree leaves them (switch_defaults(): every one off until the tenth commit).
+  // The defaults of the switches as this tree leaves them (switch_defaults(): every one on since the tenth commit).
   const std::map<std::string, bool>& default_on = switch_defaults();
   CHECK_EQ(default_on.size(), std::size(switches));
   for (const Switch& s : switches) {
@@ -1439,7 +1459,7 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
   CHECK_EQ(bind_refused, fields.size());
   CHECK_EQ(fields.size(), changes.size());
   CHECK(table->tag() == std::optional<TableTag>(bound));
-  // The defaults, read back from the tag: each switch as switch_defaults() has it (every one off until the tenth commit).
+  // The defaults, read back from the tag: each switch as switch_defaults() has it (every one on since the tenth commit).
   const TableTag::HeuristicsTag& defaults = bound.heuristics;
   const std::map<std::string, bool>& want = switch_defaults();
   CHECK_EQ(defaults.history, want.at("history"));
@@ -2101,14 +2121,15 @@ void honesty_sweep(bool long_case) {
     drop_qreferences();  // one configuration's memo at a time
     std::printf("  %s (to depth %d, %zu positions): %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held to the reference (%zu of "
                 "the main search's nodes, %zu of the root's), %zu passed over as too big (%zu q-nodes'); %zu stores, %zu nodes evaluated at "
-                "step 3, %zu first-turn cut-offs, %zu results typed as shallower",
+                "step 3, %zu first-turn cut-offs, %zu results typed as shallower, %zu nodes held to the best of what they took",
                 c.name, deepest, sample.size(), all.nodes, all.q_nodes, all.claims, all.stored_claims, all.main_claims, all.root_claims, all.too_big,
-                all.q_too_big, all.stores, all.evaluated, all.first_turn_cutoffs, all.shallower);
+                all.q_too_big, all.stores, all.evaluated, all.first_turn_cutoffs, all.shallower, all.best_taken);
     for (std::size_t k = 0; k < c.fired.size(); ++k) std::printf("; %s %llu", c.fired[k].first, static_cast<unsigned long long>(fired[k]));
     std::printf("\n");
     for (std::size_t k = 0; k < c.fired.size(); ++k) {
       if (fired[k] == 0) t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": " + c.fired[k].first + " never fired");
     }
+    if (all.best_taken == 0) t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": no node held to the best of what it took");
     // The floors: of every position where every position is taken; a sanitiser build's sample holds its own, stated for it.
     const SampleFloor* stated = sample_floor_of(c.name);
     if (!long_case && stated == nullptr) t5d_test::record_failure(__FILE__, __LINE__, std::string(c.name) + ": no floor stated for a sanitiser build's sample");
@@ -2212,6 +2233,51 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
   }
   g_calls = nullptr;
   drop_qreferences();
+  // Q-NODES IN CHECK THAT SCORE A KILLER SUB-MOVE (ruling 20: P18b, a q-node's killer hits not summed into the counter, and
+  // P25, a q-node in check ordering its evasions with no quiet order, were caught by the killers' and IIR's chain digests
+  // alone, since no other search of the suite reached such a q-node). Killers and late-move reductions on, the reductions far
+  // from their defaults (lmr_after 1, lmr_pv_less 0, so that the root reduces), every other switch off, quiescence 2, no
+  // table, deepening off, depth 3, at "Very Small - Open, seed 503, turn 2" of h_positions() (found by a probe of 20 December
+  // 2026 over its 83 positions at depths 3 and 4, quiescence 2 and 4: a reduced child of the root reaches the horizon at ply
+  // 2, where main nodes of the unreduced turns have recorded killers): every q-node's killer hits, read from its report,
+  // sum to the counter, and q-nodes in check (in_check of the logged position) score killer sub-moves.
+  std::uint64_t q_check_hits = 0;
+  std::uint64_t q_in_check = 0;
+  {
+    const Pos* at = nullptr;
+    for (const Pos& p : h_positions()) {
+      if (p.name == "Very Small - Open, seed 503, turn 2") at = &p;
+    }
+    REQUIRE(at != nullptr);
+    SearchOptions o = h_options(2, true);
+    o.table_entries = 0;
+    o.deepen = false;
+    o.set_heuristics(false);
+    o.killers = true;
+    o.lmr = true;
+    o.lmr_after = 1;
+    o.lmr_pv_less = 0;
+    const Run run = run_search(net1(), at->state, 3, o);
+    check_outcome(run.out, at->state, at->name + ", depth 3, killers and the reductions");
+    std::uint64_t reported_hits = 0;
+    for (const NodeLog& n : run.nodes) {
+      reported_hits += n.rep.killer_hits;
+      if (n.rep.q < 0 || !in_check(n.state)) continue;
+      ++q_in_check;
+      q_check_hits += n.rep.killer_hits;
+    }
+    if (reported_hits != run.out.counters.killer_hits) {
+      t5d_test::record_failure(__FILE__, __LINE__, at->name + ", killers and the reductions: the reports' killer hits " + std::to_string(reported_hits) +
+                                                       ", the counter " + std::to_string(run.out.counters.killer_hits));
+    }
+    std::printf("  %s, depth 3, killers and the reductions (lmr_after 1, lmr_pv_less 0), quiescence 2: %llu nodes, %llu q-nodes in check, "
+                "%llu killer sub-moves scored at them; the reports' killer hits %llu, the counter %llu\n",
+                at->name.c_str(), static_cast<unsigned long long>(run.out.counters.nodes), static_cast<unsigned long long>(q_in_check),
+                static_cast<unsigned long long>(q_check_hits), static_cast<unsigned long long>(reported_hits),
+                static_cast<unsigned long long>(run.out.counters.killer_hits));
+  }
+  CHECK(q_in_check > 0);
+  CHECK(q_check_hits > 0);
   std::printf("  %zu searches with every switch on to depth 3: %zu nodes (%zu q-nodes), %zu claims and %zu stored claims held (%zu of the main "
               "search's nodes), %zu passed over; %zu nodes evaluated at step 3, %zu PV nodes below the root with no mate score in their "
               "window; %llu quiet cut-offs; in_check's calls and the killer hits held to their counters in %zu searches\n",
@@ -2284,9 +2350,10 @@ TEST(heuristics_a_table_cut_from_a_deeper_entry_is_of_the_entrys_depth) {
 TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_without_a_table) {
   // A Search that has searched other positions and was cleared gives, for the same search, the
   // outcome, every counter and (with a table) the table's contents hash of a new Search: with every
-  // switch of the heuristics off, with history on alone (set here, not by a default) and with every
-  // switch on, with a table and without one. (With a switch's tables - history and killers - this is
-  // what clear() must empty.)
+  // switch of the heuristics off, with history on alone (set here, not by a default), with every
+  // switch on (set here) and with the switches as SearchOptions' defaults leave them (every one on
+  // since the piece's last commit), with a table and without one. (With a switch's tables - history
+  // and killers - this is what clear() must empty.)
   const std::vector<Pos> cases = {{"Very Small, start", start_of("Very Small")},
                                   {"Small, start", start_of("Small")},
                                   {"mate in one", mate_in_one()},
@@ -2294,11 +2361,11 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
   std::size_t compared = 0;
   std::uint64_t nodes = 0;
   for (const Pos& p : cases) {
-    for (const int switches : {0, 1, 2}) {
+    for (const int switches : {0, 1, 2, 3}) {
       for (const std::size_t entries : {std::size_t{0}, std::size_t{1} << 12}) {
         SearchOptions o = h_options(2, true);
         o.table_entries = entries;
-        o.set_heuristics(switches == 2);
+        if (switches != 3) o.set_heuristics(switches == 2);  // 3: the switches at their defaults
         if (switches == 1) o.history = true;
         Search fresh(net1(), o);
         const SearchOutcome a = fresh.run(p.state, 2);
@@ -2308,7 +2375,11 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
         (void)used.run(p.state, 1);
         used.clear();
         const SearchOutcome b = used.run(p.state, 2);
-        const std::string where = p.name + (switches == 2 ? ", every switch on" : switches == 1 ? ", history on alone" : ", every switch off") +
+        const std::string where = p.name +
+                                  (switches == 3   ? ", the switches' defaults"
+                                   : switches == 2 ? ", every switch on"
+                                   : switches == 1 ? ", history on alone"
+                                                   : ", every switch off") +
                                   (entries ? ", a table" : ", no table");
         if (!same(a, b)) t5d_test::record_failure(__FILE__, __LINE__, where + ": a cleared search differs from a new one");
         if (entries > 0 && fresh.table()->contents_hash() != used.table()->contents_hash()) {
@@ -2359,7 +2430,7 @@ TEST(heuristics_a_cleared_search_is_a_new_one_counter_for_counter_with_and_witho
   std::printf("  %zu searches from a cleared Search, each equal to a new Search's (%llu nodes), outcome, every counter and the table's contents; "
               "not cleared, no table: history on, %zu of %zu positions searched otherwise than by a new Search; history off, %zu of %zu the same\n",
               compared, static_cast<unsigned long long>(nodes), history_read, cases.size(), history_off_same, cases.size());
-  CHECK_EQ(compared, cases.size() * 6);
+  CHECK_EQ(compared, cases.size() * 8);
   CHECK(history_read > 0);
   CHECK_EQ(history_off_same, cases.size());
 }
@@ -5730,7 +5801,7 @@ namespace {
 // iir_chain_depth's depth. Recorded on 9 December 2026 from the null move's commit by running this case and copying the
 // `all eight devices:` lines it prints. With the null move off the same search is held to kHistoryKillersRfpIirCapsLmrRank
 // (heuristics_every_device_but_the_null_move_is_the_rank_commits_search_node_for_node), and the piece's last commit,
-// which turns every default on, must reproduce these with the numbers set as here.
+// which turned every default on, reproduces these with the numbers set as here.
 const HistoryAlone kAllEight[] = {
     {"Very Small, start", 9358049501921196432ULL, 7776418825850802496ULL},
     {"Very Small - Open, start", 14614810857848398898ULL, 550303786640698954ULL},

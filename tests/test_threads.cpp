@@ -47,8 +47,8 @@
 //     gos of depth 1 with 2 and 4 threads search q-nodes, counted from the end record's per-thread
 //     nodes by that identity.
 // 16. A new game clears every thread's history and killers (G1c-heuristics, the engine's one edit):
-//     with 2 threads and history and killers on (set by the engine's test seam search_options, not
-//     by a default: every switch of the heuristics is off by default), the helper searches ALONE - a fake
+//     with 2 threads and history and killers on by the engine's defaults (no seam sets a switch: the
+//     heuristics piece's last commit turned every one on by default), the helper searches ALONE - a fake
 //     clock holds the main thread at its first poll after the helper was started until the helper
 //     has ended - so that each go's records, the helper's count among them, are a function of the
 //     table, which the new game empties, and of each search's history and killers. After gos on
@@ -795,11 +795,8 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
       g.started_before = g.engine->threads_started();
       g.helper_ended = false;
     };
-    // History and killers on for every thread's Search (the seam: their switches are off by default).
-    seams.search_options = [](fractal::SearchOptions& o) {
-      o.history = true;
-      o.killers = true;
-    };
+    // No search_options seam: every thread's Search takes the engine's defaults, history and
+    // killers on among them.
     seams.on_thread_end = [&g](int index) {
       if (index == 0) return;
       {
@@ -843,7 +840,7 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
   Engine used(make(g_used));
   g_used.engine = &used;
   setup(used, 2);
-  CHECK(used.search_options().history);  // every thread's Search: history and killers on (the seam)
+  CHECK(used.search_options().history);  // every thread's Search: history and killers on (the defaults)
   CHECK(used.search_options().killers);
   std::uint64_t helper = 0;
   (void)records(g_used, used, "Very Small", helper);
