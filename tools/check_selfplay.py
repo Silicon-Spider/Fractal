@@ -14,22 +14,31 @@ undecided`, and one line `undecided G` for each game that ended undecided (no tu
 proven absent), by its number. A run matches its pin only when its checksum, its settings, its
 three counts and its undecided games are the pin's and no game had a fault. So the checks hold
 NE4, and they no longer hold NM16's clause that every game ends in a verdict or at the cap: the
-1,000 games hold that. While the slice's pin names an undecided game the clause is NOT MET, and
-each check says so in its line at every run. A game that newly ends undecided, or one that no
-longer does, fails the check until both pins are recorded again on purpose; the pin then names
-it and the gate report gives the reason. A fault never passes and is never recorded. (Fergus's
-ruling of 24 December 2026 on ruling 18 of docs/gates/G1c-selfplay.md, its alternative (a):
-docs/gates/G1c-rulings-2026-12-24.md. Until then a run with an undecided end failed both checks
-and was not recorded, by the fifth delegate's condition 12.)
+1,000 games hold that. While a pin names an undecided game the clause is NOT MET, and each check
+says so at every run: in the line of a pass, and in the report of a failure whatever the run
+itself printed. A game that newly ends undecided, or a named one that no longer does, fails the
+check until both pins are recorded again on purpose: the pins then hold the games that end
+undecided, and the gate report gives the reason. A fault never passes and is never recorded.
+(Fergus's ruling of 24 December 2026 on ruling 18 of docs/gates/G1c-selfplay.md, its alternative
+(a): docs/gates/G1c-rulings-2026-12-24.md. Until then a run with an undecided end failed both
+checks and was not recorded, by the fifth delegate's condition 12.)
 
 THE SHORT RUN is the same forty games to 60 boards: `--slice --no-recheck --cap-boards 60`, every
 other setting the tool's default (the eighth delegate's decision of 6 December 2026). It is CI's
 run on every push. It is not NM16's slice: what a game does past 60 boards is not in it, and its
-checksum counts for nothing of NM16's. Each record of the short run is the opening part of the
-same game's record at the slice's cap. Its number and settings are pinned in a second file,
+checksum counts for nothing of NM16's. Its number and settings are pinned in a second file,
 tools/inventory/selfplay-slice-short.txt, with a line `beside N`: the slice's checksum from the
 same recording. The two pins hold the same setting keys, so a run at one cap fails against the
 other pin on its `cap` line. The 60 is SHORT_CAP_BOARDS below; no flag sets it.
+
+THE PAIR. With the records and the seed as they are, each record of the short run is the opening
+part of the same game's record at the slice's cap, so a game that ends undecided before 60 boards
+ends undecided in the slice too. That is true of these games and not by construction: the tool
+draws another start when the one it drew is already at the cap (tools/bench/selfplay.cpp), no
+start of the forty is at 60 boards today, and one that was would give the short run another game
+there. The pins are held to it all the same: the short pin names no undecided game that the
+slice's pin does not. A recording that would break that is refused and both checks fail on such a
+pair; this tool is then changed on purpose, with the reason in the gate report, and never a pin.
 
   python tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db
       runs `fractal-selfplay --slice --no-recheck --records DIR` and passes when no game of the
@@ -37,12 +46,12 @@ other pin on its `cap` line. The 60 is SHORT_CAP_BOARDS below; no flag sets it.
       ended as the pin holds (the three counts, and the undecided games by number), and the short
       pin's `beside` line is the slice pin's checksum. Otherwise it prints the run's last lines
       and each difference, and fails. A pass whose pin names an undecided game ends
-      "NM16 NOT MET" with the games.
+      "NM16 NOT MET" with the games, and a failure's report has a line that says it.
   python tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --short
       runs the short run and holds it to the short pin under the same rule: no fault, its
       settings, its slice checksum and its ends are the short pin's, and the short pin's `beside`
       line is the slice pin's checksum. It is a check only. Its line too ends "NM16 NOT MET"
-      while either pin names an undecided game.
+      while either pin names an undecided game, and so does a failure's report.
   python tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --record
       runs the slice, then the short run, and writes both pins, or neither: when a game of either
       run had a fault, or either run prints no checksum line or errors, nothing is written. Every
@@ -61,7 +70,9 @@ SECONDS is this tool's limit for one run (default 5400); a run that goes past it
 Exit status: 0 when the run matches its pin and the pins agree (or both pins were recorded); 1
 when it does not, or a game of the run had a fault; 2 on an error (no pin, a tool that cannot be
 run, runs past the limit, prints no checksum, or prints closing lines that do not agree with
-each other and with its exit status, or `--short --record`).
+each other and with its exit status, or `--short --record`). A fault is never an error that
+could be read as none: a count of faults with fewer `fault: game` lines than it counts is a
+fault still, status 1.
 """
 from __future__ import annotations
 
@@ -192,7 +203,7 @@ def parse_pin(path: Path, beside: bool) -> tuple[int, dict[str, str], Ends, int 
     lines) and, in the short pin only, its `beside N` line."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         raise SelfplayError(f"cannot read the pin {path}: {e}") from e
     slices = []
     besides = []
@@ -299,8 +310,11 @@ def checksum_of(output: str) -> int:
 
 def outcome_of(output: str, returncode: int) -> Outcome:
     """How the run's forty games ended, read from its `nm16:` line and its `undecided: game G` and
-    `fault: game G` lines. The line's counts, the lines beneath it, its last words and the run's
-    exit status must agree, or the run is not one this tool can hold to a pin: an error."""
+    `fault: game G` lines. The line's counts must add to its games, the undecided lines be as many
+    as it counts, and its last words and the run's exit status agree with the lines, or the run is
+    not one this tool can hold to a pin: an error. The faults are not held so. The tool prints a
+    `fault: game` line for each game that holds a fault text, whatever its end, so the lines can
+    be more than the line counts; and a count with fewer lines than it counts is a fault still."""
     lines = [l.strip() for l in output.splitlines()]
     found = [m for m in (NM16_LINE.match(l) for l in lines) if m]
     if len(found) != 1:
@@ -317,8 +331,8 @@ def outcome_of(output: str, returncode: int) -> Outcome:
         raise SelfplayError(f"the run printed {len(undecided)} `undecided: game` lines, where its nm16 line counts "
                             f"{undecided_count} undecided")
     faults = tuple(l for l in lines if RUN_FAULT.match(l))
-    if fault_count and not faults:
-        faults = (f"{fault_count} counted in the nm16 line, with no `fault: game` line",)
+    if fault_count > len(faults):
+        faults += (f"{fault_count} counted in the nm16 line, with {len(faults)} `fault: game` lines",)
     clean = not undecided and not faults
     if words not in (NM16_MET, NM16_NOT_MET):
         raise SelfplayError(f"the run's nm16 line ends {words!r}, neither {NM16_MET!r} nor {NM16_NOT_MET!r}")
@@ -372,6 +386,22 @@ def nm16_words(pin: Path, slice_ends: Ends, short_ends: Ends | None = None) -> s
     return "; NM16 NOT MET: " + "; ".join(parts) if parts else ""
 
 
+def not_met_whatever_the_run(pin: Path, short_pin: Path, slice_ends: Ends, short_ends: Ends, short: bool) -> list[str]:
+    """What the pins a check holds its run to say of NM16's clause, whatever the run printed: each
+    game they name as undecided. A failing report says it, as a passing line does."""
+    parts = []
+    if short and short_ends.undecided:
+        parts.append(f"{short_pin.name} names {named(short_ends.undecided)} of the short run as undecided")
+    if slice_ends.undecided:
+        parts.append(f"{pin.name} names {named(slice_ends.undecided)} of the slice as undecided")
+    return parts
+
+
+def strays(slice_ends: Ends, short_ends: Ends) -> tuple[int, ...]:
+    """The games undecided in the short run's ends and not in the slice's: none, in a pair that agrees."""
+    return tuple(g for g in short_ends.undecided if g not in slice_ends.undecided)
+
+
 def check(command: list[str], records: str, pin: Path, short_pin: Path, *, short: bool = False,
           timeout: float = TIMEOUT_SECONDS) -> tuple[int, str]:
     """The slice held to its pin, or with `short` the short run held to the short pin; both hold the pair."""
@@ -405,12 +435,22 @@ def check(command: list[str], records: str, pin: Path, short_pin: Path, *, short
     if beside != slice_want:
         problems.append(f"the pins do not agree: {short_pin.name} was recorded beside the slice checksum {beside}, and "
                         f"{pin.name} holds {slice_want}; both are recorded together, by --record")
+    stray = strays(slice_ends, short_ends)
+    if stray:
+        problems.append(f"the pins do not agree: {short_pin.name} names {named(stray)} as undecided and {pin.name} does "
+                        f"not, where a game undecided in the short run is undecided in the slice; both are recorded "
+                        f"together, by --record")
     if not problems:
         if short:
             return 0, (f"check_selfplay: the short run's slice checksum is {want}, as pinned ({held.name}, beside the "
                        f"slice's {slice_want} in {pin.name}){nm16_words(pin, slice_ends, short_ends)}")
         return 0, f"check_selfplay: the slice checksum is {want}, as pinned ({held.name}){nm16_words(pin, slice_ends)}"
     report = [tail(done)] + [f"check_selfplay: {which.name} against {held.name}: {p}" for p in problems]
+    not_met = not_met_whatever_the_run(pin, short_pin, slice_ends, short_ends, short)
+    if new:
+        not_met.append(f"{named(new)} of {which.name} ended undecided in this run")
+    if not_met:
+        report.append(f"check_selfplay: NM16 NOT MET: {'; '.join(not_met)}")
     report.append("check_selfplay: if the change was meant to move it, record both pins again with --record and give the "
                   "reason in the gate report; a fault is mended, never recorded.")
     return 1, "\n".join(report)
@@ -437,9 +477,10 @@ def record(command: list[str], records: str, pin: Path, short_pin: Path, *,
     if short_settings["cap"] == slice_settings["cap"] or others:
         raise SelfplayError(f"the short run's settings are not the slice's with another cap (cap {short_settings['cap']!r} "
                             f"against {slice_settings['cap']!r}; other keys differing: {others}); neither pin recorded")
-    # Each record of the short run is the opening part of the same game's record in the slice, so
-    # a game undecided before 60 boards is undecided in the slice too.
-    stray = tuple(g for g in short_ends.undecided if g not in slice_ends.undecided)
+    # Each record of the short run is the opening part of the same game's record in the slice
+    # while no start is drawn again at 60 boards (THE PAIR, above), so a game undecided before 60
+    # boards is undecided in the slice too. A pair that broke it is not written.
+    stray = strays(slice_ends, short_ends)
     if stray:
         raise SelfplayError(f"{named(stray)} ended undecided in the short run and not in the slice, where each game of "
                             f"the short run is the opening part of the slice's; neither pin recorded")

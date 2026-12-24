@@ -70,9 +70,10 @@ jobs:
         run: lscpu
       - name: NM16's self-play slice (every 25th game, 300 nodes a turn, ND13's cap) held to its pin
         # The same checksum on every job, or a game depends on the target. Exit 1 on a fault too,
-        # and on an undecided end the pin does not name; while the pin names one the line ends
-        # "NM16 NOT MET" (Fergus's ruling of 24 December 2026). Exit 2 past the tool's limit of
-        # 12,600 s.
+        # on an undecided end the pin does not name, and on a named game that no longer ends
+        # undecided. While the pin names one, a passing line ends "NM16 NOT MET" with the games
+        # and a failing report has a line that says it (Fergus's ruling of 24 December 2026).
+        # Exit 2 past the tool's limit of 12,600 s.
         run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --timeout 12600
 
   windows:

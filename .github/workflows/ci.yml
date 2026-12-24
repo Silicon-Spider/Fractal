@@ -132,10 +132,12 @@ jobs:
           grep -q '^bench expect 1 differs from the signature ' expect.txt
       - name: The short run (the self-play slice's forty games to 60 boards, 300 nodes a turn) held to its own pin
         # The 40 games with g mod 25 == 0 to 60 boards (tools/inventory/selfplay-slice-short.txt): the
-        # same checksum on every job, or a game depends on the target. Exit 1 on a fault too, and on
-        # an undecided end the pin does not name; while a pin names one the line ends "NM16 NOT MET"
-        # (Fergus's ruling of 24 December 2026). It is not NM16's slice, which runs at ND13's cap in
-        # the workflow selfplay-slice (the eighth delegate's decision of 6 December 2026).
+        # same checksum on every job, or a game depends on the target. Exit 1 on a fault too, on an
+        # undecided end the pin does not name, and on a named game that no longer ends undecided.
+        # While a pin names one, a passing line ends "NM16 NOT MET" with the games and a failing
+        # report has a line that says it (Fergus's ruling of 24 December 2026). It is not NM16's
+        # slice, which runs at ND13's cap in the workflow selfplay-slice (the eighth delegate's
+        # decision of 6 December 2026).
         run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --short
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
@@ -263,10 +265,12 @@ jobs:
           grep -q '^bench expect 1 differs from the signature ' expect.txt
       - name: The short run (the self-play slice's forty games to 60 boards, 300 nodes a turn) held to its own pin
         # The 40 games with g mod 25 == 0 to 60 boards (tools/inventory/selfplay-slice-short.txt): the
-        # same checksum on every job, or a game depends on the target. Exit 1 on a fault too, and on
-        # an undecided end the pin does not name; while a pin names one the line ends "NM16 NOT MET"
-        # (Fergus's ruling of 24 December 2026). It is not NM16's slice, which runs at ND13's cap in
-        # the workflow selfplay-slice (the eighth delegate's decision of 6 December 2026).
+        # same checksum on every job, or a game depends on the target. Exit 1 on a fault too, on an
+        # undecided end the pin does not name, and on a named game that no longer ends undecided.
+        # While a pin names one, a passing line ends "NM16 NOT MET" with the games and a failing
+        # report has a line that says it (Fergus's ruling of 24 December 2026). It is not NM16's
+        # slice, which runs at ND13's cap in the workflow selfplay-slice (the eighth delegate's
+        # decision of 6 December 2026).
         run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --short
       - name: t0database's set-ups, held to the table recorded from the engine's replay
         run: $PY tools/t0db_labels.py --exe build/engine/t5d-gate
@@ -371,10 +375,12 @@ jobs:
           grep -q '^bench expect 1 differs from the signature ' expect.txt
       - name: The short run (the self-play slice's forty games to 60 boards, 300 nodes a turn) held to its own pin
         # The 40 games with g mod 25 == 0 to 60 boards (tools/inventory/selfplay-slice-short.txt): the
-        # same checksum on every job, or a game depends on the target. Exit 1 on a fault too, and on
-        # an undecided end the pin does not name; while a pin names one the line ends "NM16 NOT MET"
-        # (Fergus's ruling of 24 December 2026). It is not NM16's slice, which runs at ND13's cap in
-        # the workflow selfplay-slice (the eighth delegate's decision of 6 December 2026).
+        # same checksum on every job, or a game depends on the target. Exit 1 on a fault too, on an
+        # undecided end the pin does not name, and on a named game that no longer ends undecided.
+        # While a pin names one, a passing line ends "NM16 NOT MET" with the games and a failing
+        # report has a line that says it (Fergus's ruling of 24 December 2026). It is not NM16's
+        # slice, which runs at ND13's cap in the workflow selfplay-slice (the eighth delegate's
+        # decision of 6 December 2026).
         run: $PY tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --short
       - name: The evaluation's share of search time smoke test (NN12's tool, depth 1, 500 nodes a search, every 250th turn start of each bucket, one pass)
         run: build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 500 --stride 250 --passes 1 --no-pin
