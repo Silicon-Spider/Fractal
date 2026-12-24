@@ -30,7 +30,7 @@
 // null_move, iir, late_move_caps, lmr and rank_pruning (SearchOptions' field names), each at most
 // once; an unknown or repeated name, or an empty one, is refused (exit 2). It leaves every other
 // switch as --heuristics and --driver left it, so that a device can be checked with the devices
-// before it on while every switch is off by default.
+// before it on (with --heuristics off; every switch is on by default).
 // --depth may not pass the search's greatest depth
 // (Search::max_depth(): kMaxPly less the quiescence turns): a deeper one is refused (exit 2).
 // --expect CHECKSUM holds the run to a recorded checksum: when the run's differs, both numbers

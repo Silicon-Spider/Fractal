@@ -437,10 +437,11 @@ TEST(selfplay_game_alone_equals_game_in_run) {
 TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
   const Watchdog dog("selfplay_game_alone_equals_game_in_run_with_history_and_killers_on");
   // Case 4 again with history and killers ON, set through the tool's seams (the engine's search-options
-  // seam: every switch of the heuristics is off by default until the heuristics piece's last commit),
-  // so that what a game leaves in a Search's history and killers is what the engine's new game must
-  // clear (G1c-heuristics; the fifth delegate's condition 7). Games 7, 23 and 39 of Very Small at 400
-  // nodes (at 40 no record differed from the same game with every switch off), each alone in a new
+  // seam: both arms set both switches, so that neither rests on the defaults, every switch on since
+  // the heuristics piece's last commit), so that what a game leaves in a Search's history and
+  // killers is what the engine's new game must clear (G1c-heuristics; the fifth delegate's
+  // condition 7). Games 7, 23 and 39 of Very Small at 400 nodes (at 40 no record differed from
+  // the same game with every switch off), each alone in a new
   // engine, in two orders through one engine, and game 7 again after them. A game is compared by its
   // record AND by every search's end record (its result, depth, line and every counter, through the
   // tool's end-record seam): a history carried into the next game changes the searches' counters even

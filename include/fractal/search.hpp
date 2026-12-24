@@ -540,7 +540,7 @@
 // late-move caps, late-move reductions, board-rank pruning - and every number they read, each a
 // field with a named default, range-checked by the constructor (kHeuristicRanges) and held in
 // the table's tag (tt.hpp, TableTag::HeuristicsTag) whether its switch is on or off. Every switch
-// is off by default: each is built behind its switch, and one last commit of the piece turns all
+// is on by default: each was built behind its switch, off, and the piece's last commit turned all
 // eight on together (G1c-heuristics, ruling 1); plain() sets every one off.
 // STATIC EVALUATION AT A NODE OF DEPTH 1 OR MORE (6.1 step 3). Such a node evaluates, through the
 // search's Evaluator, only when a decision of the heuristics will read the evaluation or the check
@@ -1170,17 +1170,17 @@ struct SearchOptions {
   bool exchange_test = true;
 
   /// The heuristics (5.3, NT4; 6.1 steps 3, 4, 6 and 8, NA3, NA4; header comment, "The
-  /// heuristics"). One switch each, every one OFF by default until the piece's last commit turns
-  /// all eight on together; with every switch off the search is the quiescence piece's, node for
-  /// node.
-  bool history = false;
-  bool killers = false;
-  bool reverse_futility = false;
-  bool null_move = false;
-  bool iir = false;
-  bool late_move_caps = false;
-  bool lmr = false;
-  bool rank_pruning = false;
+  /// heuristics"). One switch each, every one ON by default since the piece's last commit turned
+  /// all eight on together; with every switch off (plain(), set_heuristics(false)) the search is
+  /// the quiescence piece's, node for node.
+  bool history = true;
+  bool killers = true;
+  bool reverse_futility = true;
+  bool null_move = true;
+  bool iir = true;
+  bool late_move_caps = true;
+  bool lmr = true;
+  bool rank_pruning = true;
   /// Their numbers (6.1: "Every number in this list is a starting value ... set at G1 and tuned
   /// at G3"): the spec's where it gives one, else the session's own (the fourth delegate's
   /// decision). Each is range-checked (Search's constructor throws std::invalid_argument) and
