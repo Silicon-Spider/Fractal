@@ -39,7 +39,8 @@ spec.loader.exec_module(check_selfplay)
 # a run whose closing lines do not agree: "exit:N" exits N whatever the games did; "words:met",
 # "words:notmet" or "words:TEXT" end the nm16 line so; "nonm16" and "twonm16" print it never or
 # twice; "count:N", "verdicts:N" and "played:N" put N in the line's counts; "unordered" prints the
-# undecided games last first.
+# undecided games last first. "faultcount:N" puts N in the line's count of faults, whatever fault
+# lines follow: a fault still, never an error.
 STAND_IN = """\
 import os, sys, time
 args = sys.argv[1:]
@@ -93,8 +94,9 @@ if "silent" not in tokens:
     words = "NOT MET" if status else "every game played ended in a verdict or at the cap"
     if "words" in tokens:
         words = {"met": "every game played ended in a verdict or at the cap", "notmet": "NOT MET"}.get(tokens["words"], tokens["words"])
+    fault_count = int(tokens["faultcount"]) if "faultcount" in tokens else len(faults)
     line = "nm16: %d of 1000 games: %d verdicts, 10 at the cap, %d undecided, %d faults: %s" % (
-        played, verdicts, count, len(faults), words)
+        played, verdicts, count, fault_count, words)
     if "nonm16" not in tokens:
         print(line)
     if "twonm16" in tokens:
@@ -209,6 +211,17 @@ class PinTests(Base):
     def test_absent_pin_is_an_error(self):
         with self.assertRaises(check_selfplay.SelfplayError):
             check_selfplay.read_pin(self.root / "absent.txt")
+
+
+    def test_a_pin_that_is_not_utf8_is_an_error_not_a_traceback(self):
+        self.recorded()
+        self.pin.write_bytes(b"slice 42\n\xff\xfe not text\n")
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, "cannot read the pin"):
+            check_selfplay.read_pin(self.pin)
+        with self.mode("honest"):
+            status, out = self.main()
+        self.assertEqual(status, 2, out)
+        self.assertIn("check_selfplay: error: cannot read the pin", out)
 
 
 class ShortPinTests(Base):
@@ -398,6 +411,36 @@ class PairTests(Base):
                 self.assertEqual(status, 1, message)
                 self.assertIn("the pins do not agree: selfplay-slice-short.txt was recorded beside the slice checksum 41, "
                               "and selfplay-slice.txt holds 42", message)
+
+    def test_both_checks_fail_when_the_short_pin_names_a_game_the_slices_pin_does_not(self):
+        # Such a pair is never written by --record; a hand edit or a bad merge makes one. Each run
+        # here is as its own pin holds it, checksum, ends and `beside`, so the pair is the one fault.
+        self.recorded(short_ends=ENDS_600)
+        want = ("the pins do not agree: selfplay-slice-short.txt names game 600 as undecided and selfplay-slice.txt does "
+                "not, where a game undecided in the short run is undecided in the slice; both are recorded together, by "
+                "--record")
+        with self.mode("honest", short="undecided"):
+            status, message = self.check()
+            self.assertEqual(status, 1, message)
+            self.assertIn("check_selfplay: the slice against selfplay-slice.txt: " + want, message)
+            self.assertNotIn("as pinned", message)
+            status, message = self.check(short=True)
+            self.assertEqual(status, 1, message)
+            self.assertIn("check_selfplay: the short run against selfplay-slice-short.txt: " + want, message)
+            self.assertNotIn("as pinned", message)
+        self.recorded(ends=ENDS_600, short_ends=ENDS_325_600)
+        with self.mode("undecided", short="undecided:325,600"):
+            for short in (False, True):
+                status, message = self.check(short=short)
+                self.assertEqual(status, 1, message)
+                self.assertIn("names game 325 as undecided and selfplay-slice.txt does not", message)
+
+    def test_a_short_pin_that_names_some_of_the_slices_games_agrees(self):
+        self.recorded(ends=ENDS_325_600, short_ends=ENDS_600)
+        with self.mode("undecided:325,600", short="undecided"):
+            for short in (False, True):
+                status, message = self.check(short=short)
+                self.assertEqual(status, 0, message)
 
     def test_a_run_at_one_cap_fails_against_the_other_pin_on_its_cap_line(self):
         # Each pin holds the other run's cap and otherwise its own run's number and settings: the
@@ -705,6 +748,12 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(len(outcome.faults), 1)
         self.assertIn("1 counted in the nm16 line", outcome.faults[0])
 
+    def test_a_fault_count_with_fewer_lines_than_it_counts_is_a_fault_and_no_error(self):
+        line = "fault: game 25: T 5: the engine's turn (a turn) is illegal: no such move"
+        outcome = check_selfplay.outcome_of(self.NOT_MET % (27, 10, 0, 3) + line + "\n", 1)
+        self.assertEqual(outcome.faults, (line, "3 counted in the nm16 line, with 1 `fault: game` lines"))
+        self.assertEqual(outcome.ends, check_selfplay.Ends(27, 10, ()))
+
     def test_a_fault_line_the_nm16_line_does_not_count_is_still_a_fault(self):
         # The tool prints a `fault: game` line for a game that holds a fault text, whatever its end.
         outcome = check_selfplay.outcome_of(self.NOT_MET % (30, 10, 0, 0) + "fault: game 50: beside another end\n", 1)
@@ -850,11 +899,121 @@ class CheckEndsTests(Base):
                 self.assertNotIn("as pinned", message)
 
     def test_a_fault_fails_with_every_other_line_as_pinned(self):
-        # The pin holds the faulted run's own counts, 29 verdicts and 10 at the cap, and 39 is not 40: no pin can.
+        # A fault beside another end: the checksum, the settings, the counts and the games are the pin's.
+        for pinned, mode in ((ENDS, "faultline"), (ENDS_600, "undecided+faultline")):
+            with self.subTest(mode=mode):
+                self.recorded(ends=pinned)
+                with self.mode(mode):
+                    status, message = self.check()
+                self.assertEqual(status, 1, message)
+                ours = [l for l in message.splitlines() if l.startswith("check_selfplay: the slice against ")]
+                self.assertEqual(ours, ["check_selfplay: the slice against selfplay-slice.txt: a game of the slice had a "
+                                        "fault, and a fault never passes: fault: game 50: a fault beside another end"])
+                self.assertIn("a fault is mended, never recorded.", message)
+
+    def test_no_pin_can_hold_a_faulted_games_counts(self):
+        # A game that ends in a fault is in none of the three counts, so they add to 39, and 39 is not a pin's.
         self.recorded()
         self.pin.write_text(self.pin.read_text(encoding="utf-8").replace("ends 30 verdicts", "ends 29 verdicts"), encoding="utf-8")
         with self.mode("fault"), self.assertRaisesRegex(check_selfplay.SelfplayError, "counts 39 games, not 40"):
             self.check()
+
+    def test_a_fault_count_with_fewer_lines_fails_as_a_fault(self):
+        self.recorded()
+        with self.mode("fault+faultcount:3+verdicts:27"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertIn("a fault never passes: fault: game 25: ", message)
+        self.assertIn("3 counted in the nm16 line, with 1 `fault: game` lines", message)
+
+    def test_an_undecided_game_the_pin_does_not_name_is_reported_beside_a_fault(self):
+        self.recorded()
+        with self.mode("undecided+fault"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertIn("a game of the slice had a fault, and a fault never passes: fault: game 25", message)
+        self.assertIn("game 600 ended undecided, and the pin does not name it", message)
+        self.assertIn("check_selfplay: NM16 NOT MET: game 600 of the slice ended undecided in this run", message)
+
+    def test_a_failing_slice_check_says_not_met_while_its_pin_names_a_game(self):
+        # The named game now ends decided, so the tool's own last words are that the clause is met.
+        self.recorded(ends=ENDS_600)
+        with self.mode("honest"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertIn("every game played ended in a verdict or at the cap", message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided\n", message)
+        # The named game ends undecided as pinned and the checksum moved.
+        with self.mode("undecided+moved"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertIn("the slice checksum is 43, the pin 42", message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided\n", message)
+        # A fault, too.
+        with self.mode("undecided+fault"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided\n", message)
+        # The slice's check names the games of the slice's pin, and not the short pin's beside them.
+        self.recorded(ends=ENDS_600, short_ends=ENDS_600)
+        with self.mode("undecided+moved"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided\n", message)
+
+    def test_a_failing_short_check_says_not_met_while_either_pin_names_a_game(self):
+        # The short run is clean but its checksum moved: the tool's own last words are that the clause is met.
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided", short="moved"):
+            status, message = self.check(short=True)
+        self.assertEqual(status, 1, message)
+        self.assertIn("the slice checksum is 25, the pin 24", message)
+        self.assertIn("every game played ended in a verdict or at the cap", message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided\n", message)
+        self.recorded(ends=ENDS_325_600, short_ends=ENDS_600)
+        with self.mode("undecided:325,600", short="undecided+moved"):
+            status, message = self.check(short=True)
+        self.assertEqual(status, 1, message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: selfplay-slice-short.txt names game 600 of the short run as undecided; "
+                      "selfplay-slice.txt names games 325 and 600 of the slice as undecided\n", message)
+
+    def test_a_failing_check_names_the_pinned_games_and_the_runs_new_ones(self):
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided:325,600"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided; game "
+                      "325 of the slice ended undecided in this run\n", message)
+        self.recorded()
+        with self.mode("honest", short="undecided:325,600"):
+            status, message = self.check(short=True)
+        self.assertEqual(status, 1, message)
+        self.assertIn("\ncheck_selfplay: NM16 NOT MET: games 325 and 600 of the short run ended undecided in this run\n",
+                      message)
+
+    def test_a_failing_check_says_nothing_of_not_met_while_no_pin_names_a_game_and_none_ended_so(self):
+        self.recorded()
+        with self.mode("moved"):
+            for short in (False, True):
+                status, message = self.check(short=short)
+                self.assertEqual(status, 1, message)
+                self.assertNotIn("NOT MET", message)
+        # The slice check reads the slice's pin for it, not the short pin: a pair that disagrees is its own problem.
+        with self.mode("fault"):
+            status, message = self.check()
+        self.assertEqual(status, 1, message)
+        self.assertNotIn("check_selfplay: NM16 NOT MET", message)
+
+    def test_main_prints_not_met_for_a_failing_check(self):
+        # The slice ends its named game decided, and the short run's checksum moved: each check fails.
+        self.recorded(ends=ENDS_600)
+        with self.mode("honest", short="moved"):
+            status, out = self.main()
+            self.assertEqual(status, 1, out)
+            self.assertIn("check_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided", out)
+            status, out = self.main("--short")
+        self.assertEqual(status, 1, out)
+        self.assertIn("check_selfplay: NM16 NOT MET: selfplay-slice.txt names game 600 of the slice as undecided", out)
 
     def test_a_run_whose_closing_lines_do_not_agree_is_an_error_naming_the_run(self):
         modes = ("undecided+exit:0", "exit:1", "nonm16", "twonm16", "undecided+count:0", "count:1", "played:39",
