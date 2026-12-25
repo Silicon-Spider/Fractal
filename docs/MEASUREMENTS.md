@@ -1820,3 +1820,244 @@ Over all the positions a workload finishes; a run's figure is the median of its 
 ### What else ran
 
 The five busiest programs at each run's start, by `ps`, in percent of one core, by kind: the window server at 42 to 54% in every run; a game client at 24 to 38% in every run; a game shop's helper at 18 to 26% in ten runs; a browser's processes at 13 to 40% in every run; a JavaScript runtime at 26% and 28% in the first two; a shader compiler at 35% in `b-off-2`, the run that began at a load average of 13.7; and system services at 102% and 19% in `b-off-3` and at 73% in `b-on-3`. None is the session's but perhaps the runtime; the session ran nothing beside a run.
+
+## 28. The generators' budgets at three settings on 1,097 t0database turn starts, and the finished search's misses under ten: figures for the budgets' sizing (2026-12-25)
+
+G1c ruling 9 accepts the four budgets "for now" and leaves their sizing owed before G1c closes, "from deeper trees" (`docs/gates/G1c-rulings-2026-12-04.md`). The tenth delegate's decision of 8 December 2026 (its conditions 22 to 24; `docs/gates/G1c-mates.md`, "The eleven positions under other budgets") fixes the positions and the settings and has the rest of them measured "on the finished search", which Fergus named on 24 December 2026 as the search with the eight pruning devices on (`docs/gates/G1c-rulings-2026-12-24.md`). **These are figures, and the entry proposes nothing:** a change of a budget, an option, the order or a default is a written proposal in a gate report, built only on Fergus's ruling, and the budgets' values and the cure of each of NM16's two clauses are his. No file of the tree changed for the measurement and no pin moved. Every search is at depth 1 on one thread with no node limit and reads no clock but its two-hour stop. So the counts of a search that finished do not depend on the machine's load or its power; the counts of the three searches that the stop cut short do, and so do the sums that hold them ("The three searches not finished", "What the settings cost"). Depth 1 is the depth of NM16's first clause: what generators spend in the deeper trees of Fractal's own games is in entries 22 and 26, and this entry adds nothing to that.
+
+- **Machine:** MacBook Air, Apple M4 (10 cores), 16 GB, fanless, macOS, the NEON path. **Not quiet** ("What else ran"). Its figures are not comparable with entries 1 to 19, which are the desktop's, and no byte is measured here: the sizing's bytes and time are the desktop's to confirm before G1c closes (the first delegate's condition 4).
+- **The counts are Apple clang's alone.** No CI target runs these searches: the mates mode has no CI line (`G1c-mates.md`, ruling 6), and the program is not in the tree.
+- **Power:** on mains power at the run's start and at its end. The run's script looks once a minute and stops its processes after five minutes off mains power: it logged no stop. Part 1's searches sum to 98,485 wall seconds against 97,777 processor seconds, and no search's wall time is more than 88.9 s over its processor time.
+- **Build:** `sizing.cpp`, a scratch program outside the tree: the eleven positions' program of 8 December with its positions read from a file, no enumeration, a share of the positions a process, and a run that takes up where it stopped. Apple clang 15.0.0 with libc++, `-O2 -DNDEBUG -std=c++20`, the tree's warnings as errors, linked against the main tree's Release libraries (`fractal_mates`, `fractal_selfplay`, `fractal_core`, the rules engine).
+- **Commit:** `ba424b0` on `phase-1c-search`, whose engine is that of `f9e17d5`, the commit that turns the eight devices on by default: nothing under `src/`, `include/` or `engine/` differs between `f9e17d5` and the branch's head `d7c19a7`.
+- **The settings, written at 19:07:31 AEDT on 24 December 2026, before any search of this measurement was run.** They stand as they were written:
+
+  > **The settings, written before any was run.** The search is `SearchOptions{}` on the tree with the eight pruning devices on by default (`ba424b0`, whose engine is `f9e17d5`'s), with the evaluator's cache at 16,384 (as the mates mode sets it) and the engine's net (bootstrap), one thread, depth 1, a cleared table, no node limit, and only `generator_nodes` and `generator_stored` set (every generator's budgets: there is no budget for the root alone). No setting holds more than 200,000 positions. Each search is made once, by a scratch program outside the tree (`sizing.cpp`, the eleven positions' program with its positions read from a file and no enumeration) that links the main tree's libraries (`fractal_mates`, `fractal_selfplay`, `fractal_core`, the rules engine).
+  >
+  > **Part 1, the rest of the sizing's positions** (the tenth delegate's condition 23). The 1,097 positions of set (a) that are one of the 503 with a mate in one known on either tree (the enumeration's witness or either search's confirmed claim, in the full runs of 9 December on `3fa4195` and of 21 December on `a11163c`), or one of every 25th position of set (a) from the first (615; 21 are both). Each at three settings, in this order: 100,000:100,000, then 3,000,000:100,000, then 3,000,000:200,000 (`generator_nodes`:`generator_stored`). The first is the defaults and is the session's addition, made before any run, as a check of the program and of the carried tree: the mates mode's full run on `a11163c` holds each position's claim and search nodes at these budgets, and this program must print the same at every one of the 1,097.
+  >
+  > **Part 2, the finished search's misses under every setting** (the session's addition, made before any run). The thirteen misses of the all-on search (t0db-0005 turn 30, t0db-0045 turn 32, t0db-0053 turn 41, t0db-0053 turn 42, t0db-0174 turn 34, t0db-0261 turn 29, t0db-0365 turn 22, t0db-0428 turn 28, t0db-0564 turn 49, t0db-0589 turn 40, t0db-0592 turn 67, t0db-0651 turn 31, t0db-0654 turn 44) and set (b)'s turn start 13850, each at the ten settings of the eleven positions' table: `generator_nodes` 100,000, 300,000, 1,000,000, 3,000,000 and 10,000,000, each with `generator_stored` 100,000 and with 200,000, the settings in this order.
+  >
+  > **For each search:** claim or none ("a mate in one, its turn mates": a proven win at distance 1 whose turn, replayed whole and submitted, the detector judges checkmate under the check's detector budget, 1,000,000 nodes and 200,000 positions; a claim whose turn does not replay or does not mate is written so; "no claim" otherwise); the turns the root's generator yielded and searched; what stopped the root (exhausted, nodes, positions held, memory); the place of the first mating turn among the root's children when one was met (the first child, counting from 1, whose search returned a proven `mated_at(1)`), else none; the generator nodes the root spent, and the generator nodes the whole search spent; the search's detector calls and nodes; the search's nodes, value, bound and turn; the process's processor seconds and wall seconds, for scale, with the load average at the search's start and end. A search whose processor time passes 7,200 s is stopped by the search's stop predicate and written "not finished".
+  >
+  > **How it is run.** On mains power, three processes at once, each taking the positions whose place in the list is its number modulo 3, part 1 and then part 2. A process that is stopped takes up at the first search not yet written, and a search that was cut short is made again whole. Seconds are for scale and are never compared: other programs run beside it. A position is "found" where a mate in one is known and the search claims it, "missed" where one is known and the search does not; where none is known a claim that mates makes one known.
+  >
+  > The figures propose nothing: a change of a budget, the order or a default is a written proposal on Fergus's ruling.
+
+- **Positions.** Set (a) is the mates check's count of record, the 15,371 turn starts of the start games, and set (b) every t0database turn start (`G1c-mates.md`, "The sets"). Part 1's 1,097 positions have 2 to 176 boards. Of the 503 with a mate in one known, the enumeration shows the mate at 475 and 28 are undecided positions where a search's own mate was confirmed; 335 have fewer than 50 boards, 159 have 50 to 99 and 9 have 100 to 199. Of the 615 at every 25th place, 513, 94 and 8; 594 of them have no mate in one known (578 with none, 16 undecided).
+- **How it was run.** Three processes at once, with 366, 366 and 365 positions of part 1 and 5, 5 and 4 of part 2; each process made a part's first setting over its positions, then the next. The run was started at 01:32 on 25 December 2026 and stopped by the session at 01:34, for a timing the session owed, with 117 searches written; it was started again at 02:44 and ended at 16:18 the same day, every process with exit status 0. The 3,291 searches of part 1 took 97,777 processor seconds and the 140 of part 2 took 3,599. Each search of a part was made once to its end: a search in flight at the stop was made again whole, and 39 searches are in both parts.
+- **Commands,** for each process I of 0, 1 and 2, from the repository's root; the program and its two lists of positions are kept in the session's scratch directory, outside git:
+
+  ```
+  sizing build/t0db positions.tsv part1-I.tsv I/3 100000:100000 3000000:100000 3000000:200000
+  sizing build/t0db misses14.tsv part2-I.tsv I/3 100000:100000 100000:200000 300000:100000 300000:200000 1000000:100000 1000000:200000 3000000:100000 3000000:200000 10000000:100000 10000000:200000
+  ```
+
+- **The run's checks on itself.** At the defaults all 1,097 searches print the claim and the search nodes of the mates mode's full run of 21 December on the kept tree `a11163c` (`G1c-mates.md`, "The kept tree, all eight on"): 1,097 equal, none different. The 39 searches that both parts make (thirteen positions at three settings, in different processes) are equal in every count. 915 roots are exhausted at all three settings and 22 more at both of the larger: each root prints the same turns, the same generator nodes of its own and the same positions held at every setting that exhausts it (the searches below it have the budgets of the setting, and the whole search's counts differ between settings at three of the 915: t0db-0456 turn 29, t0db-0497 turn 39, t0db-0498 turn 40).
+- **One run each, a departure from the first delegate's condition 5,** as in entry 25. The figures of a search that finished are counts, which the checks above find the same wherever a search was made twice; the seconds are single readings beside other programs, for scale only. No search that was stopped at two hours was made twice, and where it stopped is this run's alone. Medians and percentiles are nearest rank.
+- **Words.** A position is found where a mate in one is known and the search claims one whose turn, replayed whole, the detector judges checkmate; missed where one is known and the search claims none; not finished where the search was stopped at 7,200 processor seconds. A root stops when its generator is exhausted (every legal turn yielded), at its node budget, or at its budget of positions held. No root was stopped by the memory ceiling, and no search claimed a mate whose turn does not replay or does not mate.
+
+### What each setting finds of the 503
+
+| Generator nodes / positions held | Found | Missed | Not finished | Of the 475 the enumeration shows: found, missed, not finished | Of the 28 undecided: found, missed |
+| --- | ---: | ---: | ---: | --- | --- |
+| 100,000 / 100,000 | 486 | 17 | 0 | 462, 13, 0 | 24, 4 |
+| 3,000,000 / 100,000 | 496 | 6 | 1 | 469, 5, 1 | 27, 1 |
+| 3,000,000 / 200,000 | 496 | 5 | 2 | 469, 4, 2 | 27, 1 |
+
+- **Against the defaults,** 3,000,000 nodes with 100,000 held finds eleven more (t0db-0005 turn 30, t0db-0053 turn 41, t0db-0261 turn 29, t0db-0310 turn 46, t0db-0365 turn 22, t0db-0428 turn 28, t0db-0564 turn 49, t0db-0592 turn 67, t0db-0651 turn 31, t0db-0702 turn 42, t0db-0759 turn 47) and does not finish one the defaults find (t0db-0226 turn 33). With 200,000 held it finds those eleven and t0db-0045 turn 32, and does not finish two the defaults find (t0db-0226 turn 33 and t0db-0347 turn 34).
+- **Where no mate in one is known,** no setting claims one: 594 positions, 1,782 searches.
+- **Missed at all three settings:** t0db-0053 turn 42, t0db-0174 turn 34, t0db-0589 turn 40, t0db-0654 turn 44, t0db-0666 turn 39.
+
+| Boards | Positions | 100,000 / 100,000: found, missed, not finished | 3,000,000 / 100,000: found, missed, not finished | 3,000,000 / 200,000: found, missed, not finished |
+| --- | ---: | --- | --- | --- |
+| <50 | 335 | 330, 5, 0 | 333, 1, 1 | 333, 0, 2 |
+| 50-99 | 159 | 147, 12, 0 | 154, 5, 0 | 154, 5, 0 |
+| 100-199 | 9 | 9, 0, 0 | 9, 0, 0 | 9, 0, 0 |
+| 200+ | 0 | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
+| all | 503 | 486, 17, 0 | 496, 6, 1 | 496, 5, 2 |
+
+### The seventeen with a mate known and no claim at the defaults
+
+Each cell: the result, with the place of the first mating turn among the root's children where one was found; the turns the root yielded; what stopped the root ("held" is the positions held). The thirteen of class "missed" are NM16's thirteen of 475; the four undecided are the positions where the search with every switch off claimed a mate that was confirmed and the all-on search claims none.
+
+| Position | Boards | Class on the all-on search | 100,000 / 100,000 | 3,000,000 / 100,000 | 3,000,000 / 200,000 |
+| --- | ---: | --- | --- | --- | --- |
+| t0db-0005 turn 30 | 50 | missed | missed; 17,006, nodes | found at 28,543; 100,001, held | found at 28,543; 200,006, held |
+| t0db-0045 turn 32 | 49 | missed | missed; 15,796, nodes | missed; 100,001, held | found at 133,785; 135,485, exhausted |
+| t0db-0053 turn 41 | 58 | missed | missed; 19,362, nodes | found at 87,453; 100,001, held | found at 87,453; 200,001, held |
+| t0db-0053 turn 42 | 61 | missed | missed; 15,027, nodes | missed; 100,001, held | missed; 200,001, held |
+| t0db-0174 turn 34 | 59 | missed | missed; 8,767, nodes | missed; 100,001, held | missed; 200,001, held |
+| t0db-0261 turn 29 | 43 | missed | missed; 17,887, nodes | found at 98,612; 100,001, held | found at 98,612; 200,001, held |
+| t0db-0310 turn 46 | 66 | undecided | missed; 22,904, nodes | found at 42,607; 100,022, held | found at 42,607; 200,002, held |
+| t0db-0365 turn 22 | 27 | missed | missed; 14,760, nodes | found at 15,319; 100,002, held | found at 15,319; 154,654, exhausted |
+| t0db-0428 turn 28 | 37 | missed | missed; 18,235, nodes | found at 74,709; 100,001, held | found at 74,709; 200,001, held |
+| t0db-0564 turn 49 | 54 | missed | missed; 14,192, nodes | found at 52,189; 100,001, held | found at 52,189; 200,001, held |
+| t0db-0589 turn 40 | 57 | missed | missed; 15,765, nodes | missed; 100,003, held | missed; 200,001, held |
+| t0db-0592 turn 67 | 77 | missed | missed; 16,852, nodes | found at 19,547; 100,001, held | found at 19,547; 200,001, held |
+| t0db-0651 turn 31 | 48 | missed | missed; 16,630, nodes | found at 83,836; 100,003, held | found at 83,836; 200,001, held |
+| t0db-0654 turn 44 | 59 | missed | missed; 19,312, nodes | missed; 100,001, held | missed; 200,003, held |
+| t0db-0666 turn 39 | 63 | undecided | missed; 17,757, nodes | missed; 100,002, held | missed; 200,018, held |
+| t0db-0702 turn 42 | 53 | undecided | missed; 16,435, nodes | found at 19,957; 100,002, held | found at 19,957; 200,010, held |
+| t0db-0759 turn 47 | 63 | undecided | missed; 17,802, nodes | found at 42,736; 100,001, held | found at 42,736; 200,001, held |
+
+### The three searches not finished
+
+Each is a position the defaults find. Each was stopped at two hours of processor time with a mating turn already met and the root still searching the turns after it, so it makes no claim and is counted neither found nor missed.
+
+| Position | Boards | Generator nodes / positions held | Result | Root's turns yielded | Root's turns searched | Root stop | First mating child | All generators' nodes | Detector calls | Search nodes | Processor s |
+| --- | ---: | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| t0db-0226 turn 33 | 40 | 100,000 / 100,000 | found | 14,644 | 14,644 | nodes | 32 | 84,653,518 | 353 | 94,848 | 77.7 |
+| t0db-0226 turn 33 | 40 | 3,000,000 / 100,000 | not finished | 75,500 | 75,499 | stopped at two hours | 32 | 9,444,578,686 | 2,534 | 617,472 | 7,304.5 |
+| t0db-0226 turn 33 | 40 | 3,000,000 / 200,000 | not finished | 80,740 | 80,739 | stopped at two hours | 32 | 11,081,641,189 | 3,020 | 660,480 | 7,205.1 |
+| t0db-0347 turn 34 | 49 | 100,000 / 100,000 | found | 17,838 | 17,838 | nodes | 9 | 52,385,186 | 164 | 155,688 | 86.7 |
+| t0db-0347 turn 34 | 49 | 3,000,000 / 100,000 | found | 100,004 | 100,004 | positions held | 9 | 1,918,067,422 | 25 | 871,873 | 3,512.5 |
+| t0db-0347 turn 34 | 49 | 3,000,000 / 200,000 | not finished | 154,077 | 154,076 | stopped at two hours | 9 | 5,469,163,503 | 715 | 1,372,160 | 7,252.0 |
+
+### The place of the first mating turn among the root's children
+
+Over the found of the 503. At every search that finished, in both parts, the root searched every turn its generator yielded, those after the mating turn as those before it.
+
+| Generator nodes / positions held | Found | First | 2 to 10 | 11 to 100 | 101 to 1,000 | 1,001 to 10,000 | 10,001 to 100,000 | Over 100,000 | Median | Latest |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 / 100,000 | 486 | 62 | 123 | 176 | 71 | 43 | 11 | 0 | 20 | 17,242 |
+| 3,000,000 / 100,000 | 496 | 62 | 123 | 175 | 71 | 43 | 22 | 0 | 22 | 98,612 |
+| 3,000,000 / 200,000 | 496 | 62 | 122 | 175 | 71 | 43 | 22 | 1 | 23 | 133,785 |
+
+The eleven positions that 3,000,000 nodes add to those the defaults find have their first mating turn at root child 15,319 to 98,612, and t0db-0045 turn 32 has it at 133,785.
+
+### What stops the root
+
+| Generator nodes / positions held | Positions | Exhausted | Node budget | Positions held | Not finished | Root's turns: median; most | Most turns of an exhausted root | Most generator nodes of an exhausted root |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 100,000 / 100,000, all 1,097 | 1,097 | 915 | 182 | 0 | 0 | 65; 22,904 | 13,223 | 77,093 |
+| 3,000,000 / 100,000, all 1,097 | 1,097 | 937 | 0 | 159 | 1 | 65; 100,022 | 98,175 | 708,249 |
+| 3,000,000 / 200,000, all 1,097 | 1,097 | 955 | 0 | 140 | 2 | 65; 200,020 | 198,710 | 1,684,175 |
+| 100,000 / 100,000, the 503 | 503 | 344 | 159 | 0 | 0 | 2,608; 22,904 | 13,122 | 77,093 |
+| 3,000,000 / 100,000, the 503 | 503 | 362 | 0 | 140 | 1 | 2,608; 100,022 | 98,175 | 708,249 |
+| 3,000,000 / 200,000, the 503 | 503 | 377 | 0 | 124 | 2 | 2,608; 200,020 | 198,710 | 1,684,175 |
+| 100,000 / 100,000, every 25th, 615 | 615 | 588 | 27 | 0 | 0 | 55; 20,127 | 13,223 | 64,069 |
+| 3,000,000 / 100,000, every 25th, 615 | 615 | 592 | 0 | 23 | 0 | 55; 100,010 | 70,933 | 490,385 |
+| 3,000,000 / 200,000, every 25th, 615 | 615 | 595 | 0 | 20 | 0 | 55; 200,004 | 139,056 | 888,830 |
+
+- **At the defaults** the node budget stops 182 of the 1,097 roots (27 of the 615 at every 25th place), after 7,729 to 22,904 turns and 100,093 to 100,506 generator nodes, at 20 to 176 boards. None is stopped by its positions held.
+- **At 3,000,000 nodes** no root is stopped by its node budget. Of those 182, with 100,000 held 22 are exhausted, 159 stop at the positions held (after 438,932 to 1,018,741 generator nodes) and 1 is not finished; with 200,000 held 40 are exhausted, 140 stop at the positions held (after 906,763 to 2,016,872 generator nodes) and 2 are not finished.
+- **Every root the defaults exhaust** (915) is exhausted at the other two settings, with the same turns, the same generator nodes of its own and the same positions held.
+
+| Boards, every 25th | Positions | 100,000 / 100,000: exhausted, nodes, held, not finished | 3,000,000 / 100,000: exhausted, nodes, held, not finished | 3,000,000 / 200,000: exhausted, nodes, held, not finished |
+| --- | ---: | --- | --- | --- |
+| <50 | 513 | 501, 12, 0, 0 | 502, 0, 11, 0 | 503, 0, 10, 0 |
+| 50-99 | 94 | 82, 12, 0, 0 | 85, 0, 9, 0 | 87, 0, 7, 0 |
+| 100-199 | 8 | 5, 3, 0, 0 | 5, 0, 3, 0 | 5, 0, 3, 0 |
+| 200+ | 0 | 0, 0, 0, 0 | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| all | 615 | 588, 27, 0, 0 | 592, 0, 23, 0 | 595, 0, 20, 0 |
+
+### What a root's generator spends when it is exhausted, every 25th position
+
+From the run at 3,000,000 nodes and 200,000 held, which exhausts 595 of the 615 roots and stops 20 at the positions held. The count within 100,000 nodes is the count the defaults exhaust (588), and the count within 100,000 held is the count 3,000,000 nodes with 100,000 held exhaust (592). The widest exhausted root of the 615 yields 139,056 turns for 888,830 generator nodes.
+
+| Root's generator nodes, at most | 100 | 1,000 | 10,000 | 30,000 | 100,000 | 300,000 | 1,000,000 | 3,000,000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Roots exhausted, of 615 | 43 | 493 | 540 | 575 | 588 | 589 | 595 | 595 |
+
+| Root's positions held, at most | 100 | 1,000 | 10,000 | 30,000 | 100,000 | 200,000 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Roots exhausted, of 615 | 484 | 522 | 585 | 590 | 592 | 595 |
+
+### What the settings cost
+
+Sums over each group's searches, the three not finished included as far as they ran: where those stopped depends on this machine's speed, so the rows of all 1,097 and of the 503 at the two larger settings are this run's alone. The one not finished at 3,000,000 nodes and 100,000 held is 9,444,578,686 of that setting's all-generators' nodes and 7,304 of its processor seconds; the two at 200,000 held are 16,550,804,692 and 14,457. Seconds are for scale only.
+
+| Generator nodes / positions held | Positions | Root's generator nodes | All generators' nodes | Detector calls (searches with any) | Detector nodes | Search nodes | Processor s | Longest search, s |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 100,000 / 100,000, all 1,097 | 1,097 | 22,929,153 | 2,072,957,064 | 1,725 (34) | 30,819,879 | 15,077,025 | 2,340 | 128.1 |
+| 3,000,000 / 100,000, all 1,097 | 1,097 | 107,526,686 | 33,836,361,154 | 3,571 (18) | 55,128,718 | 72,117,849 | 33,681 | 7,304.5 |
+| 3,000,000 / 200,000, all 1,097 | 1,097 | 194,757,518 | 64,214,817,500 | 6,116 (20) | 129,357,267 | 131,904,913 | 61,756 | 7,252.0 |
+| 100,000 / 100,000, the 503 | 503 | 19,227,247 | 1,961,748,993 | 1,672 (32) | 30,799,297 | 13,671,847 | 2,206 | 128.1 |
+| 3,000,000 / 100,000, the 503 | 503 | 92,900,492 | 33,302,533,585 | 3,567 (17) | 55,125,388 | 66,809,769 | 32,898 | 7,304.5 |
+| 3,000,000 / 200,000, the 503 | 503 | 169,946,373 | 63,219,444,861 | 6,112 (19) | 129,353,937 | 123,011,675 | 60,204 | 7,252.0 |
+| 100,000 / 100,000, every 25th, 615 | 615 | 4,279,887 | 139,939,080 | 53 (2) | 20,582 | 1,741,257 | 170 | 24.9 |
+| 3,000,000 / 100,000, every 25th, 615 | 615 | 17,140,894 | 669,022,579 | 4 (1) | 3,330 | 6,765,910 | 962 | 181.2 |
+| 3,000,000 / 200,000, every 25th, 615 | 615 | 29,662,630 | 1,232,781,152 | 4 (1) | 3,330 | 11,649,854 | 2,017 | 358.8 |
+| 100,000 / 100,000, every 25th with no mate known, 594 | 594 | 3,701,906 | 111,208,071 | 53 (2) | 20,582 | 1,405,178 | 135 | 24.9 |
+| 3,000,000 / 100,000, every 25th with no mate known, 594 | 594 | 14,626,194 | 533,827,569 | 4 (1) | 3,330 | 5,308,080 | 784 | 181.2 |
+| 3,000,000 / 200,000, every 25th with no mate known, 594 | 594 | 24,811,145 | 995,372,639 | 4 (1) | 3,330 | 8,893,238 | 1,552 | 358.8 |
+
+| Generator nodes / positions held | Searches over 60 s | Over 600 s | Over 3,600 s | 90th percentile, s | 99th percentile, s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100,000 / 100,000 | 8 | 0 | 0 | 5.6 | 39.9 |
+| 3,000,000 / 100,000 | 70 | 10 | 2 | 29.2 | 537.4 |
+| 3,000,000 / 200,000 | 103 | 14 | 5 | 49.7 | 1,194.5 |
+
+The dearest searches at each setting:
+
+| Generator nodes / positions held | Position | Boards | Result | Root's turns | Root stop | All generators' nodes | Detector calls | Search nodes | Processor s |
+| --- | --- | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 100,000 / 100,000 | t0db-0476 turn 48 | 61 | found | 20,198 | nodes | 144,820,334 | 38 | 178,189 | 128.1 |
+| 100,000 / 100,000 | t0db-0703 turn 50 | 66 | found | 20,691 | nodes | 107,322,891 | 23 | 62,935 | 127.4 |
+| 100,000 / 100,000 | t0db-0347 turn 34 | 49 | found | 17,838 | nodes | 52,385,186 | 164 | 155,688 | 86.7 |
+| 100,000 / 100,000 | t0db-0039 turn 25 | 34 | found | 18,646 | nodes | 67,397,017 | 432 | 90,869 | 80.5 |
+| 3,000,000 / 100,000 | t0db-0226 turn 33 | 40 | not finished | 75,500 | stopped at two hours | 9,444,578,686 | 2,534 | 617,472 | 7,304.5 |
+| 3,000,000 / 100,000 | t0db-0360 turn 40 | 47 | found | 100,004 | positions held | 1,424,327,804 | 449 | 734,812 | 3,640.4 |
+| 3,000,000 / 100,000 | t0db-0347 turn 34 | 49 | found | 100,004 | positions held | 1,918,067,422 | 25 | 871,873 | 3,512.5 |
+| 3,000,000 / 100,000 | t0db-0703 turn 50 | 66 | found | 100,004 | positions held | 3,222,927,876 | 19 | 223,998 | 2,057.3 |
+| 3,000,000 / 200,000 | t0db-0347 turn 34 | 49 | not finished | 154,077 | stopped at two hours | 5,469,163,503 | 715 | 1,372,160 | 7,252.0 |
+| 3,000,000 / 200,000 | t0db-0226 turn 33 | 40 | not finished | 80,740 | stopped at two hours | 11,081,641,189 | 3,020 | 660,480 | 7,205.1 |
+| 3,000,000 / 200,000 | t0db-0666 turn 39 | 63 | missed | 200,018 | positions held | 6,924,623,924 | 658 | 1,478,484 | 5,746.7 |
+| 3,000,000 / 200,000 | t0db-0360 turn 40 | 47 | found | 200,001 | positions held | 1,614,221,324 | 489 | 1,484,689 | 4,697.9 |
+
+### The fourteen under ten settings
+
+Part 2: the all-on search's thirteen misses of set (a) and set (b)'s turn start 13850. Eleven of the fourteen are the positions of 8 December's table, made then on the search with every switch off (`G1c-mates.md`, "The eleven positions under other budgets"); its count is the last column.
+
+| Generator nodes / positions held | Found | Missed | Root stops (exhausted, nodes, positions held) | All generators' nodes | Processor s | Found of the eleven of 8 December | Found of them then, every switch off |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 100,000 / 100,000 | 0 | 14 | 0, 14, 0 | 44,284,050 | 66 | 0 | 0 |
+| 100,000 / 200,000 | 0 | 14 | 0, 14, 0 | 44,284,050 | 67 | 0 | 0 |
+| 300,000 / 100,000 | 3 | 11 | 0, 14, 0 | 115,968,253 | 165 | 1 | 3 |
+| 300,000 / 200,000 | 3 | 11 | 0, 14, 0 | 115,968,253 | 162 | 1 | 3 |
+| 1,000,000 / 100,000 | 8 | 6 | 0, 1, 13 | 287,836,120 | 393 | 5 | 5 |
+| 1,000,000 / 200,000 | 10 | 4 | 1, 13, 0 | 416,070,395 | 591 | 7 | 7 |
+| 3,000,000 / 100,000 | 8 | 6 | 0, 0, 14 | 296,939,752 | 404 | 5 | 5 |
+| 3,000,000 / 200,000 | 10 | 4 | 2, 0, 12 | 496,621,961 | 674 | 7 | 7 |
+| 10,000,000 / 100,000 | 8 | 6 | 0, 0, 14 | 296,939,752 | 402 | 5 | 5 |
+| 10,000,000 / 200,000 | 10 | 4 | 2, 0, 12 | 496,621,961 | 675 | 7 | 7 |
+
+Each cell: the result, with the place of the first mating turn among the root's children where one was found; the turns the root yielded; what stopped the root.
+
+| Position | Boards | 100,000 / 100,000 | 100,000 / 200,000 | 300,000 / 100,000 | 300,000 / 200,000 | 1,000,000 / 100,000 | 1,000,000 / 200,000 | 3,000,000 / 100,000 | 3,000,000 / 200,000 | 10,000,000 / 100,000 | 10,000,000 / 200,000 |
+| --- | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| t0db-0005 turn 30 | 50 | missed; 17,006, nodes | missed; 17,006, nodes | found at 28,543; 46,000, nodes | found at 28,543; 46,000, nodes | found at 28,543; 100,001, held | found at 28,543; 164,465, nodes | found at 28,543; 100,001, held | found at 28,543; 200,006, held | found at 28,543; 100,001, held | found at 28,543; 200,006, held |
+| t0db-0045 turn 32 | 49 | missed; 15,796, nodes | missed; 15,796, nodes | missed; 43,416, nodes | missed; 43,416, nodes | missed; 100,001, held | found at 133,785; 135,485, exhausted | missed; 100,001, held | found at 133,785; 135,485, exhausted | missed; 100,001, held | found at 133,785; 135,485, exhausted |
+| t0db-0053 turn 41 | 58 | missed; 19,362, nodes | missed; 19,362, nodes | missed; 57,065, nodes | missed; 57,065, nodes | found at 87,453; 100,001, held | found at 87,453; 186,110, nodes | found at 87,453; 100,001, held | found at 87,453; 200,001, held | found at 87,453; 100,001, held | found at 87,453; 200,001, held |
+| t0db-0053 turn 42 | 61 | missed; 15,027, nodes | missed; 15,027, nodes | missed; 42,287, nodes | missed; 42,287, nodes | missed; 100,001, held | missed; 149,693, nodes | missed; 100,001, held | missed; 200,001, held | missed; 100,001, held | missed; 200,001, held |
+| t0db-0174 turn 34 | 59 | missed; 8,767, nodes | missed; 8,767, nodes | missed; 27,598, nodes | missed; 27,598, nodes | missed; 98,273, nodes | missed; 98,273, nodes | missed; 100,001, held | missed; 200,001, held | missed; 100,001, held | missed; 200,001, held |
+| t0db-0261 turn 29 | 43 | missed; 17,887, nodes | missed; 17,887, nodes | missed; 53,700, nodes | missed; 53,700, nodes | found at 98,612; 100,001, held | found at 98,612; 182,831, nodes | found at 98,612; 100,001, held | found at 98,612; 200,001, held | found at 98,612; 100,001, held | found at 98,612; 200,001, held |
+| t0db-0365 turn 22 | 27 | missed; 14,760, nodes | missed; 14,760, nodes | found at 15,319; 49,379, nodes | found at 15,319; 49,379, nodes | found at 15,319; 100,002, held | found at 15,319; 152,336, nodes | found at 15,319; 100,002, held | found at 15,319; 154,654, exhausted | found at 15,319; 100,002, held | found at 15,319; 154,654, exhausted |
+| t0db-0428 turn 28 | 37 | missed; 18,235, nodes | missed; 18,235, nodes | missed; 58,414, nodes | missed; 58,414, nodes | found at 74,709; 100,001, held | found at 74,709; 196,941, nodes | found at 74,709; 100,001, held | found at 74,709; 200,001, held | found at 74,709; 100,001, held | found at 74,709; 200,001, held |
+| t0db-0564 turn 49 | 54 | missed; 14,192, nodes | missed; 14,192, nodes | missed; 43,099, nodes | missed; 43,099, nodes | found at 52,189; 100,001, held | found at 52,189; 143,831, nodes | found at 52,189; 100,001, held | found at 52,189; 200,001, held | found at 52,189; 100,001, held | found at 52,189; 200,001, held |
+| t0db-0589 turn 40 | 57 | missed; 15,765, nodes | missed; 15,765, nodes | missed; 46,031, nodes | missed; 46,031, nodes | missed; 100,003, held | missed; 172,693, nodes | missed; 100,003, held | missed; 200,001, held | missed; 100,003, held | missed; 200,001, held |
+| t0db-0592 turn 67 | 77 | missed; 16,852, nodes | missed; 16,852, nodes | found at 19,547; 56,538, nodes | found at 19,547; 56,538, nodes | found at 19,547; 100,001, held | found at 19,547; 174,863, nodes | found at 19,547; 100,001, held | found at 19,547; 200,001, held | found at 19,547; 100,001, held | found at 19,547; 200,001, held |
+| t0db-0651 turn 31 | 48 | missed; 16,630, nodes | missed; 16,630, nodes | missed; 49,783, nodes | missed; 49,783, nodes | found at 83,836; 100,003, held | found at 83,836; 168,259, nodes | found at 83,836; 100,003, held | found at 83,836; 200,001, held | found at 83,836; 100,003, held | found at 83,836; 200,001, held |
+| t0db-0654 turn 44 | 59 | missed; 19,312, nodes | missed; 19,312, nodes | missed; 53,042, nodes | missed; 53,042, nodes | missed; 100,001, held | missed; 172,160, nodes | missed; 100,001, held | missed; 200,003, held | missed; 100,001, held | missed; 200,003, held |
+| set (b) 13850 | 58 | missed; 18,069, nodes | missed; 18,069, nodes | missed; 54,840, nodes | missed; 54,840, nodes | missed; 100,001, held | found at 112,139; 176,801, nodes | missed; 100,001, held | found at 112,139; 200,001, held | missed; 100,001, held | found at 112,139; 200,001, held |
+
+- **None is found at 100,000 nodes,** and holding 200,000 positions changes no count while the node budget binds: at 100,000 and at 300,000 nodes the two rows are equal in every count.
+- **At 300,000 nodes** three are found (t0db-0005 turn 30, t0db-0365 turn 22, t0db-0592 turn 67). **At 1,000,000 nodes** eight are found with 100,000 held (t0db-0005 turn 30, t0db-0053 turn 41, t0db-0261 turn 29, t0db-0365 turn 22, t0db-0428 turn 28, t0db-0564 turn 49, t0db-0592 turn 67, t0db-0651 turn 31) and ten with 200,000 held (those, t0db-0045 turn 32 and set (b) 13850).
+- **3,000,000 and 10,000,000 nodes find what 1,000,000 finds** at the same positions held, and 10,000,000 is equal to 3,000,000 in every count.
+- **Four are found under no setting:** t0db-0053 turn 42, t0db-0174 turn 34, t0db-0589 turn 40, t0db-0654 turn 44. They are the four that 8 December's table finds under none.
+- **Beside 8 December's table,** on the eleven positions both hold: the same counts found from 1,000,000 nodes up, and one found at 300,000 nodes where the search with every switch off found three. t0db-0261 turn 29 and t0db-0651 turn 31 were found then at 300,000 nodes with the first mating turn at root child 42,109 and 41,144; here it is at 98,612 and 83,836, and they are found from 1,000,000 nodes. The two searches are different searches: the comparison is of counts, and no cause is read from it.
+
+### What the figures show, and nothing more
+
+- **Of the 503,** the defaults find 486, 3,000,000 nodes find 496 with either number of positions held, and the misses fall from 17 to 6 and 5. Of the 475 the enumeration shows, NM16's count, the misses are 13 at the defaults, 5 with one not finished at 3,000,000 nodes and 100,000 held, and 4 with two not finished at 200,000 held.
+- **Two positions the defaults find are not finished at a larger setting.** The defaults find each in under 90 s; at a larger setting the search is stopped at two hours, with its first mating turn among the root's first 32 children and the root still searching the turns after it.
+- **Five of the 503 are missed at all three settings,** and four of those five under all ten of part 2, 10,000,000 nodes included. At 3,000,000 nodes the five roots yield 100,001 to 100,003 turns with 100,000 held and 200,001 to 200,018 with 200,000 held, every one searched, and no child's search returns a proven mate.
+- **The node budget alone stops roots at the defaults** (182 of 1,097; 27 of every 25th position). At 3,000,000 nodes the positions held stop them instead, and the node budget stops none.
+- **Most roots are small.** Of every 25th position, 493 of 615 roots are exhausted within 1,000 generator nodes and 588 within 100,000; 20 are not exhausted at 3,000,000 nodes and 200,000 held.
+- **The cost is in the roots the defaults stop.** Those 182 roots take 93.7%, 99.4% and 99.7% of the processor seconds of all 1,097 at the three settings. All generators' nodes over every 25th position grow 4.8 and 8.8 times from the defaults to the two larger settings; over the 503 they grow 17.0 and 32.2 times, the searches not finished counted as far as they ran; the processor seconds over all 1,097 grow from 2,340 to 33,681 and 61,756. The 90th percentile of a search's seconds stays under a minute at every setting.
+- **Nothing here is a proposal.** The values of the four budgets and the cure of each of NM16's two clauses are Fergus's (ruling 7 of `G1c-mates.md`, whose alternatives stand as they were written; `docs/gates/G1c-step10.md`).
+
+### What else ran
+
+The load average at the searches' starts and ends was 2.1 to 12.4 across part 1 and 1.9 to 7.2 across part 2, with the measurement's own three processes in it. The owner's programs ran throughout, and no list of them was taken inside the run. Four minutes after its end the busiest, by `ps`, in percent of one core and by kind, were a game client at 15%, a system location service at 12%, a game's editor at 7%, the sound service at 5% and the window server at 4%, beside the session's three self-play processes (NM16's 1,000 games, which began when this run ended). During the run the session read CI's logs, edited reports, ran the documents check and tried the games' runner against a stand-in program for some seconds; it built nothing and ran no test or search beside it. CI's four runs of `d7c19a7`, two of `ci` and two of `selfplay-slice`, ran on GitHub's machines from 02:45 to 03:49.
