@@ -2061,3 +2061,163 @@ Each cell: the result, with the place of the first mating turn among the root's 
 ### What else ran
 
 The load average at the searches' starts and ends was 2.1 to 12.4 across part 1 and 1.9 to 7.2 across part 2, with the measurement's own three processes in it. The owner's programs ran throughout, and no list of them was taken inside the run. Four minutes after its end the busiest, by `ps`, in percent of one core and by kind, were a game client at 15%, a system location service at 12%, a game's editor at 7%, the sound service at 5% and the window server at 4%, beside the session's three self-play processes (NM16's 1,000 games, which began when this run ended). During the run the session read CI's logs, edited reports, ran the documents check and tried the games' runner against a stand-in program for some seconds; it built nothing and ran no test or search beside it. CI's four runs of `d7c19a7`, two of `ci` and two of `selfplay-slice`, ran on GitHub's machines from 02:45 to 03:49.
+
+## 29. How NM16's 1,000 self-play games end on the search with the eight pruning devices on (2026-12-25 and 2026-12-26)
+
+NM16 asks that 1,000 self-play games end in a verdict or at the cap with no illegal turn. Ruling 17 of `docs/gates/G1c-selfplay.md`, a delegate's for Fergus to confirm or reverse, has them played once the search is finished and the budgets are sized, in ranges of at most 25 games joined by `--combine`. Fergus named the search with the eight pruning devices on as the finished one on 24 December 2026 (`docs/gates/G1c-rulings-2026-12-24.md`), and the sizing's measurement (entry 28) had ended before the first game was played. "Once the budgets are sized" is read here as "once the sizing is measured": the games are played on the budgets as they are, a reading of the session's that is his to reverse. **This is the laptop's run. Ruling 17 has the run stand when the desktop has repeated the command, and that is owed.** Every game is `go nodes N` on one thread and reads no clock, so no figure but the seconds depends on the machine's load or its power. **These are figures, and the entry proposes nothing:** the cure of NM16's clause, by the generator's budgets or by the clause's words, is Fergus's (`G1c-selfplay.md`, ruling 2).
+
+- **Machine:** MacBook Air, Apple M4 (10 cores), 16 GB, fanless, macOS, the NEON path. **Not quiet** ("What else ran"). **The counts are Apple clang's alone:** CI's four targets play the slice's forty games, not the 1,000.
+- **Power:** on mains power until about 17:22 on 25 December, when the laptop was unplugged. The runner looks every half minute and pauses its processes after five minutes off mains power: it paused them at 17:26:58, with eight ranges whole and eight in flight. At 17:53:53, on Fergus's word that day ("let the games run on battery power"), the runner was started again to play on battery power while the charge is above 10%, and the paused processes went on: a pause of 1,615 s. From then it pauses them at its second look in a row that finds the charge at that floor or under and the laptop off mains power, and its log's words for such a pause are still "off mains power for five minutes". It paused them once more, from 19:58:57 to 20:18:59, for 1,202 s in all. That pause began when the charge had reached the floor and ended when the laptop was on mains power again, where it stayed to the run's end. The power watch's own log, each change of the state it wrote for the runner ("AC" lets the games play) with its reason: 17:53 AC (battery 84%); 19:58 BATT (battery 10% at or under 10%); 20:18 AC (mains). A pause changes no game and no checksum: the tool reads no clock.
+- **The tool:** `build/engine/fractal-selfplay` as built on 24 December from `f9e17d5`, the commit that turns the eight devices on by default (Apple clang 15.0.0 with libc++, Release, warnings as errors; SHA-256 `17d78862faf0c87b6c150c08ed7c3084aba6eaf4014d0a49d86680635c37b82f`). No source of the tool, the engine or the rules differs between `f9e17d5` and `d7c19a7`. The runner played a copy of that file kept beside its settings, so that no later build could change the tool between two ranges.
+- **Commit:** `d7c19a7` on `phase-1c-search`, the commit for which the workflow `selfplay-slice` printed the slice's pin on all four targets (runs 51617751509 and 51617761972).
+- **Settings, written at 10:51:12 on 25 December 2026 (Sydney time), before any game was played:** the tool's defaults, which are the slice pin's settings (seed 20261205; 300 nodes a turn for games 0 to 15 and N = 300 x (85 + r) / 100 for the rest; the cap of 200 turns or 400 boards; 4 root detector retries; the generator's and the detector's budgets at 100,000 nodes and 100,000 positions; the bootstrap net; one thread; 64 MiB of table; no clock), `--records build/t0db`, and `--no-recheck`, as the slice's check and the reading of entry 25 ran. Forty ranges of 25 consecutive games, one process a range. A process was to be stopped only when one game had taken more than six hours of the process's own processor time, the game then played alone for up to 24 hours and never replaced.
+- **Three changes after the run began, each written beside the settings with its time, and none able to change a game or a checksum.** At 16:33:57, with two ranges written: each undecided game is played alone with the recheck on after the run, as the reading's were (below). At 16:47:46, on Fergus's word that day: nine processes at once in place of three. At 17:53, on his word again: on battery power, to a floor of 10% of charge ("Power"). The runner was stopped and started again for each of the last two, and the processes then playing or paused were left to go on.
+- **Commands,** from the repository's root:
+
+  ```
+  fractal-selfplay --games A..B --records build/t0db --no-recheck --commit d7c19a7 --machine "MacBook Air, Apple M4, Apple clang 15.0.0, Release"     (each of the forty ranges)
+  fractal-selfplay --combine 0..24.txt 25..49.txt ... 975..999.txt                                                                              (the forty files, in order)
+  fractal-selfplay --games G..G --records build/t0db --commit d7c19a7 --machine "..."                                                           (each undecided game alone, the recheck on)
+  ```
+
+- **When:** 25 December 2026, from 16:18, when the sizing's last search had ended, to 00:08 on 26 December (Sydney time): three processes at once until 16:47, nine from then, and none from 17:26:58 to 17:53:53 and from 19:58:57 to 20:18:59, the runner's two pauses.
+- **One run each, a departure from the first delegate's condition 5.** The games are counts, and a second run of a range prints the same lines: the 251 games that the reading of 20 December played on the kept tree print the same lines here (below). Seconds are single runs, for scale only.
+- **The run's checks on itself.** 20 of the forty processes ended with status 0 and 11 with status 1, the tool's status for a range that holds an undecided end; the runner did not see the status of 9 (50..74, 125..149, 150..174, 175..199, 250..274, 275..299, 325..349, 350..374 and 375..399), whose processes were playing when it was started again, and each of those files is whole. Each of the forty files ends "complete 25 games", and together they hold games 0 to 999, each once. `--combine` took the forty and exited 1, its status for a whole run that holds an undecided end. No game reached the six-hour limit, so none was played alone and none is not ended; no process ended with an error. The session's own count of the 1,000 game lines equals the tool's first table and its `nm16:` line, and every range printed the same settings but for the line of the record games, which the tool loads only for a range that holds a game started from one: the thirty-two ranges of games 0 to 799 print `records none`, and the eight ranges of games 800 to 999 each print `records 464 record games, FNV-1a 64 11879391892468625045 of their numbers`.
+
+### The run's closing lines
+
+```
+checksum 14011802319388813988 over 1000 games (0 to 999)
+slice checksum 3231556643579234487 over 40 games (every 25th)
+nm16: 1000 of 1000 games: 681 verdicts, 301 at the cap, 18 undecided, 0 faults: the whole run; NOT MET
+undecided: game 12 (game 12 nodes 300 | source set-up Misc - Timeline Battleground)
+undecided: game 46 (game 46 nodes 258 | source set-up Misc - Timeline Strategos)
+undecided: game 52 (game 52 nodes 333 | source set-up Standard - Defended Pawn)
+undecided: game 130 (game 130 nodes 339 | source set-up Standard - Two Timelines)
+undecided: game 131 (game 131 nodes 300 | source set-up Standard - Half Reflected)
+undecided: game 284 (game 284 nodes 294 | source set-up Misc - Timeline Battleground)
+undecided: game 340 (game 340 nodes 291 | source set-up Standard - Defended Pawn)
+undecided: game 384 (game 384 nodes 300 | source set-up Standard)
+undecided: game 536 (game 536 nodes 333 | source set-up Small)
+undecided: game 584 (game 584 nodes 294 | source set-up Small)
+undecided: game 600 (game 600 nodes 333 | source set-up Small)
+undecided: game 632 (game 632 nodes 309 | source set-up Small)
+undecided: game 771 (game 771 nodes 345 | source set-up Standard - Half Reflected)
+undecided: game 815 (game 815 nodes 327 | source t0db-0195 turn 24)
+undecided: game 820 (game 820 nodes 327 | source t0db-0684 turn 20)
+undecided: game 890 (game 890 nodes 255 | source t0db-0671 turn 24)
+undecided: game 920 (game 920 nodes 291 | source t0db-0080 turn 12)
+undecided: game 972 (game 972 nodes 345 | source t0db-0678 turn 10)
+```
+
+**The slice checksum is the pin's** (`tools/inventory/selfplay-slice.txt`: 3231556643579234487), and the slice's forty games, those with g mod 25 = 0, end as the pin holds them: 29 verdicts, 10 at the cap and 1 undecided, game 600. It is the first of ruling 17's three conditions for the run to stand. The second was met on 25 December, when `selfplay-slice` printed that pin on all four targets for `d7c19a7`. The third, the desktop's repeat, is owed.
+
+### The ends
+
+| Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 to 15 (set-up starts, 300 nodes) | 8 | 1 | 3 | 3 | 1 | 16 |
+| 16 to 799 (set-ups with an opening) | 490 | 74 | 176 | 32 | 12 | 784 |
+| 800 to 999 (t0database starts) | 107 | 1 | 83 | 4 | 5 | 200 |
+| **All** | **605** | **76** | **262** | **39** | **18** | 1,000 |
+
+**681 of the 1,000 games end in a verdict, 301 at the cap and 18 undecided. No game had a fault:** the tool's count is 0. A fault is its word for an illegal turn, a verdict that the detector's cross-check contradicts, a game with no turn from any cause but the root's detector stopped by its budget, or a search that ends in the middle of a turn or fails (`G1c-selfplay.md`, "The cap, the ends and the faults"). An undecided end is a game in which the engine found no turn and proved none absent (ruling 2 of that report). **So NM16's self-play clause is not met by this search: 18 of 1,000.**
+
+### The undecided games
+
+| Game | Start | N | Opening | Engine turns | T | Boards | Timelines | Roots asked, again | Seconds | Alone, with the recheck on (the detector under 102,400,000 nodes) |
+| ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| 12 | set-up Misc - Timeline Battleground | 300 | 0/0 | 20 | 20 | 339 | 56 | 6, 1 | 450.8 | stopped too, by its budget (the reading's answer, on the kept tree) |
+| 46 | set-up Misc - Timeline Strategos | 258 | 6/6 | 10 | 16 | 80 | 20 | 1, 1 | 13.6 | a turn exists (the reading's answer, on the kept tree) |
+| 52 | set-up Standard - Defended Pawn | 333 | 4/4 | 26 | 30 | 397 | 83 | 4, 1 | 2,991.7 | not finished in two hours (the reading's answer, on the kept tree) |
+| 130 | set-up Standard - Two Timelines | 339 | 8/8 | 41 | 49 | 392 | 72 | 3, 1 | 16,073.3 | not made when this was written |
+| 131 | set-up Standard - Half Reflected | 300 | 6/6 | 19 | 25 | 324 | 76 | 4, 1 | 4,387.9 | not made when this was written |
+| 284 | set-up Misc - Timeline Battleground | 294 | 4/4 | 8 | 12 | 289 | 64 | 3, 1 | 5,341.6 | not made when this was written |
+| 340 | set-up Standard - Defended Pawn | 291 | 3/3 | 25 | 28 | 246 | 68 | 2, 1 | 369.0 | not made when this was written |
+| 384 | set-up Standard | 300 | 6/6 | 24 | 30 | 373 | 87 | 4, 1 | 1,569.4 | not made when this was written |
+| 536 | set-up Small | 333 | 1/1 | 16 | 17 | 294 | 106 | 1, 1 | 1,131.9 | not finished in two hours (the reading's answer, on the kept tree) |
+| 584 | set-up Small | 294 | 2/2 | 22 | 24 | 234 | 62 | 1, 1 | 1,318.1 | stopped too, by its budget (the reading's answer, on the kept tree) |
+| 600 | set-up Small | 333 | 1/1 | 34 | 35 | 287 | 71 | 2, 1 | 25.9 | stopped too, by its budget (the reading's answer, on the kept tree) |
+| 632 | set-up Small | 309 | 1/1 | 16 | 17 | 294 | 106 | 1, 1 | 1,075.5 | not made when this was written |
+| 771 | set-up Standard - Half Reflected | 345 | 8/8 | 21 | 29 | 173 | 43 | 2, 1 | 638.0 | not made when this was written |
+| 815 | t0db-0195 turn 24 | 327 | 0/0 | 21 | 45 | 300 | 61 | 4, 1 | 325.4 | stopped too, by its budget (the reading's answer, on the kept tree) |
+| 820 | t0db-0684 turn 20 | 327 | 0/0 | 11 | 31 | 275 | 63 | 2, 1 | 417.7 | not finished in two hours (the reading's answer, on the kept tree) |
+| 890 | t0db-0671 turn 24 | 255 | 0/0 | 4 | 28 | 54 | 14 | 1, 1 | 291.2 | not made when this was written |
+| 920 | t0db-0080 turn 12 | 291 | 0/0 | 15 | 27 | 179 | 51 | 1, 1 | 390.5 | not made when this was written |
+| 972 | t0db-0678 turn 10 | 345 | 0/0 | 22 | 32 | 298 | 34 | 7, 1 | 362.9 | not made when this was written |
+
+By start: 1 from a set-up's own start (games 0 to 15), 12 from a set-up after an opening (16 to 799) and 5 from a t0database position (800 to 999). At its last position each has between 54 and 397 boards on 14 to 106 timelines, after 4 to 41 engine turns. Every one is under the cap of 400 boards.
+
+**The rechecks.** Ruling 2 has an undecided game's last position "put once more to the detector under 102,400,000 nodes and the answer recorded". The ranges ran with `--no-recheck`, so each undecided game is played alone afterwards with the recheck on, and stopped and named "not finished" at two hours of its process's processor time, the reading's limit. The 8 games that the reading rechecked on the kept tree (12, 46, 52, 536, 584, 600, 815 and 820) print the same lines here, and are not rechecked again: the reading's answers are given, and are the reading's. Of the 10 others, 0 had an answer when this was written and 10 had none yet (130, 131, 284, 340, 384, 632, 771, 890, 920 and 972): theirs are recorded in `G1c-selfplay.md` when they end. The run's counts do not wait for them and do not depend on them: a recheck's answer is in no checksum.
+
+### Beside the reading of 20 December (entry 25)
+
+The reading's all-on arm played 251 of these games (0 to 99, 500 to 625 and 800 to 824) on the kept tree `a11163c`, whose search is this one. **All 251 print the same line here in every field but the seconds:** the same ends, engine turns, T, boards, timelines, depth and roots asked. Its 8 undecided games (12, 46, 52, 536, 584, 600, 815 and 820) are the run's undecided games among those 251.
+
+| Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| The reading's 251, on the kept tree (entry 25) | 154 | 18 | 59 | 12 | 8 | 251 |
+| The same 251, in this run | 154 | 18 | 59 | 12 | 8 | 251 |
+| The other 749, played here for the first time | 451 | 58 | 203 | 27 | 10 | 749 |
+
+The reading's rate, 8 in 251, gave about 32 undecided ends in 1,000 (entry 25's arithmetic). The run has 18: 8 in the reading's 251 and 10 in the other 749.
+
+### By set-up (the tool's first table)
+
+The tool's own table, with its three columns of refused starts joined into one (at the cap, mated, stalemated: a start that is refused is drawn again, `tools/bench/selfplay.cpp`).
+
+| Group | Games | Mate | Stalemate | Turn cap | Board cap | Undecided | Fault | Starts refused | Distinct games |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 50 | 19 | 0 | 0 | 30 | 1 | 0 | 0 | 48 |
+| Standard - Turn Zero | 50 | 19 | 0 | 1 | 30 | 0 | 0 | 0 | 50 |
+| Standard - Two Timelines | 50 | 9 | 0 | 0 | 40 | 1 | 0 | 0 | 49 |
+| Standard - Half Reflected | 50 | 13 | 0 | 4 | 31 | 2 | 0 | 0 | 50 |
+| Standard - Defended Pawn | 50 | 23 | 0 | 2 | 23 | 2 | 0 | 0 | 50 |
+| Standard - Reversed Royalty | 50 | 31 | 0 | 4 | 15 | 0 | 0 | 0 | 50 |
+| Very Small - Open | 50 | 50 | 0 | 0 | 0 | 0 | 0 | 4 | 47 |
+| Very Small | 50 | 49 | 0 | 1 | 0 | 0 | 0 | 6 | 48 |
+| Small | 50 | 41 | 0 | 0 | 5 | 4 | 0 | 0 | 49 |
+| Focused - Just Kings | 50 | 20 | 10 | 20 | 0 | 0 | 0 | 9 | 33 |
+| Focused - Just Pawns | 50 | 42 | 6 | 2 | 0 | 0 | 0 | 0 | 50 |
+| Focused - Just Brawns | 50 | 48 | 1 | 1 | 0 | 0 | 0 | 3 | 47 |
+| Misc - Timeline Battleground | 50 | 43 | 0 | 0 | 5 | 2 | 0 | 2 | 50 |
+| Misc - Timeline Tactician | 50 | 40 | 10 | 0 | 0 | 0 | 0 | 5 | 49 |
+| Misc - Timeline Strategos | 50 | 28 | 21 | 0 | 0 | 1 | 0 | 6 | 46 |
+| Misc - Timeline Formations | 50 | 23 | 27 | 0 | 0 | 0 | 0 | 9 | 49 |
+| t0database starts | 200 | 107 | 1 | 4 | 83 | 5 | 0 | 0 | 200 |
+| source: set-up start | 16 | 8 | 1 | 3 | 3 | 1 | 0 | 0 | 16 |
+| source: set-up and opening | 784 | 490 | 74 | 32 | 176 | 12 | 0 | 44 | 749 |
+| source: t0database | 200 | 107 | 1 | 4 | 83 | 5 | 0 | 0 | 200 |
+| **All** | 1,000 | 605 | 76 | 39 | 262 | 18 | 0 | 44 | 965 |
+
+**The turn cap.** 39 games run to the cap of 200 turns: Focused - Just Kings 20 of 50; Standard - Half Reflected 4 of 50; Standard - Reversed Royalty 4 of 50; t0database starts 4 of 200; Standard - Defended Pawn 2 of 50; Focused - Just Pawns 2 of 50; Standard - Turn Zero 1 of 50; Very Small 1 of 50; Focused - Just Brawns 1 of 50. Entry 25 found the same of the reading's games, 12 of 251 against 1 with every switch off, and it is reported there to Fergus; it is no fault and no failure of NM16's clause, and nothing was tuned.
+
+**Distinct games.** 965 of the 1,000 games are distinct by the tool's count, which takes a game's record from its source on: 35 games repeat, turn for turn from the same start, another game of their own set-up. All 35 are among the games that start from a set-up and an opening: Focused - Just Kings 17; Misc - Timeline Strategos 4; Very Small - Open 3; Focused - Just Brawns 3; Standard 2; Very Small 2; Standard - Two Timelines 1; Small 1; Misc - Timeline Tactician 1; Misc - Timeline Formations 1. No game that starts from a set-up alone or from a record is a repeat.
+
+### The roots that asked their detector (the tool's third table)
+
+The tool's own rows: the searches whose root asked its detector, those that asked it again, and the call at which it answered. "Never" is a root whose retries ran out.
+
+| Group | Searches | Asked | Asked again | Answered at call 1 | Call 2 | Call 3 | Call 4 | Call 5 | Never | Verdicts the cross-check left undecided |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Set-up start | 850 | 9 | 1 | 8 | 0 | 0 | 0 | 0 | 1 | 0 |
+| Set-up and opening | 17,692 | 519 | 17 | 502 | 2 | 1 | 1 | 1 | 12 | 0 |
+| T0database | 4,985 | 205 | 5 | 200 | 0 | 0 | 0 | 0 | 5 | 0 |
+| **All** | 23,527 | 733 | 23 | 710 | 2 | 1 | 1 | 1 | 18 | 0 |
+
+Of 23,527 searches, 733 asked the detector (3.12%), 23 of them more than once, and 18 never had an answer, as many as the run's 18 undecided games.
+
+### Seconds, for scale only
+
+The games' seconds sum to 207,852; the run took 28,177 s on the wall, from 16:18:56 to 00:08:33, of which 2,817 s were the runner's pauses. The longest games: 130 (16,073 s, undecided), 604 (10,429 s, cap boards), 756 (7,730 s, cap boards), 552 (6,586 s, mate), 284 (5,342 s, undecided), 352 (5,189 s, cap boards). 68 games took more than ten minutes, 15 more than an hour, and none six hours. The same 251 games took 45,184 s in the reading, with three processes at once, and 51,843 s here: other programs shared the machine differently each day, and the figures are not a comparison of the two trees.
+
+### What the figures show, and nothing more
+
+- **NM16's self-play clause is not met by the search with the eight devices on:** 18 of its 1,000 games end undecided, 681 in a verdict and 301 at the cap. No game had a fault.
+- **The run reproduces the slice's pin,** checksum and ends, and the reading's 251 games line for line.
+- **What they do not show.** The desktop's repeat, which ruling 17 asks before the run stands. Any target but Apple clang's: CI plays the slice's forty. How the search with every switch off ends the 1,000: it was not played, and the reading's 251 are entry 25's. Why a root's detector stops: each undecided end is a count here, and the roots' budgets are entry 28's subject.
+- **Nothing here is a proposal.** No budget, option, default or word of NM16 was changed for the run or after it.
+
+### What else ran
+
+Other programs of the owner's shared the machine throughout. Of the session's own: until 16:47 three processes played and after it nine, on ten cores, but for the runner's pauses; the documents' checks of the push of `58fb3b7` (the provenance check, the copy check, the search-call check and `harness.py verify`, twice, between 16:49 and 16:54); two trials of `--combine` and of this entry's own script on the ranges then whole; scripts that wait on CI; and agents that read files. No build, no test suite and no other search of the session's ran beside the games.
