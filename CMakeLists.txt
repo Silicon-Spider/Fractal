@@ -9,12 +9,17 @@
 #   t5d-tests        the copied tests, in their own in-house runner
 #   t5d-gate         the differential harness's engine adapter
 #   fractal_core     static library: Fractal's own engine code (include/fractal, src/)
+#   fractal          the engine: 5DUCI's command loop on standard input and output (src/main.cpp)
 #   fractal-tests    Fractal's tests of the copied code and of its own, on the same runner (tests/)
 #   fractal-bench    Phase 0 baseline speeds (docs/MEASUREMENTS.md)
 #   fractal-legality where the time of legality goes, and its answers by second routes
 #   fractal-relhist  attack-distance and placement histograms over t0database
 #   fractal-net      writes the bootstrap and test nets to net files, and inspects a net file
 #   fractal-evalcost what an evaluation costs by bucket, and the attack channel's share (NM6)
+#   fractal-searchcheck the search held to the rules engine on every t0database turn start
+#   fractal-evalshare the evaluation's share of search time at a fixed depth (NN12)
+#   fractal-notation every t0database game written as 5DUCI's position and read back
+#   fractal-optional what the t0database games play on optional boards, against the candidate set
 #
 # Configure into build/engine: the harness runs ./build/engine/t5d-gate.
 #   cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -50,6 +55,10 @@ option(FRACTAL_WERROR "Treat compiler warnings as errors" OFF)
 # file and line to each frame. MinGW has no sanitiser runtime: there the undefined-behaviour
 # checks alone run, each as a trap, with
 #   -DFRACTAL_SANITIZE=undefined -DCMAKE_CXX_FLAGS=-fsanitize-undefined-trap-on-error
+# In such a build the sweeps of tests/test_search_quiescence.cpp and tests/test_search_heuristics.cpp
+# take a sample of their positions through one helper, tests/sanitiser_sample.hpp
+# (docs/gates/G1c-quiescence.md, "The suite under the sanitisers"). The full sample: run the tests
+# with the environment variable FRACTAL_FULL_SAMPLE=1, which only a sanitised build reads.
 set(FRACTAL_SANITIZE "" CACHE STRING
     "Sanitisers for every target, compiled and linked: a list such as address;undefined, or thread (empty: none)")
 set(FRACTAL_SANITIZE_FLAGS "")
@@ -243,6 +252,17 @@ target_compile_definitions(t5d-tests PRIVATE
 #   kernels    the integer pipeline's kernels (spec 8.4, NM4): the scalar path, and the SIMD
 #              paths of the target - AVX2 and AVX-512 on x86-64, NEON on AArch64 - chosen at
 #              run time (include/fractal/kernels.hpp)
+#   search     the base of the search (spec 5.3-5.5, 6.1, 6.3): option scores, the candidate
+#              set, the budget rule, alpha-beta over whole turns with the proof rules
+#              (include/fractal/search.hpp); tools/check_search_calls.py holds its sources to
+#              the calls the search may not make
+#   tt         the transposition table (spec 6, NA2): the packed sub-move, the entries and
+#              their check word, replacement, and mate scores re-based by ply
+#              (include/fractal/tt.hpp); check_search_calls.py holds it to the same calls.
+#              The search's driver (the probe and store, the hint, PVS, iterative
+#              deepening, aspiration) is in search.cpp
+#   notation   the text of 5DUCI (spec 11): moves, turns, lines and `position`, read and
+#              written (include/fractal/notation.hpp)
 #
 # Each SIMD path is a file of its own, and only that file is compiled with its instruction
 # set: kernels_avx2.cpp with -mavx2, kernels_avx512.cpp with -mavx512f -mavx512bw. Those
@@ -267,18 +287,33 @@ endif()
 message(STATUS "Fractal kernel paths compiled: ${FRACTAL_KERNEL_PATHS} (${CMAKE_SYSTEM_PROCESSOR})")
 
 add_library(fractal_core STATIC
+  src/bench.cpp
+  src/engine.cpp
   src/eval.cpp
   src/evaluator.cpp
   src/features.cpp
   ${FRACTAL_KERNEL_SOURCES}
   src/net.cpp
   src/net_file.cpp
-  src/relations.cpp)
+  src/notation.cpp
+  src/protocol.cpp
+  src/relations.cpp
+  src/search.cpp
+  src/timeman.cpp
+  src/tt.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(fractal_core PUBLIC t5d_core)
+# The engine object (src/engine.cpp) runs its searches on threads of their own (Lazy SMP, NA8).
+find_package(Threads REQUIRED)
+target_link_libraries(fractal_core PUBLIC t5d_core Threads::Threads)
 if(FRACTAL_KERNEL_DEFINE)
   target_compile_definitions(fractal_core PRIVATE ${FRACTAL_KERNEL_DEFINE})
 endif()
+# `id name` (src/protocol.cpp) names the project's version.
+target_compile_definitions(fractal_core PRIVATE "FRACTAL_VERSION=\"${PROJECT_VERSION}\"")
+
+# The engine (spec 11, NE1): 5DUCI's command loop, reading standard input.
+add_executable(fractal src/main.cpp)
+target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 
 # ---- Fractal's own tests (new code, not copied; spec 3.6) ----------------------------
 #
@@ -288,7 +323,29 @@ endif()
 # test_net_file of Fractal's own (which share the random games and the colour swap of
 # tests/relation_games.hpp, and the last three the hand-built positions of
 # tests/eval_positions.hpp). test_symmetry holds the copied rules engine to the colour swap
-# and the file mirror (spec 12.1, NM18). A second runner, so the copied suite stays exactly
+# and the file mirror (spec 12.1, NM18). test_search_base holds the base of the search to plain
+# minimax on tiny multiverses (NM15) and to the proof rules (spec 5.3-5.5, 6.3); it shares the
+# hand-built checkmate and stalemate of tests/mate_positions.hpp with test_symmetry, and keeps its
+# reference minimax, positions and node checks in tests/search_reference.hpp for the search's
+# later suites. test_tt holds the transposition table and the packed sub-move (spec 6, NA2).
+# test_search_driver holds the driver - the table in the search, the hint, PVS, iterative
+# deepening and aspiration (spec 6, 6.1; NA1, NA2) - to the same reference, NM15 again.
+# test_search_quiescence holds quiescence (spec 6.2, NA5): the quiescence scorer and the exchange
+# test to the reference's own reading of a capture turn, the evaluator's facts, the table's tag,
+# and the q-node to plain minimax with Q at its horizon (NM15 again), its caps, check status from
+# the royal flags and the table at the horizon. test_search_heuristics holds the heuristics (spec
+# 5.3, 6.1 steps 3, 4, 6 and 8; NT4, NA3, NA4): their options and tag, the typing of a result of
+# less depth than needed, every switch off as the quiescence piece's search node for node, and
+# every node's claims and stores to the same reference at the depth each is of (NM15 again).
+# test_notation holds the text of 5DUCI to the moves and states of the rules engine (spec 11).
+# test_timeman holds the time manager's limits to hand-computed cases (spec 6, NA7); test_engine
+# the engine object - its options, its one end record a go, its limits and NE4's determinism -
+# and the memory division (G1b.md ruling 11); test_threads Lazy SMP (NA8), the suite the
+# thread-sanitiser job is for (NM17). test_selfplay holds NM16's self-play tool (its library,
+# tools/bench/selfplay.cpp) to its definitions. test_evalshare holds NN12's tool, the evaluation's
+# share of search time (its library, tools/bench/evalshare.cpp), to its definitions; it starts no
+# thread. test_engine, test_threads and test_selfplay start threads.
+# A second runner, so the copied suite stays exactly
 # the copied suite. test_net_file replaces the program's global operator new and delete with
 # malloc and free, to watch allocations (its header comment).
 #
@@ -299,23 +356,38 @@ endif()
 add_executable(fractal-tests
   engine/tests/test_main.cpp
   tests/test_capi_game.cpp
+  tests/test_engine.cpp
   tests/test_eval.cpp
+  tests/test_evalshare.cpp
   tests/test_evaluator.cpp
   tests/test_features.cpp
   tests/test_inline_vector.cpp
   tests/test_kernels.cpp
   tests/test_legality.cpp
+  tests/test_mates_in_one.cpp
   tests/test_net_file.cpp
+  tests/test_notation.cpp
   tests/test_pool.cpp
+  tests/test_protocol.cpp
   tests/test_relations.cpp
+  tests/test_search_base.cpp
+  tests/test_search_driver.cpp
+  tests/test_search_heuristics.cpp
+  tests/test_search_quiescence.cpp
+  tests/test_selfplay.cpp
   tests/test_small_words.cpp
   tests/test_symmetry.cpp
+  tests/test_threads.cpp
+  tests/test_timeman.cpp
+  tests/test_tt.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)
 # test_legality runs generators on threads of their own (a search's tables are kept per thread).
 find_package(Threads REQUIRED)
-target_link_libraries(fractal-tests PRIVATE fractal_core t5d_core t5d_tools Threads::Threads)
+target_link_libraries(fractal-tests PRIVATE fractal_evalshare fractal_mates fractal_selfplay fractal_core t5d_core t5d_tools Threads::Threads)
+# test_selfplay reads the repository's split of t0database (data/splits) and its set-up table.
+target_compile_definitions(fractal-tests PRIVATE "FRACTAL_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
 
 # ---- Fractal's Phase 0 tools (new code, not copied) ---------------------------------
 
@@ -351,6 +423,50 @@ target_compile_definitions(fractal-evalcost PRIVATE
   "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
   "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
 
+# Spec 5.4, 6.3 (NA6, NA9), NM16: the search on every t0database turn start under a node limit,
+# held to the rules engine, with what its generators spent; with --mates, NM16's mates in one
+# (fractal_mates, below).
+add_executable(fractal-searchcheck tools/bench/fractal_searchcheck.cpp)
+target_link_libraries(fractal-searchcheck PRIVATE fractal_mates fractal_selfplay fractal_core t5d_core)
+
+# Spec 11 (NE1): every t0database game written as 5DUCI's `position` and read back.
+add_executable(fractal-notation tools/bench/fractal_notation.cpp)
+target_link_libraries(fractal-notation PRIVATE fractal_core t5d_core)
+
+# Spec 5.3, 5.5 (NT6): the turns the t0database games play on optional boards, by class, read by
+# the search's own scorer; a measurement for docs/MEASUREMENTS.md, run by no test.
+add_executable(fractal-optional tools/bench/fractal_optional.cpp)
+target_link_libraries(fractal-optional PRIVATE fractal_core t5d_core)
+
+# NM16 (spec 12.1; 9.2, ND13): the self-play games, their cap, their ends and their checksums.
+# The logic and the program's run are a library (tools/bench/selfplay.cpp, selfplay_run.cpp) that
+# Fractal's suite links too (tests/test_selfplay.cpp); the program is its main.
+add_library(fractal_selfplay STATIC tools/bench/selfplay.cpp tools/bench/selfplay_run.cpp)
+target_include_directories(fractal_selfplay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
+target_link_libraries(fractal_selfplay PUBLIC fractal_core t5d_core)
+add_executable(fractal-selfplay tools/bench/fractal_selfplay.cpp)
+target_link_libraries(fractal-selfplay PRIVATE fractal_selfplay fractal_core t5d_core)
+
+# NM16's first clause (spec 12.1): every mate in one in the start games found at depth one, the
+# mode `fractal-searchcheck --mates`. Its library (tools/bench/mates_in_one.cpp) reads the start
+# games through the self-play tool's library; Fractal's suite links it too (tests/test_mates_in_one.cpp).
+add_library(fractal_mates STATIC tools/bench/mates_in_one.cpp)
+target_include_directories(fractal_mates PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
+target_link_libraries(fractal_mates PUBLIC fractal_selfplay fractal_core t5d_core)
+
+# NN12 (spec 8.5): the evaluation's share of search time, each position searched to a fixed depth
+# with the evaluator's timers on and off. Its library (tools/bench/evalshare.cpp) is the program's
+# work; Fractal's suite links it too (tests/test_evalshare.cpp).
+add_library(fractal_evalshare STATIC tools/bench/evalshare.cpp)
+target_include_directories(fractal_evalshare PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench)
+target_link_libraries(fractal_evalshare PUBLIC fractal_core t5d_core)
+target_compile_definitions(fractal_evalshare PRIVATE
+  "FRACTAL_BUILD_TYPE=\"${CMAKE_BUILD_TYPE}\""
+  "FRACTAL_CXX_FLAGS=\"${FRACTAL_FLAGS_TEXT}\""
+  "FRACTAL_COMPILER=\"${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\"")
+add_executable(fractal-evalshare tools/bench/fractal_evalshare.cpp)
+target_link_libraries(fractal-evalshare PRIVATE fractal_evalshare fractal_core t5d_core)
+
 # ---- MinGW: no dependence on the toolchain's runtime DLLs ---------------------------
 #
 # With MSYS2's MinGW-w64 g++, libstdc++, libgcc and winpthreads are DLLs of the
@@ -358,7 +474,7 @@ target_compile_definitions(fractal-evalcost PRIVATE
 
 if(MINGW)
   target_link_options(t5d PRIVATE -static-libgcc -static-libstdc++ -static)
-  foreach(exe t5d-tests t5d-gate fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost)
+  foreach(exe t5d-tests t5d-gate fractal fractal-tests fractal-bench fractal-relhist fractal-net fractal-legality fractal-evalcost fractal-searchcheck fractal-evalshare fractal-notation fractal-optional fractal-selfplay)
     target_link_options(${exe} PRIVATE -static)
   endforeach()
 endif()
