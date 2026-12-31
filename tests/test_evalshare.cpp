@@ -638,6 +638,14 @@ TEST(evalshare_the_default_is_the_searchs_default) {
               es::options_text(defaults).size(), static_cast<unsigned long long>(nodes));
   // Not vacuous: the text names the fields, and the searches searched.
   CHECK(has(es::options_text(defaults), "eval_cache ") && has(es::options_text(defaults), "rank_pruning "));
+  // The turn finder's settings and the q-nodes' generator budget are in it, each by its value.
+  fractal::SearchOptions finder;
+  finder.turn_finder = fractal::TurnFinderUse::BeforeDetector;
+  finder.turn_finder_nodes = 12345;
+  finder.turn_finder_conflicts = 678;
+  finder.quiescence_generator_nodes = 91011;
+  CHECK(has(es::options_text(finder), std::string(", turn_finder ") + fractal::turn_finder_use_name(finder.turn_finder) +
+                                          ", turn_finder_nodes 12345, turn_finder_conflicts 678, quiescence_generator_nodes 91011, "));
   CHECK(nodes > 0);
 }
 

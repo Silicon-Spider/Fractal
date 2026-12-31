@@ -462,7 +462,9 @@ std::string options_text(const fractal::SearchOptions& o) {
   std::ostringstream s;
   const auto on = [](bool b) { return b ? "on" : "off"; };
   s << "generator_nodes " << o.generator_nodes << ", generator_stored " << o.generator_stored << ", detector_nodes " << o.detector_nodes
-    << ", detector_stored " << o.detector_stored << ", root_detector_retries " << o.root_detector_retries << ", candidate_limit "
+    << ", detector_stored " << o.detector_stored << ", root_detector_retries " << o.root_detector_retries << ", turn_finder "
+    << fractal::turn_finder_use_name(o.turn_finder) << ", turn_finder_nodes " << o.turn_finder_nodes << ", turn_finder_conflicts "
+    << o.turn_finder_conflicts << ", quiescence_generator_nodes " << o.quiescence_generator_nodes << ", candidate_limit "
     << on(o.candidate_limit) << ", node_limit " << (o.node_limit ? std::to_string(*o.node_limit) : std::string("none")) << ", eval_cache "
     << o.eval_cache << ", evaluator.path " << (o.evaluator.path ? fractal::path_name(*o.evaluator.path) : "default") << ", evaluator.counting "
     << on(o.evaluator.counting) << ", evaluator.scope " << fractal::scope_name(o.evaluator.scope) << ", table_entries " << o.table_entries

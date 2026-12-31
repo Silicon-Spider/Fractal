@@ -95,6 +95,13 @@
 // budget, the go ends NoTurn, not marked stopped, with the reason "no legal turn was found, and
 // none was proven absent".
 //
+// TWO SETTINGS NO COMMAND REACHES. set_turn_finder (SearchOptions::turn_finder, Off by default)
+// and set_quiescence_generator_nodes (SearchOptions::quiescence_generator_nodes, 0 by default) are
+// set as the retries are, for NM16's self-play tool, and rebuild the table and the searches as
+// they do (both are in the table's tag). At their defaults the engine searches as if neither were
+// there. They are proposals, not ruled on (docs/gates/G1c-selfplay-review.md), so 5DUCI has no
+// option for them.
+//
 // THE ROOT'S DETECTOR IN THE END RECORD (EndRecord::root_detector). The end record carries the
 // main thread's search counters (EndRecord::counters, SearchOutcome::counters) and, because the
 // counters sum the detector's calls over every node, what the main thread's ROOTS did with their
@@ -444,6 +451,11 @@ class Engine {
   /// a sink). No 5DUCI command reaches it.
   std::optional<std::string> set_root_detector_retries(int retries);
   int root_detector_retries() const noexcept { return retries_; }
+  /// The turn finder's use, and a q-node's generator budget (SearchOptions::turn_finder and
+  /// quiescence_generator_nodes; the header comment, "Two settings no command reaches"): nothing,
+  /// or why it was refused (a use there is none of, a search running, a sink).
+  std::optional<std::string> set_turn_finder(TurnFinderUse use);
+  std::optional<std::string> set_quiescence_generator_nodes(std::uint64_t nodes);
 
   /// Builds the net's searches, the table and the threads' evaluators if an option changed
   /// since the last build: nothing, or why it could not (the next go then ends Failed).
@@ -523,6 +535,8 @@ class Engine {
   std::int64_t nodestime_ = kNodestimeDefault;
   std::string eval_file_;
   int retries_ = kMaxRootDetectorRetries;
+  TurnFinderUse turn_finder_ = TurnFinderUse::Off;
+  std::uint64_t quiescence_generator_nodes_ = 0;
   // What they build.
   std::unique_ptr<Net> net_;
   bool dirty_ = true;

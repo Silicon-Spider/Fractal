@@ -2493,10 +2493,16 @@ SearchOptions with_history(int turns, bool limit, bool history) {
   return o;
 }
 
-// Every counter of an outcome by name and value, with the outcome as digest() takes it.
+// Every counter of an outcome by name and value, with the outcome as digest() takes it - every counter the
+// search had when the digests were recorded. The turn finder's (finder_...) came after them: it is off in
+// every search digested here, so they are held to zero and left out.
 std::uint64_t digest_all(const SearchOutcome& out, bool even) {
   std::uint64_t h = digest(out, even);
   for (const auto& [name, value] : fractal::named_counters(out.counters)) {
+    if (std::string(name).starts_with("finder_")) {
+      if (value != 0) t5d_test::record_failure(__FILE__, __LINE__, std::string(name) + " counted with the turn finder off");
+      continue;
+    }
     h = fnv(h, std::string(name));
     h = fnv(h, value);
   }

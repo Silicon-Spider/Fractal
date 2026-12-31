@@ -29,8 +29,9 @@
 // THE ALLOCATION WATCH. This file replaces the global operator new and delete of the test
 // program with malloc and free. While a watch is on, it records the largest request and
 // refuses any over 16 MiB with std::bad_alloc, so that a reader that sized an allocation
-// from a header's claim fails the test instead of trying to allocate 4 GB. With no watch
-// on, it only forwards to malloc and free.
+// from a header's claim fails the test instead of trying to allocate 4 GB. It also fails the
+// one allocation another suite asks it to (tests/failing_allocation.hpp). With neither asked,
+// it only forwards to malloc and free.
 //
 // NOT IN A SANITISED BUILD (CMake's FRACTAL_SANITIZE, which defines FRACTAL_SANITIZED; NM17).
 // A sanitiser's runtime brings its own operator new and delete, and checks that what one
@@ -60,6 +61,7 @@
 #include <vector>
 
 #include "eval_positions.hpp"
+#include "failing_allocation.hpp"
 #include "fractal/eval.hpp"
 #include "fractal/features.hpp"
 #include "fractal/net.hpp"
@@ -99,6 +101,7 @@ constexpr std::size_t kWatchCap = std::size_t{16} << 20;
     }
     if (n > kWatchCap) throw std::bad_alloc();
   }
+  if (fractal_test::fail_this_allocation()) throw std::bad_alloc();
   void* p = std::malloc(n == 0 ? 1 : n);
   if (p == nullptr) throw std::bad_alloc();
   return p;

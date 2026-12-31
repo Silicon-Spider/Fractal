@@ -1395,6 +1395,10 @@ std::vector<std::pair<std::string, std::string>> printed_options(const fractal::
       {"detector_nodes", std::to_string(o.detector_nodes)},
       {"detector_stored", std::to_string(o.detector_stored)},
       {"root_detector_retries", std::to_string(o.root_detector_retries)},
+      {"turn_finder", fractal::turn_finder_use_name(o.turn_finder)},
+      {"turn_finder_nodes", std::to_string(o.turn_finder_nodes)},
+      {"turn_finder_conflicts", std::to_string(o.turn_finder_conflicts)},
+      {"quiescence_generator_nodes", std::to_string(o.quiescence_generator_nodes)},
       {"node_limit", o.node_limit ? std::to_string(*o.node_limit) : std::string("none")},
       {"table_entries", std::to_string(o.table_entries)},
       {"hint_replay", on(o.hint_replay)},
@@ -1452,7 +1456,7 @@ TEST(mates_the_programs_search_is_the_default_search_with_the_engines_net) {
               compared, d.eval_cache);
   // Not vacuous: the seam was called and every option compared.
   CHECK_EQ(compared, want.size());
-  CHECK_EQ(compared, std::size_t{20});
+  CHECK_EQ(compared, std::size_t{24});
 }
 
 // The program's --times file: the places of the positions it took, in order.

@@ -300,7 +300,9 @@ add_library(fractal_core STATIC
   src/relations.cpp
   src/search.cpp
   src/timeman.cpp
-  src/tt.cpp)
+  src/tt.cpp
+  src/turn_clauses.cpp
+  src/turn_finder.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The engine object (src/engine.cpp) runs its searches on threads of their own (Lazy SMP, NA8).
 find_package(Threads REQUIRED)

@@ -62,8 +62,8 @@
 //    skipped and every searched turn is proven to be worth at most its value. EXACT needs
 //    both.
 //  - A node SKIPPED A TURN when it stopped pulling turns while legal turns may have been left
-//    unsearched, for any reason: the candidate set, a stopped or failed generator, the
-//    detector's single witness, the node limit. An alpha-beta cut-off is not a skip; it
+//    unsearched, for any reason: the candidate set, a stopped or failed generator, the one
+//    turn the detector or the turn finder gave, the node limit. An alpha-beta cut-off is not a skip; it
 //    returns a lower bound as alpha-beta does. Neither is a cut-off by the hint, nor a cut by
 //    the table (THE TABLE). A node that skipped a turn never returns an
 //    EXACT or an UPPER bound: exact becomes LOWER and upper becomes NONE. So it can prove a
@@ -273,8 +273,8 @@
 // wall clock. Behind both stays the engine's memory ceiling (2 GiB, SearchBudget::max_bytes), a
 // ceiling in BYTES BY ESTIMATE, which may differ between targets and so must decide nothing in
 // a deterministic search: the budgets are meant to bind first, and the search COUNTS what
-// stopped each generator and each detector call so that a run shows whether the ceiling ever
-// bound. The engine's statistics name no limit; the search reads the stop (BudgetStop) from
+// stopped each generator and each detector call, and the turn finder's generator when it was the
+// ceiling, so that a run shows whether the ceiling ever bound. The engine's statistics name no limit; the search reads the stop (BudgetStop) from
 // what they record: the memory flag (SearchStats::stopped_by_memory); else more positions held
 // than the budget allowed (SearchStats::stored > max_stored, which only that limit's stop
 // leaves); else the node budget, the one limit left (no time limit is ever set). A stop by
@@ -303,6 +303,20 @@
 // can run out: the root has then found no turn and proved none absent, takes the unproven
 // evaluation as any node whose detector stopped does, and the outcome carries no turn and is
 // not marked stopped.
+// A Q-NODE's generator has the same budget, or SearchOptions::quiescence_generator_nodes in place
+// of generator_nodes when that is not 0 (0 by default).
+//
+// THE TURN FINDER (turn_finder.hpp; SearchOptions::turn_finder, OFF by default, a proposal until it
+// is ruled on: docs/gates/G1c-selfplay-review.md). Spec 5.4 has a node whose generator yielded no
+// turn ask the detector for one legal turn. Switched on, such a node also asks the turn finder,
+// which tries every single move as a whole turn, then a search that learns a clause from every turn
+// that fails (turn_clauses.hpp), then a generator that moves on as few optional boards as it can,
+// then new timelines one after another, with the clauses asked for the rest of the turn:
+// BEFORE the detector, or AFTER the detector's first call has stopped (at the
+// root, before the detector is asked again). The rest of the rule stands. A turn it finds is
+// replayed whole and searched as the node's one turn, exactly as a witness is; its generator
+// exhausted with no turn is an exhausted generator's proof; and when it answers nothing, that
+// proves nothing and the detector goes on as if the finder had not been asked.
 //
 // THE SEARCH (6.1, 6.3; NA6, NA9). Depth-first alpha-beta in negamax form, fail-soft, over
 // whole turns, to a fixed depth in turns, on one thread. At depth 0, the horizon's value: the
@@ -313,8 +327,9 @@
 // cut-off when a value reaches beta. VERDICTS from the rules
 // engine alone: a generator EXHAUSTED having yielded no turn, then t5d::in_check - mated, or
 // stalemate; or, where the generator yielded no turn and stopped, threw or was not built, the
-// detector's terminated proof that there is none, then t5d::in_check likewise. In the main
-// search in_check is asked at those two kinds of node and nowhere else; a q-node with turns
+// detector's terminated proof that there is none - or, with the turn finder on, the proof of its
+// generator, exhausted likewise - then t5d::in_check in the same way. In the main
+// search in_check is asked at those nodes and nowhere else; a q-node with turns
 // left asks it for its check status unless the royal flag spares the call (THE HORIZON, "Check
 // status"), and a q-node in check, which knows its status already, never asks it twice. A NODE LIMIT, when set,
 // stops the search deterministically: a node (other than the root) is not entered once the
@@ -704,7 +719,7 @@
 //     true there, and returns as_shallower of it of depth d: only the halves that hold deeper stay proven.
 // THE SKIP FLAG keeps every UPPER and EXACT honest: every way a node leaves a legal turn unsearched sets it - the
 // candidate set, a late-move cap's stop and each pass-over, a board-rank skip, a stopped or failed generator or an
-// unfit layout, the detector's witness, a child cut short (the node limit, the stop predicate, a search again cut
+// unfit layout, the one turn the detector or the turn finder gave, a child cut short (the node limit, the stop predicate, a search again cut
 // short with a shallower result in hand: CUT SHORT) - and a node that skipped returns LOWER or NONE, its mated
 // score unproven. An alpha-beta cut-off, a hint cut and a table cut are no skips: each returns LOWER or the entry's
 // claim. A reduction leaves no turn unsearched: it searches it shallower, and the take rule types what it finds.
@@ -762,6 +777,7 @@
 #include "fractal/net.hpp"
 #include "fractal/relations.hpp"
 #include "fractal/tt.hpp"
+#include "fractal/turn_finder.hpp"
 #include "t5d/check.hpp"
 #include "t5d/move.hpp"
 #include "t5d/search.hpp"
@@ -1112,6 +1128,15 @@ class OptionScorer final : public t5d::TurnScorer {
 
 // ==== C. The search's options, counters and hooks ===================================
 
+/// When a node whose generator yielded no turn asks the turn finder (SearchOptions::turn_finder).
+enum class TurnFinderUse : std::uint8_t {
+  Off = 0,         // never
+  AfterDetector,   // when the detector's first call stopped: at the root, before it is asked again
+  BeforeDetector,  // first; the detector is asked only when the finder answered nothing
+};
+
+const char* turn_finder_use_name(TurnFinderUse u) noexcept;
+
 /// What a search may spend and how it searches (header comment).
 struct SearchOptions {
   /// Generator nodes each generator may spend, on top of the position's move count (5.4); at
@@ -1132,6 +1157,18 @@ struct SearchOptions {
   /// on one root for an unbounded time and each game stays a function of its seed and
   /// settings (spec 9.2, ND7). It is in the table's tag with the four budgets.
   int root_detector_retries = kMaxRootDetectorRetries;
+  /// The turn finder (turn_finder.hpp; header comment, "The turn finder"): whether a node whose
+  /// generator yielded no turn asks it, before the detector or once the detector has stopped; the
+  /// dead ends its clause search may meet, in each of the two steps that ask it (conflicts and turns
+  /// played, together; 0: both are left out); and the nodes its generator may spend, on top of the position's move count (at least 1; it
+  /// may hold generator_stored positions). OFF: the budget rule as spec 5.4 words it. All three are in
+  /// the table's tag.
+  TurnFinderUse turn_finder = TurnFinderUse::Off;
+  std::uint64_t turn_finder_conflicts = kFinderConflicts;
+  std::uint64_t turn_finder_nodes = 10000;
+  /// Generator nodes a Q-NODE's generator may spend, on top of the position's move count, in check
+  /// or not; 0, the default: generator_nodes, as every other node's. In the table's tag.
+  std::uint64_t quiescence_generator_nodes = 0;
   /// "Mandatory boards only" below the root (5.5). Off: the full set everywhere.
   bool candidate_limit = true;
   /// The most nodes the search enters; none, no limit.
@@ -1353,7 +1390,7 @@ struct SearchCounters {
   std::uint64_t detector_nodes_spent = 0;  // summed over the calls
   std::uint64_t detector_stored_most = 0;
   std::uint64_t detector_proofs = 0;      // no legal turn, proven by the detector
-  std::uint64_t witnesses_searched = 0;
+  std::uint64_t witnesses_searched = 0;   // the turn finder's turns among them
   std::uint64_t witnesses_rejected = 0;   // failed the replay
   std::uint64_t unproven_evaluations = 0; // the detector stopped too
   std::uint64_t nodes_refused = 0;        // not entered: the node limit or the stop predicate
@@ -1417,6 +1454,19 @@ struct SearchCounters {
   std::uint64_t inner_evaluations = 0;    // static evaluations at nodes of depth >= 1 (6.1 step 3)
   std::uint64_t inner_checks_asked = 0;   // calls of in_check for their check status (counted in checks_asked too)
   std::uint64_t inner_checks_spared = 0;  // the royal flag spared that call (not in checks_spared, which is the q-nodes')
+  // The turn finder (header comment, "The turn finder"); all 0 with SearchOptions::turn_finder off.
+  std::uint64_t finder_calls = 0;
+  std::uint64_t finder_one_move = 0;      // answered by a turn of one move
+  std::uint64_t finder_clauses = 0;       // answered by its clause search
+  std::uint64_t finder_generator = 0;     // answered by its generator's first turn
+  std::uint64_t finder_timelines = 0;     // answered by its new timelines, one after another
+  std::uint64_t finder_proofs = 0;        // no legal turn, its generator exhausted
+  std::uint64_t finder_unanswered = 0;    // nothing found and nothing proven
+  std::uint64_t finder_failed = 0;        // a step of it after the first threw
+  std::uint64_t finder_conflicts_met = 0; // its clause searches' dead ends, summed as turn_finder_conflicts counts them
+  std::uint64_t finder_nodes_spent = 0;   // its generators' nodes, summed
+  std::uint64_t finder_root_turns = 0;    // root searches whose one turn was the finder's
+  std::uint64_t finder_stopped_by_memory = 0;  // its generator stopped by the ceiling in bytes: never meant to bind
 
   friend bool operator==(const SearchCounters&, const SearchCounters&) noexcept = default;
 };
@@ -1523,6 +1573,8 @@ struct NodeReport {
   bool verdict = false;        // mated or stalemate, from the rules engine
   bool detector = false;       // the detector was asked
   bool witness = false;        // the detector's witness was searched
+  bool finder = false;         // the turn finder was asked
+  bool finder_turn = false;    // the turn finder's turn was searched
   bool unproven_evaluation = false;
   /// The node's generator, read before it was destroyed (zero when none was built, or it
   /// threw): what stopped it, the nodes it spent, the most positions it held, its bytes by its
@@ -1645,9 +1697,10 @@ struct IterationReport;
 /// Test seams. The defaults are the engine's own functions and no hook.
 struct SearchSeams {
   /// Check status (R1). In the main search, asked only at a verdict: at a node whose generator
-  /// was exhausted having yielded no turn, or whose detector's terminated search proved there is
-  /// none. At a q-node with turns left, asked for its check status unless the royal flag spares
-  /// the call (header comment, "The horizon", and flag_covers_check).
+  /// was exhausted having yielded no turn, or whose detector's terminated search (or whose turn
+  /// finder's exhausted generator) proved there is none. At a q-node with turns left, asked for its
+  /// check status unless the royal flag spares the call (header comment, "The horizon", and
+  /// flag_covers_check).
   bool (*in_check)(const t5d::GameState&) = &t5d::in_check;
   /// The depth-first detector, always given a budget.
   t5d::MateResult (*detect_mate)(const t5d::GameState&, t5d::Detector, const t5d::SearchBudget&) = &t5d::detect_mate;
@@ -1677,7 +1730,8 @@ enum class RootTurn : std::uint8_t {
   None = 0,     // no legal turn was found
   Best,         // the best of the turns searched
   FirstPulled,  // no turn was searched to the end (the node limit): the generator's first
-  Witness,      // the detector's witness, searched
+  Witness,      // the one turn searched where the generator yielded none: the detector's witness,
+                // or the turn finder's turn (SearchCounters::finder_root_turns tells them apart)
   Hint,         // the root's replayed hint, its search cut short (the node limit)
 };
 
@@ -1838,6 +1892,16 @@ class Search {
   // The node limit reached, else the stop predicate polled (header comment).
   bool must_stop() const;
   t5d::MateResult ask_detector(const t5d::GameState& s, const t5d::SearchBudget& b, NodeReport& rep);
+  /// The turn finder asked and counted (header comment, "The turn finder").
+  FoundTurn ask_finder(const t5d::GameState& s, int ply, NodeReport& rep);
+  /// The answer at a node whose generator yielded no turn and was not exhausted: one legal turn,
+  /// the proof that there is none, or neither.
+  struct OneTurn {
+    std::optional<std::vector<t5d::Move>> turn;
+    bool by_finder = false;
+    bool none = false;
+  };
+  OneTurn ask_for_a_turn(const t5d::GameState& s, int ply, NodeReport& rep);
   bool replay(const t5d::GameState& s, const std::vector<t5d::Move>& moves, t5d::GameState& out);
   bool replay_packed(const t5d::GameState& s, std::span<const PackedMove> moves, Turn& turn, t5d::GameState& out);
   void store(const t5d::GameState& s, int ply, int depth, const SearchResult& r, const Turn* best, NodeReport& rep,
