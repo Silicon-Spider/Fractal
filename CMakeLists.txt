@@ -339,6 +339,8 @@ target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 # 5.3, 6.1 steps 3, 4, 6 and 8; NT4, NA3, NA4): their options and tag, the typing of a result of
 # less depth than needed, every switch off as the quiescence piece's search node for node, and
 # every node's claims and stores to the same reference at the depth each is of (NM15 again).
+# test_turn_finder holds the turn finder, its clause search and the q-nodes' own generator budget
+# (docs/gates/G1c-selfplay-review.md) to the rules engine, the detector and every legal turn listed.
 # test_notation holds the text of 5DUCI to the moves and states of the rules engine (spec 11).
 # test_timeman holds the time manager's limits to hand-computed cases (spec 6, NA7); test_engine
 # the engine object - its options, its one end record a go, its limits and NE4's determinism -
@@ -382,6 +384,7 @@ add_executable(fractal-tests
   tests/test_threads.cpp
   tests/test_timeman.cpp
   tests/test_tt.cpp
+  tests/test_turn_finder.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)

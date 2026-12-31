@@ -29,7 +29,7 @@
 // clause: some board it runs through must hold something else there. No rule is written here. What the
 // PLAN takes for granted is how a turn is put together: a board moves once, each move does in a turn what it
 // does alone, and the new timeline can come last. That holds under the default rules and under every other
-// reading of t5d/rules.hpp but Q3's, Q4's, Q6's and Q20's (tests/test_search_base.cpp, 15); where it does not,
+// reading of t5d/rules.hpp but Q3's, Q4's, Q6's and Q20's (tests/test_turn_finder.cpp, 5); where it does not,
 // the turn played whole comes out otherwise than planned, and the search ends with no answer or misses a turn.
 //
 // WHAT IT COSTS. A DEAD END is a conflict among the clauses or a full turn played, and the limit counts the
