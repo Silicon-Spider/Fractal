@@ -9,3 +9,7 @@ __pycache__/
 
 # Agent worktrees (Claude Code): never part of the tree.
 /.claude/worktrees/
+
+# Personal Claude Code files: per machine, never shared.
+/.claude/settings.local.json
+/CLAUDE.local.md
