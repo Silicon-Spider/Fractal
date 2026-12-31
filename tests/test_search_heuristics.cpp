@@ -104,6 +104,10 @@
 //    without it), and (d), a null cut in a zugzwang whose full-width value is below beta, with no null search under
 //    other rules, null searches cut short by the node limit and a null cut worth a mate score returned as beta; and the
 //    chain digest of all eight devices on. The sweep's rows of all eight on (all_eight_far) require every device to fire.
+//  - branches last (search.hpp, BRANCHES LAST; docs/gates/G1c-turn-order.md), whose own suite is tests/test_search_order.cpp:
+//    its two switches in the option and tag cases; the sweep's rows with it on alone, with every late-move cap 1, and with all
+//    eight on; the depth-three case's defaults; and the chain digest with it and all eight devices on. The rows and digests
+//    of the eight devices are made with it off, as they were recorded.
 //  - the second review of commits 4 and 5 (at 142dfb9): check_h_nodes asks nothing of step 6 of a node cut short in its null
 //    search, holds the late-move cap of the searched depth at every node past step 4 and every turn the rank rule weighed
 //    (NodeReport::rank_weighed); an IIR node's reductions, caps and rank bar at d - 1, node limits with reverse futility, IIR
@@ -629,7 +633,7 @@ HTally check_h_nodes(const std::vector<NodeLog>& nodes, int net, const SearchOpt
       std::optional<TurnGenerator> generator;
       if (recount) {
         if (!ordering) ordering = fractal::ordering_values(net_of(net));
-        scorer.emplace(n.state, *ordering, fractal::ScoreRole::Below);
+        scorer.emplace(n.state, *ordering, fractal::ScoreRole::Below, std::span<const fractal::PackedMove>{}, std::nullopt, o.branches_last_below);
         scorer->record_scores();
         counting.emplace(*scorer);
         t5d::SearchBudget b = t5d::SearchBudget::nodes(o.generator_nodes + static_cast<std::uint64_t>(t5d::count_moves(n.state)));
@@ -1216,10 +1220,12 @@ std::uint64_t digest(const SearchOutcome& out, bool even) {
 
 // THE DEFAULT OF EACH SWITCH as this tree leaves it: every one on. Each device was committed with its switch off (amendment
 // 1, B.1), and the piece's tenth commit turned all eight on together, here, in this one place: the options case and the tag
-// case read what they expect of SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1).
+// case read what they expect of SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1). The order's two
+// (search.hpp, BRANCHES LAST) came after the piece, on by default (docs/gates/G1c-turn-order.md).
 const std::map<std::string, bool>& switch_defaults() {
   static const std::map<std::string, bool> defaults{{"history", true}, {"killers", true}, {"reverse_futility", true}, {"null_move", true},
-                                                    {"iir", true},     {"late_move_caps", true}, {"lmr", true}, {"rank_pruning", true}};
+                                                    {"iir", true},     {"late_move_caps", true}, {"lmr", true}, {"rank_pruning", true},
+                                                    {"branches_last_root", true}, {"branches_last_below", true}};
   return defaults;
 }
 
@@ -1239,7 +1245,9 @@ TEST(heuristics_options_every_switch_on_by_default_off_in_plain_and_every_number
   const Switch switches[] = {{"history", &SearchOptions::history},       {"killers", &SearchOptions::killers},
                              {"reverse_futility", &SearchOptions::reverse_futility}, {"null_move", &SearchOptions::null_move},
                              {"iir", &SearchOptions::iir},               {"late_move_caps", &SearchOptions::late_move_caps},
-                             {"lmr", &SearchOptions::lmr},               {"rank_pruning", &SearchOptions::rank_pruning}};
+                             {"lmr", &SearchOptions::lmr},               {"rank_pruning", &SearchOptions::rank_pruning},
+                             {"branches_last_root", &SearchOptions::branches_last_root},
+                             {"branches_last_below", &SearchOptions::branches_last_below}};
   // The defaults of the switches as this tree leaves them (switch_defaults(): every one on since the tenth commit).
   const std::map<std::string, bool>& default_on = switch_defaults();
   CHECK_EQ(default_on.size(), std::size(switches));
@@ -1347,6 +1355,8 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
       {"late_move_caps", [](SearchOptions& x) { x.late_move_caps = !x.late_move_caps; }},
       {"lmr", [](SearchOptions& x) { x.lmr = !x.lmr; }},
       {"rank_pruning", [](SearchOptions& x) { x.rank_pruning = !x.rank_pruning; }},
+      {"branches_last_root", [](SearchOptions& x) { x.branches_last_root = !x.branches_last_root; }},
+      {"branches_last_below", [](SearchOptions& x) { x.branches_last_below = !x.branches_last_below; }},
       {"history_max", [](SearchOptions& x) { x.history_max -= 1; }},
       {"killer_moves", [](SearchOptions& x) { x.killer_moves += 1; }},
       {"rfp_depth", [](SearchOptions& x) { x.rfp_depth += 1; }},
@@ -1407,7 +1417,7 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
     }
   }
   CHECK_EQ(refused, changes.size());
-  CHECK_EQ(changes.size(), std::size_t{32});
+  CHECK_EQ(changes.size(), std::size_t{34});
   // The same, a field of the tag itself at a time: the defaulted == compares each.
   using Field = std::function<void(TableTag::HeuristicsTag&)>;
   const std::vector<Field> fields = {
@@ -1419,6 +1429,8 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
       [](TableTag::HeuristicsTag& x) { x.late_move_caps = !x.late_move_caps; },
       [](TableTag::HeuristicsTag& x) { x.lmr = !x.lmr; },
       [](TableTag::HeuristicsTag& x) { x.rank_pruning = !x.rank_pruning; },
+      [](TableTag::HeuristicsTag& x) { x.branches_last_root = !x.branches_last_root; },
+      [](TableTag::HeuristicsTag& x) { x.branches_last_below = !x.branches_last_below; },
       [](TableTag::HeuristicsTag& x) { ++x.history_max; },
       [](TableTag::HeuristicsTag& x) { ++x.killer_moves; },
       [](TableTag::HeuristicsTag& x) { ++x.rfp_depth; },
@@ -1470,6 +1482,8 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
   CHECK_EQ(defaults.late_move_caps, want.at("late_move_caps"));
   CHECK_EQ(defaults.lmr, want.at("lmr"));
   CHECK_EQ(defaults.rank_pruning, want.at("rank_pruning"));
+  CHECK_EQ(defaults.branches_last_root, want.at("branches_last_root"));
+  CHECK_EQ(defaults.branches_last_below, want.at("branches_last_below"));
   CHECK_EQ(defaults.history_max, 16384);
   CHECK_EQ(defaults.rfp_margin, 120);
   CHECK(defaults.late_move_cap == (std::array<std::int32_t, 4>{20, 32, 44, 56}));
@@ -1749,9 +1763,13 @@ struct SweepConfig {
   std::size_t least_main_claims;
 };
 
-// Every switch on, every number far from its default (the design's section 10): the sweep's "all on" row.
+// Every switch on, every number far from its default (the design's section 10): the sweep's "all on" row. The eight
+// devices' switches alone: this row, all_eight_far's and their floors were recorded before the order of branching moves
+// had its two (search.hpp, BRANCHES LAST), which have rows of their own below.
 void all_on_far(SearchOptions& x) {
   x.set_heuristics(true);
+  x.branches_last_root = false;
+  x.branches_last_below = false;
   x.history_max = 1;
   x.killer_moves = 1;
   x.rfp_depth = fractal::kMaxPly;
@@ -1805,6 +1823,11 @@ constexpr std::size_t kCapsFloors[] = {1000, 80, 600, 700};
 constexpr std::size_t kNullFloors[] = {1000, 80, 2000, 2000};
 constexpr std::size_t kAllEightFloors[] = {900, 1000};
 
+// The floors of the rows of the order of branching moves (claims, claims of the main search; alone, with every late-move
+// cap 1, with all eight on far from their defaults, and with board-rank pruning alone), set at about half of the first runs
+// of 31 December 2026 and 1 January 2027 (2,851 claims, 214 of the main search; 2,241 and 204; 1,327 and 1,563; and 1,543 and 1,779).
+constexpr std::size_t kOrderFloors[] = {1400, 100, 1100, 100, 650, 780, 750, 880};
+
 // THE FLOORS OF A SANITISER BUILD'S SAMPLE (the last reviews, E2's F7: a tenth of the Release floor is a number computed, not one
 // measured; the common brief's section 5: "only floors on the sample's size are restated with a stated number for the sample").
 // For each row of the default case, the claims and the claims of the main search its sample holds in a sanitiser build were
@@ -1835,9 +1858,14 @@ constexpr SampleFloor kSampleFloors[] = {
     {"board-rank pruning on alone, rank_after 0, rank_base 0, quiescence 0, limit off", 446, 511},  // the sample held 892 and 1022
     {"the null move on alone, null_min_depth 1, null_base 0, quiescence 2", 529, 32},  // the sample held 1059 and 64
     {"the null move on alone, null_min_depth 1, null_base 8, quiescence 0, limit off", 1023, 1127},  // the sample held 2046 and 2255
-    {"every switch on, the numbers far from their defaults, quiescence 2", 460, 31},  // the sample held 920 and 62
-    {"every switch on, the numbers far from their defaults, deepening off, quiescence 2", 150, 25},  // the sample held 301 and 50
+    {"the eight devices on, the numbers far from their defaults, quiescence 2", 460, 31},  // the sample held 920 and 62
+    {"the eight devices on, the numbers far from their defaults, deepening off, quiescence 2", 150, 25},  // the sample held 301 and 50
     {"all eight on, the numbers far from their defaults (all_eight_far), quiescence 0, limit off", 360, 396},  // the sample held 720 and 793
+    // The order's rows, counted on 31 December 2026 on both kernel paths of an x86-64 machine (the same counts on each).
+    {"branches last alone, quiescence 2", 626, 48},  // the sample held 1252 and 96
+    {"branches last and late-move caps, every cap 1, quiescence 2", 569, 48},  // the sample held 1139 and 96
+    {"branches last and all eight, the numbers far from their defaults (all_eight_far), quiescence 0, limit off", 241, 276},  // the sample held 482 and 553
+    {"branches last and board-rank pruning, rank_after 0, rank_base 0, quiescence 0, limit off", 442, 507},  // the sample held 885 and 1015
 };
 
 const SampleFloor* sample_floor_of(const char* row) {
@@ -2022,7 +2050,7 @@ std::vector<SweepConfig> sweep_configs() {
                  {{"null_tries", nulls}, {"null_cuts", null_cuts}}, 1000, 80});
   // Every switch on, the numbers far from their defaults (the devices not yet built do nothing but what
   // their switch asks of step 3: reverse futility and the null move make nodes evaluate there).
-  out.push_back({"every switch on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
+  out.push_back({"the eight devices on, the numbers far from their defaults, quiescence 2", 2, true, false, 2, all_on_far,
                  {{"quiet_cutoffs", quiet},
                   {"killer_hits", hits},
                   {"inner_evaluations", [](const fractal::SearchCounters& c) { return c.inner_evaluations; }},
@@ -2030,7 +2058,7 @@ std::vector<SweepConfig> sweep_configs() {
                   {"cap_skips", caps}},
                  1000, 100});
   // The same to depth 3 with deepening off, where internal iterative reduction reduces every node at ply 1.
-  out.push_back({"every switch on, the numbers far from their defaults, deepening off, quiescence 2", 2, true, false, 3,
+  out.push_back({"the eight devices on, the numbers far from their defaults, deepening off, quiescence 2", 2, true, false, 3,
                  [](SearchOptions& x) {
                    all_on_far(x);
                    x.deepen = false;
@@ -2056,6 +2084,30 @@ std::vector<SweepConfig> sweep_configs() {
   out.push_back({"all eight on, the numbers far from their defaults (all_eight_far), quiescence 4", 4, true, true, 3, all_eight_far,
                  {{"quiet_cutoffs", quiet}, {"killer_hits", hits}, {"rfp_cuts", rfp}, {"iir_nodes", iir}, {"cap_skips", caps}, {"lmr_reductions", lmr}},
                  1000, 80});
+  // THE ORDER OF BRANCHING MOVES (search.hpp, BRANCHES LAST; docs/gates/G1c-turn-order.md), both its switches on: alone, where
+  // as with every switch off no node of depth 1 or more evaluates; with every late-move cap 1, whose stop then leaves
+  // branching captures too; and with all eight on, their numbers far from their defaults (no turn meets the rank rule in
+  // these positions under this order: the other seven must fire).
+  const auto with_order = [](std::function<void(SearchOptions&)> set) {
+    return [set](SearchOptions& x) {
+      set(x);
+      x.branches_last_root = true;
+      x.branches_last_below = true;
+    };
+  };
+  out.push_back({"branches last alone, quiescence 2", 2, true, false, 2, with_order(off), {}, kOrderFloors[0], kOrderFloors[1]});
+  out.push_back({"branches last and late-move caps, every cap 1, quiescence 2", 2, true, false, 2, with_order(caps_far), {{"cap_skips", caps}}, kOrderFloors[2],
+                 kOrderFloors[3]});
+  out.push_back({"branches last and board-rank pruning, rank_after 0, rank_base 0, quiescence 0, limit off", 0, false, false, 2, with_order(rank_far),
+                 {{"rank_skips", rank}}, kOrderFloors[6], kOrderFloors[7]});
+  out.push_back({"branches last and all eight, the numbers far from their defaults (all_eight_far), quiescence 0, limit off", 0, false, false, 3,
+                 with_order(all_eight_far),
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}, {"rfp_cuts", rfp}, {"null_tries", nulls}, {"iir_nodes", iir}, {"cap_skips", caps}, {"lmr_reductions", lmr}},
+                 kOrderFloors[4], kOrderFloors[5]});
+  out.push_back({"branches last alone, quiescence 4", 4, true, true, 2, with_order(off), {}, 1000, 80});
+  out.push_back({"branches last and all eight, the numbers far from their defaults (all_eight_far), quiescence 2", 2, true, true, 3, with_order(all_eight_far),
+                 {{"quiet_cutoffs", quiet}, {"killer_hits", hits}, {"rfp_cuts", rfp}, {"null_tries", nulls}, {"iir_nodes", iir}, {"cap_skips", caps}, {"lmr_reductions", lmr}},
+                 1000, 100});
   return out;
 }
 
@@ -2206,7 +2258,7 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
       } else {
         o.set_heuristics(true);
       }
-      const std::string where = p.name + ", depth 3, every switch on, " + (far ? "the numbers far from their defaults" : "the defaults");
+      const std::string where = p.name + ", depth 3, " + (far ? "the eight devices on, the numbers far from their defaults" : "every switch on, the defaults");
       calls.checks.clear();
       SearchSeams seams;
       seams.in_check = &logged_in_check;
@@ -2991,6 +3043,33 @@ TEST(heuristics_history_updated_where_a_generated_quiet_turn_cuts_off_and_nowher
     CHECK(tally.rank_then_cut > 0);
     CHECK_EQ(tally.mismatched, std::size_t{0});
   }
+  // WITH BRANCHES LAST ON (search.hpp), killers too: a quiet cut-off by a turn with a branching move moves history as any other
+  // does, and such turns are met, though killers and history don't rank the move itself.
+  {
+    SearchOptions o = with_history(2, true, true);
+    o.killers = true;
+    o.branches_last_root = true;
+    o.branches_last_below = true;
+    HistoryTable model;
+    const Search* self = nullptr;
+    ModelTally tally;
+    std::size_t branching = 0;
+    const std::string where = "branches last and killers on";
+    const std::function<void(const NodeReport&)> hook = history_model_hook(self, model, o.history_max, tally, where);
+    const auto branches = [](const std::vector<Move>& t) { return std::any_of(t.begin(), t.end(), [](const Move& m) { return m.branching(); }); };
+    SearchSeams seams;
+    seams.on_node = [&](const NodeReport& r) {
+      branching += static_cast<std::size_t>(branches(r.quiet_cut)) + static_cast<std::size_t>(std::count_if(r.quiet_before.begin(), r.quiet_before.end(), branches));
+      hook(r);
+    };
+    Search search(net1(), o, seams);
+    self = &search;
+    for (const Pos& p : model_positions()) (void)search.run(p.state, 3);
+    std::printf("  %s: %zu nodes, %zu quiet cut-offs updated history, %zu turns with a branching move among those raised and lowered, the table held to the model at every node\n",
+                where.c_str(), tally.nodes, tally.updates, branching);
+    CHECK(branching > 0);
+    CHECK_EQ(tally.mismatched, std::size_t{0});
+  }
   // At an IIR node history's b reads the depth the node SEARCHES at, d - 1 (the design's section 5; the review of
   // commits 4 and 5, finding 2): internal iterative reduction on with iir_min_depth 2 and deepening off, so that
   // every node at ply 1 (depth 2, no hint) reduces itself, and the model, which reads each report's searched depth,
@@ -3547,6 +3626,34 @@ TEST(heuristics_killers_recorded_where_history_is_updated_at_their_ply_and_clear
       all.records += tally.records;
       all.hits += tally.hits;
     }
+  }
+  // With branches last on (search.hpp): a quiet turn that branches is recorded as any other is.
+  {
+    SearchOptions o = with_history(2, true, true);
+    o.killers = true;
+    o.branches_last_root = true;
+    o.branches_last_below = true;
+    std::vector<KillerSlots> model(static_cast<std::size_t>(fractal::kMaxPly) + 1);
+    const Search* self = nullptr;
+    KillerTally tally;
+    std::size_t branching = 0;
+    const std::string where = "killer_moves 4, history and branches last on";
+    const std::function<void(const NodeReport&)> hook = killer_model_hook(self, model, o.killer_moves, tally, where);
+    SearchSeams seams;
+    seams.on_node = [&](const NodeReport& r) {
+      if (std::any_of(r.quiet_cut.begin(), r.quiet_cut.end(), [](const Move& m) { return m.branching(); })) ++branching;
+      hook(r);
+    };
+    Search search(net1(), o, seams);
+    self = &search;
+    for (const Pos& p : sample) {
+      for (KillerSlots& k : model) k.clear();
+      (void)search.run(p.state, 3);
+    }
+    std::printf("  %s: %zu nodes, %zu killers recorded, %zu of them with a branching move, every node's killers the model's\n", where.c_str(), tally.nodes, tally.records, branching);
+    CHECK(tally.records > 0);
+    CHECK(branching >= floor_of(1, 0));
+    CHECK_EQ(tally.mismatched, std::size_t{0});
   }
   // Cleared at run, history off and no table: a Search that has run other searches gives the same search as
   // a new one, though it was not cleared.
@@ -4757,6 +4864,26 @@ TEST(heuristics_late_move_caps_the_guard_the_defaults_a_band_and_no_candidate_li
     ++searches;
    }
   }
+  // With branches last on (search.hpp, BRANCHES LAST), under which more turns lie outside the candidate set and behind the cap: at the
+  // mate in one beside optional boards the guard still withholds the cap, and a node all of whose turns are mated searches them all
+  // and proves its loss.
+  {
+    SearchOptions o = h_options(2, true);
+    o.set_heuristics(false);
+    o.late_move_caps = true;
+    o.late_move_cap = {1, 1, 1, 1};
+    o.deepen = false;
+    o.branches_last_root = true;
+    o.branches_last_below = true;
+    const std::string where = "a mate in one beside optional boards, every cap 1, quiescence 2, branches last on";
+    const Run run = run_search(net1(), mate_in_one_beside_optional_boards(), 3, o);
+    all.add(check_h_nodes(run.nodes, 1, o, where, kDepthThreeClaimsFrom));
+    const CapKinds own = cap_kinds(run.nodes, where);
+    std::printf("  %s: %zu capped, the guard withheld the cap at %zu, %zu proved their loss\n", where.c_str(), own.reached, own.withheld, own.loss_kept);
+    CHECK(own.withheld > 0);
+    CHECK(own.loss_kept > 0);
+    ++searches;
+  }
   drop_qreferences();
   std::printf("  %zu searches; every cap 1: %zu nodes capped, %zu where the guard withheld the cap (%zu escaped, %zu proved their loss); the default caps on wide "
               "position: %zu capped (%zu at depth 1, %zu at depth 2), %zu stops, %zu passed a turn over; hints to the band, no candidate "
@@ -5383,7 +5510,8 @@ TEST(heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_s
   // records nothing, ranks every move 0 and says so (recorded()); a generator its budget stopped while building its
   // axes asked nothing and yields nothing. With the ordered scorer, history is then changed (as quiet cut-offs in the
   // node's subtree change it) and every sub-move ranked again: its rank does not move, though its live score does (the
-  // review of commits 6 to 8, finding 8), and rank() counts no killer hit (its D18).
+  // review of commits 6 to 8, finding 8), and rank() counts no killer hit (its D18). Each scorer is held with branches last
+  // (search.hpp) off and on: the last position has captures back in time, which score otherwise under it.
   std::size_t ranked = 0;
   std::size_t nonzero = 0;
   std::size_t turns = 0;
@@ -5393,10 +5521,13 @@ TEST(heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_s
                                   {"an optional board for each side", optional_for_both()},
                                   {"a mate in one beside optional boards", mate_in_one_beside_optional_boards()},
                                   {"wide_position(2, 0, 5)", wide_position(2, 0, 5)},
-                                  {"wide_position(3, 1, 5)", wide_position(3, 1, 5)}};
+                                  {"wide_position(3, 1, 5)", wide_position(3, 1, 5)},
+                                  *std::find_if(positions().begin(), positions().end(), [](const Pos& x) { return x.name == "Very Small - Open, seed 503, turn 4"; })};
   const fractal::OrderingValues ordering = fractal::ordering_values(net1());
   for (const Pos& p : where) {
-    for (const bool ordered : {false, true}) {
+    for (const int form : {0, 1, 2, 3}) {
+      const bool ordered = form % 2 == 1;
+      const bool branches_last = form >= 2;
       std::optional<QuietOrder> order;
       HistoryTable history;
       KillerSlots killers;
@@ -5418,7 +5549,7 @@ TEST(heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_s
         q.killer_hits = &hits;
         order = q;
       }
-      OptionScorer scorer(p.state, ordering, fractal::ScoreRole::Below, {}, order);
+      OptionScorer scorer(p.state, ordering, fractal::ScoreRole::Below, {}, order, branches_last);
       REQUIRE(scorer.fits());
       CHECK(!scorer.recorded());
       scorer.record_scores();
@@ -5440,7 +5571,7 @@ TEST(heuristics_board_rank_a_sub_moves_rank_is_the_options_of_its_board_scored_s
           ++ranked;
           if (got > 0) ++nonzero;
           if (got != want) {
-            t5d_test::record_failure(__FILE__, __LINE__, p.name + (ordered ? ", ordered" : "") + ": a sub-move ranked " + std::to_string(got) + ", " +
+            t5d_test::record_failure(__FILE__, __LINE__, p.name + (ordered ? ", ordered" : "") + (branches_last ? ", branches last" : "") + ": a sub-move ranked " + std::to_string(got) + ", " +
                                                              std::to_string(want) + " options of its board scored higher");
           }
         }
@@ -5924,6 +6055,137 @@ TEST(heuristics_all_eight_devices_are_the_null_move_commits_search_node_for_node
               compared, static_cast<unsigned long long>(tries), static_cast<unsigned long long>(cuts));
   CHECK(compared >= floor_of(82, 6));
   CHECK(tries > 0);
+}
+
+// ==== The chain digest: the order of branching moves with all eight devices (docs/gates/G1c-turn-order.md) ============
+
+namespace {
+
+// The digest_all of the search of the case above with BRANCHES LAST on as well, both its switches, on each of positions().
+// Recorded on 31 December 2026 by running this case and copying the `branches last:` lines it prints. Position by position
+// they equal the same digests of the prototype that the order was measured on, one counter set aside: the prototype went on
+// counting hints outside the candidate set by the old set, which moves the digest at 12 of the 82 (G1c-turn-order.md, "The
+// same search as the one measured"). With the two switches off the same search is held to kAllEight.
+const HistoryAlone kBranchesLast[] = {
+    {"Very Small, start", 2892973563466735712ULL, 9397744825842903724ULL},
+    {"Very Small - Open, start", 4633797962345227273ULL, 15305880781245039569ULL},
+    {"Small, start", 8227775369620553466ULL, 4700223499342647616ULL},
+    {"Focused - Just Kings, start", 17004051909724679131ULL, 12043470605489122259ULL},
+    {"Focused - Just Pawns, start", 10196798747125568341ULL, 2285047444647188421ULL},
+    {"Focused - Just Brawns, start", 11254176712879058838ULL, 8982560454861349271ULL},
+    {"Very Small, seed 501, turn 1", 1592898343046151414ULL, 7178176832579906943ULL},
+    {"Very Small, seed 501, turn 2", 16821112681563713108ULL, 11374961629400393164ULL},
+    {"Very Small, seed 501, turn 3", 1259870977333126094ULL, 5858741602137414861ULL},
+    {"Very Small, seed 501, turn 4", 2431201317067378719ULL, 9280222085793076649ULL},
+    {"Very Small, seed 501, turn 5", 14049504031051187642ULL, 8803817241004623360ULL},
+    {"Very Small, seed 501, turn 6", 15908090933713534392ULL, 5838094377336016204ULL},
+    {"Very Small, seed 502, turn 1", 10397241631002374649ULL, 12780262212616198945ULL},
+    {"Very Small, seed 502, turn 2", 9972220100391223396ULL, 11366448419404398381ULL},
+    {"Very Small, seed 502, turn 3", 17744806594162119710ULL, 17976887610218066217ULL},
+    {"Very Small, seed 502, turn 4", 11951909819925387006ULL, 1309905321600717888ULL},
+    {"Very Small, seed 502, turn 5", 13897910848737758927ULL, 16910310000768832856ULL},
+    {"Very Small, seed 502, turn 6", 7592680640657953862ULL, 1066596699546949250ULL},
+    {"Very Small - Open, seed 503, turn 1", 15336143443029749598ULL, 6960365899572639014ULL},
+    {"Very Small - Open, seed 503, turn 2", 1776531276728677377ULL, 11140926297636799423ULL},
+    {"Very Small - Open, seed 503, turn 3", 10771398835654164104ULL, 16864212752950250667ULL},
+    {"Very Small - Open, seed 503, turn 4", 1871916122968270391ULL, 2256338290229580466ULL},
+    {"Very Small - Open, seed 503, turn 5", 9168119675567592181ULL, 14371777737979939367ULL},
+    {"Very Small - Open, seed 503, turn 6", 7743360199721624878ULL, 14447278757810445147ULL},
+    {"Very Small - Open, seed 504, turn 1", 5373616394837259722ULL, 14322285112595558961ULL},
+    {"Very Small - Open, seed 504, turn 2", 18398456918736996300ULL, 12112241809242520823ULL},
+    {"Very Small - Open, seed 504, turn 3", 7290797037573374708ULL, 1344010603781843032ULL},
+    {"Very Small - Open, seed 504, turn 4", 2628207745418963218ULL, 7386746838931237622ULL},
+    {"Very Small - Open, seed 504, turn 5", 1931961184521882681ULL, 7009449151502410306ULL},
+    {"Very Small - Open, seed 504, turn 6", 7366290867422095947ULL, 6116121630374733736ULL},
+    {"Small, seed 505, turn 1", 9713942059106315997ULL, 9914731742761679366ULL},
+    {"Small, seed 505, turn 2", 14991665384429409674ULL, 4862222032404444684ULL},
+    {"Small, seed 505, turn 3", 9509178395816429911ULL, 573880572008363456ULL},
+    {"Small, seed 505, turn 4", 16030590084825077788ULL, 13220173560367244562ULL},
+    {"Small, seed 505, turn 5", 17404534301106130447ULL, 9186497372476304966ULL},
+    {"Small, seed 505, turn 6", 11683551353896536059ULL, 4397413117575256671ULL},
+    {"Small, seed 506, turn 1", 15987988849960328240ULL, 9353749733010729902ULL},
+    {"Small, seed 506, turn 2", 16743963004176082949ULL, 6856521196195853431ULL},
+    {"Small, seed 506, turn 3", 17660211030757075209ULL, 9276363674189505301ULL},
+    {"Small, seed 506, turn 4", 8892974755247323242ULL, 12602290940493053810ULL},
+    {"Small, seed 506, turn 5", 3160366378124400358ULL, 16397158377328835327ULL},
+    {"Small, seed 506, turn 6", 10405472950986758370ULL, 13338719363467183222ULL},
+    {"Focused - Just Kings, seed 507, turn 1", 7989477709989304283ULL, 2250995611438206379ULL},
+    {"Focused - Just Kings, seed 507, turn 2", 1824109018325175120ULL, 2304824207999348752ULL},
+    {"Focused - Just Kings, seed 507, turn 3", 13199888534124995403ULL, 6497020519507425943ULL},
+    {"Focused - Just Kings, seed 507, turn 4", 18082459843909684900ULL, 399480834312478434ULL},
+    {"Focused - Just Kings, seed 507, turn 5", 7917627064340137199ULL, 7917627064340137199ULL},
+    {"Focused - Just Kings, seed 508, turn 1", 7989477709989304283ULL, 2250995611438206379ULL},
+    {"Focused - Just Kings, seed 508, turn 2", 1824109018325175120ULL, 2304824207999348752ULL},
+    {"Focused - Just Kings, seed 508, turn 3", 16798155362324598319ULL, 2976522423481050863ULL},
+    {"Focused - Just Kings, seed 508, turn 4", 12478037520540095840ULL, 6611433153944356364ULL},
+    {"Focused - Just Kings, seed 508, turn 5", 14114002967867002611ULL, 13101183360951119839ULL},
+    {"Focused - Just Kings, seed 508, turn 6", 7494820793936037875ULL, 6236348997756552263ULL},
+    {"Focused - Just Pawns, seed 509, turn 1", 15636264929231801440ULL, 9414581753967411418ULL},
+    {"Focused - Just Pawns, seed 509, turn 2", 11776300055184311116ULL, 12642311660791886198ULL},
+    {"Focused - Just Pawns, seed 509, turn 3", 15853033076318141471ULL, 16150934441500004880ULL},
+    {"Focused - Just Pawns, seed 509, turn 4", 12191752519879906678ULL, 3573802942406388392ULL},
+    {"Focused - Just Pawns, seed 509, turn 5", 2857571605862543407ULL, 13630817990966330115ULL},
+    {"Focused - Just Pawns, seed 509, turn 6", 2679365029712672037ULL, 7301721273461653303ULL},
+    {"Focused - Just Pawns, seed 510, turn 1", 6872618283602857055ULL, 3958524636063876158ULL},
+    {"Focused - Just Pawns, seed 510, turn 2", 398983442698786940ULL, 13135441196591796513ULL},
+    {"Focused - Just Pawns, seed 510, turn 3", 12239366904433012432ULL, 4168149478976587259ULL},
+    {"Focused - Just Pawns, seed 510, turn 4", 13948749443930625569ULL, 7932739799218595053ULL},
+    {"Focused - Just Pawns, seed 510, turn 5", 11322554049661176507ULL, 13957373025527422126ULL},
+    {"Focused - Just Pawns, seed 510, turn 6", 9218537342062213571ULL, 6068553085112762775ULL},
+    {"Focused - Just Brawns, seed 511, turn 1", 12734407193039214717ULL, 2194098807543342421ULL},
+    {"Focused - Just Brawns, seed 511, turn 2", 7759367425054988507ULL, 12372800872135912194ULL},
+    {"Focused - Just Brawns, seed 511, turn 3", 1034565526684024175ULL, 8747787180360506000ULL},
+    {"Focused - Just Brawns, seed 511, turn 4", 6695102651294309558ULL, 635473228666709788ULL},
+    {"Focused - Just Brawns, seed 511, turn 5", 1218203361079599569ULL, 1500516167779871435ULL},
+    {"Focused - Just Brawns, seed 511, turn 6", 5235419218995423246ULL, 4324279861817461793ULL},
+    {"Focused - Just Brawns, seed 512, turn 1", 13324589034405033396ULL, 14226877291373615450ULL},
+    {"Focused - Just Brawns, seed 512, turn 2", 7527337642621603067ULL, 17070478389694399208ULL},
+    {"Focused - Just Brawns, seed 512, turn 3", 8654371854874621346ULL, 8077496103948040078ULL},
+    {"Focused - Just Brawns, seed 512, turn 4", 9630863547149191616ULL, 12212599746007545219ULL},
+    {"Focused - Just Brawns, seed 512, turn 5", 15507127039482718703ULL, 15507127039482718703ULL},
+    {"hand-built checkmate", 12637786551067560847ULL, 12637786551067560847ULL},
+    {"hand-built stalemate", 1467128480479663131ULL, 1467128480479663131ULL},
+    {"mate in one", 8073365694678785544ULL, 15232868733199348246ULL},
+    {"tempting: no candidate", 2301106256989047767ULL, 4782261355612051798ULL},
+    {"tempting: mated candidates", 5141818293269880044ULL, 14203334329081919550ULL},
+    {"an optional board for each side", 15477422150859545925ULL, 3535693435815205859ULL},
+};
+
+}  // namespace
+
+TEST(heuristics_branches_last_with_all_eight_devices_is_the_orders_search_node_for_node) {
+  const std::vector<Pos>& all = positions();
+  REQUIRE_EQ(std::size(kBranchesLast), all.size());
+  std::vector<Pos> list;
+  for (std::size_t i = 0; i < all.size(); ++i) list.push_back({std::to_string(i), all[i].state});
+  std::size_t compared = 0;
+  std::size_t moved = 0;
+  for (const Pos& p : sampled(list, "branches last with all eight devices, node for node")) {
+    const auto i = static_cast<std::size_t>(std::stoul(p.name));
+    const Pos& at = all[i];
+    CHECK_EQ(std::string(kBranchesLast[i].name), at.name);
+    std::uint64_t got[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+      SearchOptions o = chain_options(k == 0 ? 2 : 0, 8);
+      o.iir_min_depth = 2;
+      o.null_min_depth = 1;
+      o.null_base = 0;
+      o.branches_last_root = true;
+      o.branches_last_below = true;
+      Search search(net1(), o);
+      got[k] = digest_all(search.run(at.state, iir_chain_depth(at)), at.state.multiverse().even());
+    }
+    std::printf("  branches last: {\"%s\", %lluULL, %lluULL},\n", at.name.c_str(), static_cast<unsigned long long>(got[0]), static_cast<unsigned long long>(got[1]));
+    if (got[0] != kBranchesLast[i].q2) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 2, not the order's search");
+    if (got[1] != kBranchesLast[i].q0) t5d_test::record_failure(__FILE__, __LINE__, at.name + ": quiescence 0, not the order's search");
+    if (got[0] != kAllEight[i].q2 || got[1] != kAllEight[i].q0) ++moved;
+    ++compared;
+  }
+  std::printf("  %zu positions searched with all eight devices and branches last on under quiescence 2 and 0: each the order's search, node for node; %zu of them "
+              "another search than with the order off\n",
+              compared, moved);
+  CHECK(compared >= floor_of(82, 6));
+  CHECK(moved > 0);
 }
 
 // ==== The null move (the design's section 4) ========================================================================

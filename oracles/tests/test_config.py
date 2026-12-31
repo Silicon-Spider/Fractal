@@ -2,7 +2,8 @@
 #   source: oracles/tests/test_config.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: a test of what gate.toml's [[boundary.opened]] refuses (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -160,6 +161,41 @@ class TierConfigTests(unittest.TestCase):
         complete = waiver.replace('reason = "because"', 'text = "oracles/harness.py"\nreason = "because"')
         loaded = self.load({"copy_long_line_chars = 160\n": "copy_long_line_chars = 160\n" + complete})
         self.assertEqual([(item.path, item.text) for item in loaded.boundary.waivers], [("tools/x.py", "oracles/harness.py")])
+
+    def test_an_opened_commit_needs_its_pin_its_full_id_and_a_note_and_is_listed_once(self):
+        # Fractal: the commits that reading passes opened, which the copy check reads besides the pins.
+        listed = config.load().boundary.opened
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        lines = {"pin": '"kairos"', "commit": f'"{commit}"', "note": '"main; a reading pass"'}
+
+        def load(*tables):
+            text = "".join("\n[[boundary.opened]]\n" + "".join(f"{key} = {value}\n" for key, value in table.items())
+                           for table in tables)
+            return self.load({"copy_long_line_chars = 160\n": "copy_long_line_chars = 160\n" + text}).boundary.opened
+
+        self.assertEqual(load(lines), (config.Opened("kairos", commit, "main; a reading pass"), *listed))
+        cases = [(f"is missing '{key}'", [{name: value for name, value in lines.items() if name != key}]) for key in lines]
+        cases += [("40 lower-case hex digits", [{**lines, "commit": bad}]) for bad in
+                  (f'"{commit[:12]}"', f'"{commit}0"', f'"{commit}\\n"', f'"{commit.upper()}"', f'"{"g" * 40}"', '""')]
+        cases += [("needs a `note`", [{**lines, "note": bad}]) for bad in ('""', '" "')]
+        cases += [("is listed twice", [lines, {**lines, "note": '"sprt; another pass"'}])]
+        for why, tables in cases:
+            with self.assertRaises(HarnessError, msg=tables) as raised:
+                load(*tables)
+            self.assertIn(why, str(raised.exception))
+
+    def test_every_table_of_the_list_in_gate_toml_is_loaded_and_a_misspelt_one_is_refused(self):
+        text = paths.GATE_FILE.read_text(encoding="utf-8")
+        self.assertEqual(len(config.load().boundary.opened), text.count("\n[[boundary.opened]]\n"))
+        first = text[text.index("[[boundary.opened]]\n"):].split("\n\n")[0] + "\n"
+        for bad, why in ((first.replace("[[boundary.opened]]", "[[boundary.opend]]"), "no setting called opend"),
+                         ("[boundary.opened]\npin = \"ftxi\"\n", "[[boundary.opened]]")):
+            with tempfile.TemporaryDirectory() as folder, self.assertRaises(HarnessError) as raised:
+                path = Path(folder) / "gate.toml"
+                rest = text.replace(first, bad) if "opend" in bad else re.sub(r"\[\[boundary\.opened\]\]\n(?:\w+ = .*\n)+", "", text) + "\n" + bad
+                path.write_text(rest, encoding="utf-8")
+                config.load(path)
+            self.assertIn(why, str(raised.exception))
 
     def test_the_copy_detector_cannot_be_switched_off_by_its_settings(self):
         # A window of one line would flag every shared brace; a window wider than

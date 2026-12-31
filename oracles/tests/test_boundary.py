@@ -2,17 +2,26 @@
 #   source: oracles/tests/test_boundary.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: tests of the commits that reading passes opened, in the copy check and in `sync` (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
+import contextlib
 import dataclasses
+import io
 import os
+import types
 import unittest
+from unittest import mock
 
-from oracle_harness import boundary
+from oracle_harness import boundary, cli, gitutil
 from oracle_harness.boundary import comment_family, strip_comments
-from oracle_harness.config import Waiver
+from oracle_harness.config import Opened, Waiver
+from oracle_harness.util import HarnessError
 from support import BOUNDARY, FAKE_ORACLE_SOURCE, FAKE_ORACLE_TABLE, Sandbox, git
 
 URL = "https://example.com/example/fake-oracle.git"
+
+# What a later commit of the fake oracle holds and its pin does not: eight lines of logic, and a long one.
+LATER_SOURCE = "".join(f"    score += later_bonus_{n} * weight_of(piece, square + {n});\n" for n in range(8))
+LATER_TABLE = FAKE_ORACLE_TABLE.replace("CENTRALITY", "LATER_CENTRALITY")
 
 
 class BoundaryTests(unittest.TestCase):
@@ -430,6 +439,265 @@ class BoundaryTests(unittest.TestCase):
         findings = self.check()
         self.assertEqual([finding.code for finding in findings], ["copy-check-skipped"])
         self.assertIn("fake is not checked out at its locked commit", findings[0].message)
+
+    # --- the commits that reading passes opened (Fractal) ------------------------
+
+    def later(self, files: dict[str, str]) -> str:
+        """A commit on another branch of the fake oracle: its pin's files and these. The checkout does not hold it."""
+        git(self.box.upstream, "checkout", "-q", "-B", "later", self.box.commit)
+        for path, text in files.items():
+            self.box.write(self.box.upstream / path, text)
+        git(self.box.upstream, "add", "-A")
+        git(self.box.upstream, "commit", "-q", "-m", "later work")
+        return git(self.box.upstream, "rev-parse", "HEAD")
+
+    def opened(self, *commits: str, pin: str = "fake"):
+        return dataclasses.replace(BOUNDARY, opened=tuple(Opened(pin, commit, "later; a reading pass") for commit in commits))
+
+    def test_code_copied_from_an_opened_commit_is_found(self):
+        commit = self.later({"src/search.cpp": LATER_SOURCE, "src/weights.cpp": LATER_TABLE})
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/search.cpp", "int ours();\n" + LATER_SOURCE)
+        self.box.add("engine/src/weights.cpp", LATER_TABLE)
+        self.assertEqual(self.check(), [])  # the pin holds neither
+        findings = self.check(config=self.opened(commit))
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"] * 2)
+        # Placed at the commit, which is not the pin's.
+        self.assertIn(f"6 consecutive lines identical to example/fake-oracle@{commit[:12]}:src/search.cpp:1 ", findings[0].message)
+        self.assertIn(f"characters identical to example/fake-oracle@{commit[:12]}:src/weights.cpp:1 ", findings[1].message)
+
+    def test_what_a_pin_holds_too_is_reported_once_and_placed_at_the_pin(self):
+        # The same lines further down a file that has changed: another blob with the same text in it.
+        commit = self.later({"src/rules.cpp": LATER_SOURCE + FAKE_ORACLE_SOURCE})
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/count.cpp", "\n".join(FAKE_ORACLE_SOURCE.splitlines()[2:12]) + "\n")
+        findings = self.check(config=self.opened(commit))
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"])
+        self.assertIn("identical to example/fake-oracle:src/rules.cpp:3 ", findings[0].message)
+        # Whichever pin holds it: here a second one, locked at the commit opened of the first.
+        self.lock.pins["second"] = self.box.pin(id="second", upstream="example/second", url=URL, commit=commit)
+        self.box.add("engine/src/count.cpp", LATER_SOURCE)
+        findings = self.check(config=self.opened(commit))
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"])
+        self.assertIn("identical to example/second:src/rules.cpp:1 ", findings[0].message)
+
+    def test_an_opened_commit_is_read_by_the_rules_the_pins_are_read_by(self):
+        # Not source by its suffix, binary, over the size limit: each holds the text, and none is read.
+        commit = self.later({"docs/search.txt": LATER_SOURCE, "src/binary.cpp": LATER_SOURCE + "\0\n",
+                             "src/big.cpp": LATER_SOURCE + "x" * boundary._MAX_BYTES + "\n"})
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/search.cpp", LATER_SOURCE)
+        self.assertEqual(self.check(config=self.opened(commit)), [])
+
+    def test_a_file_the_commits_share_is_read_once(self):
+        first = self.later({"src/search.cpp": LATER_SOURCE})
+        second = self.later({"src/search.cpp": LATER_SOURCE, "src/more.cpp": "int more();\n"})
+        git(self.box.checkout, "fetch", "-q", "origin", first, second)
+        self.box.add("engine/src/search.cpp", LATER_SOURCE)
+        batches = []
+
+        def recording(repo, blobs, real=gitutil.read_blobs):
+            batches.append(list(blobs))
+            return real(repo, blobs)
+
+        def blobs_of(commit, *paths):
+            return [git(self.box.upstream, "rev-parse", f"{commit}:{path}") for path in paths]
+
+        with mock.patch.object(gitutil, "read_blobs", recording):
+            findings = self.check(config=self.opened(first, second))
+        self.assertEqual(batches, [blobs_of(self.box.commit, "src/rules.cpp", "src/tables.cpp"),
+                                   blobs_of(first, "src/search.cpp"), blobs_of(second, "src/more.cpp")])
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"])
+        self.assertIn(f"example/fake-oracle@{first[:12]}:src/search.cpp:1 ", findings[0].message)
+        # A blob the batch leaves out is asked for by itself, never passed over.
+        with mock.patch.object(gitutil, "read_blobs", return_value={}):
+            self.assertEqual(self.check(config=self.opened(first, second)), findings)
+
+    def test_a_file_under_two_suffixes_is_read_as_both(self):
+        # The same bytes as Haskell and as literate Haskell, where the lines marked ">" are the code, without the mark.
+        marked = "".join(f"> {line.strip()}\n" for line in LATER_SOURCE.splitlines())
+        commit = self.later({"src/A.hs": marked, "src/B.lhs": marked})
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/search.cpp", LATER_SOURCE)
+        self.assertIn(f"example/fake-oracle@{commit[:12]}:src/B.lhs:1 ", self.check(config=self.opened(commit))[0].message)
+
+    def test_an_opened_commit_the_checkout_lacks_is_not_silently_skipped(self):
+        held, lacking = self.later({"src/search.cpp": LATER_SOURCE}), "0" * 40
+        git(self.box.checkout, "fetch", "-q", "origin", held)
+        self.box.add("engine/src/count.cpp", "int ours();\n")
+        self.assertEqual(self.check(config=self.opened(held)), [])
+        findings = self.check(config=self.opened(held, lacking))
+        self.assertEqual([finding.code for finding in findings], ["copy-check-skipped"])
+        self.assertIn(f"fake's checkout does not hold {lacking}", findings[0].message)
+        self.assertIn("run: python oracles/harness.py sync", findings[0].message)
+        # Where the pin itself is not checked out, its own finding is enough.
+        git(self.box.repo, "submodule", "deinit", "-q", "-f", "--", self.box.pin_path)
+        findings = self.check(config=self.opened(held, lacking))
+        self.assertEqual([finding.code for finding in findings], ["copy-check-skipped"])
+        self.assertIn("fake is not checked out at its locked commit", findings[0].message)
+
+    def test_an_opened_commit_of_a_repository_that_is_not_pinned_is_an_error(self):
+        self.box.add("engine/src/count.cpp", "int ours();\n")
+        policy = self.opened(self.box.commit, pin="unpinned")
+        for read in (lambda: self.check(config=policy), lambda: boundary.fetch_opened(self.lock, policy, self.box.repo)):
+            with self.assertRaises(HarnessError) as raised:
+                read()
+            self.assertIn("'unpinned'", str(raised.exception))
+
+    def test_sync_fetches_an_opened_commit_and_moves_nothing(self):
+        lock = self.box.lock()
+        commit = self.later({"src/search.cpp": LATER_SOURCE})
+        # A tag on it, and a checkout set to fetch tags: neither the tag nor the branch may come with the commit.
+        git(self.box.upstream, "tag", "v2")
+        git(self.box.checkout, "config", "remote.origin.tagOpt", "--tags")
+
+        def state():
+            return [git(self.box.checkout, *args) for args in (("rev-parse", "HEAD"), ("for-each-ref",), ("status", "--porcelain"))]
+
+        before = state()
+        self.assertFalse(gitutil.has_commit(self.box.checkout, commit))
+        settings = types.SimpleNamespace(boundary=self.opened(commit))
+        with mock.patch.object(cli.lockfile, "load", return_value=lock), mock.patch.object(cli.config, "load", return_value=settings), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(cli.main(["sync"]), 0)
+        self.assertEqual(printed.getvalue(), "pins: ok\n")
+        self.assertTrue(gitutil.has_commit(self.box.checkout, commit))
+        self.assertEqual(state(), before)
+        # A commit the checkout holds is not fetched again; one the project does not have is an error.
+        with mock.patch.object(gitutil, "git", side_effect=AssertionError("fetched again")):
+            boundary.fetch_opened(lock, self.opened(self.box.commit, commit), self.box.repo)
+        with self.assertRaises(HarnessError):
+            boundary.fetch_opened(lock, self.opened("0" * 40), self.box.repo)
+
+    def another(self, files: dict[str, str]) -> str:
+        """A second oracle, pinned after the fake one, and a commit of its own that its checkout does not hold."""
+        upstream, path = self.box.root / "another", "oracles/third_party/another"
+        upstream.mkdir()
+        git(upstream, "init", "-q", "-b", "main")
+        self.box.write(upstream / "src" / "own.cpp", "int another_oracle_of_its_own(int board);\n")
+        git(upstream, "add", "-A")
+        git(upstream, "commit", "-q", "-m", "another oracle")
+        git(self.box.repo, "submodule", "add", "-q", "--name", "oracle-another", upstream.as_posix(), path)
+        self.lock.pins["another"] = self.box.pin(
+            id="another", upstream="example/another", url="https://example.com/example/another.git", submodule="oracle-another",
+            path=path, commit=git(upstream, "rev-parse", "HEAD"), dependency_names=())
+        for name, text in files.items():
+            self.box.write(upstream / name, text)
+        git(upstream, "add", "-A")
+        git(upstream, "commit", "-q", "-m", "later work")
+        return git(upstream, "rev-parse", "HEAD")
+
+    def test_opened_commits_of_two_pins_are_fetched_and_read_each_in_its_own_checkout(self):
+        first, second = self.later({"src/weights.cpp": LATER_TABLE}), self.another({"src/search.cpp": LATER_SOURCE})
+        policy = dataclasses.replace(BOUNDARY, opened=(Opened("fake", first, "a pass"), Opened("another", second, "a pass")))
+        boundary.fetch_opened(self.lock, policy, self.box.repo)
+        self.box.add("engine/src/search.cpp", LATER_SOURCE)
+        self.box.add("engine/src/weights.cpp", LATER_TABLE)
+        findings = self.check(config=policy)
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"] * 2)
+        self.assertIn(f"identical to example/another@{second[:12]}:src/search.cpp:1 ", findings[0].message)
+        self.assertIn(f"identical to example/fake-oracle@{first[:12]}:src/weights.cpp:1 ", findings[1].message)
+        # A pin that is not checked out takes nothing from the other's commits.
+        git(self.box.repo, "submodule", "deinit", "-q", "-f", "--", self.box.pin_path)
+        findings = self.check(config=policy)
+        self.assertEqual([finding.code for finding in findings], ["copy-check-skipped", "copied-oracle-code"])
+        self.assertIn(f"identical to example/another@{second[:12]}:src/search.cpp:1 ", findings[1].message)
+
+    def test_each_missing_commit_is_reported_and_the_rest_of_the_list_is_still_read(self):
+        commit = self.later({"src/search.cpp": LATER_SOURCE})
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/search.cpp", LATER_SOURCE)
+        findings = self.check(config=self.opened("0" * 40, "1" * 40, commit))
+        self.assertEqual([finding.code for finding in findings], ["copy-check-skipped"] * 2 + ["copied-oracle-code"])
+        self.assertIn("0" * 40, findings[0].message)
+        self.assertIn("1" * 40, findings[1].message)
+
+    def test_a_copy_is_placed_at_the_opened_commit_that_holds_it(self):
+        first = self.later({"src/search.cpp": LATER_SOURCE})
+        second = self.later({"src/search.cpp": LATER_SOURCE, "src/weights.cpp": LATER_TABLE})
+        git(self.box.checkout, "fetch", "-q", "origin", first, second)
+        self.box.add("engine/src/weights.cpp", LATER_TABLE)
+        self.assertIn(f"example/fake-oracle@{second[:12]}:src/weights.cpp:1 ", self.check(config=self.opened(first, second))[0].message)
+
+    def test_a_long_line_a_pin_holds_too_is_placed_at_the_pin(self):
+        commit = self.later({"src/tables.cpp": LATER_SOURCE + FAKE_ORACLE_TABLE})
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/tables.cpp", FAKE_ORACLE_TABLE)
+        findings = self.check(config=self.opened(commit))
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"])
+        self.assertIn("identical to example/fake-oracle:src/tables.cpp:1 ", findings[0].message)
+
+    def test_a_file_that_is_not_read_takes_no_other_with_it(self):
+        # In the tree's order: a text that is no source by its suffix, one too large and one binary, then a source file
+        # with the first one's bytes and another.
+        commit = self.later({"docs/search.txt": LATER_SOURCE, "src/a_big.cpp": "x" * (boundary._MAX_BYTES + 1) + "\n",
+                             "src/a_binary.cpp": "\0\n", "src/search.cpp": LATER_SOURCE, "src/weights.cpp": LATER_TABLE})
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/search.cpp", LATER_SOURCE)
+        self.box.add("engine/src/weights.cpp", LATER_TABLE)
+        findings = self.check(config=self.opened(commit))
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"] * 2)
+        self.assertIn("src/search.cpp:1 ", findings[0].message)
+        self.assertIn("src/weights.cpp:1 ", findings[1].message)
+
+    def test_sync_fetches_every_listed_commit_where_nothing_is_checked_out_yet(self):
+        lock = self.box.lock()
+        first = self.later({"src/search.cpp": LATER_SOURCE})
+        git(self.box.upstream, "checkout", "-q", "-B", "elsewhere", self.box.commit)
+        self.box.write(self.box.upstream / "src" / "weights.cpp", LATER_TABLE)
+        git(self.box.upstream, "add", "-A")
+        git(self.box.upstream, "commit", "-q", "-m", "other work")
+        second = git(self.box.upstream, "rev-parse", "HEAD")
+        git(self.box.repo, "submodule", "deinit", "-q", "-f", "--", self.box.pin_path)
+        settings = types.SimpleNamespace(boundary=self.opened(first, second))
+        with mock.patch.object(cli.lockfile, "load", return_value=lock), mock.patch.object(cli.config, "load", return_value=settings), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(cli.main(["sync"]), 0, errors.getvalue())
+        self.assertTrue(gitutil.has_commit(self.box.checkout, first))
+        self.assertTrue(gitutil.has_commit(self.box.checkout, second))
+        self.assertEqual(git(self.box.checkout, "rev-parse", "--is-shallow-repository"), "false")
+
+    def test_sync_brings_an_opened_commit_into_a_shallow_checkout_without_its_history(self):
+        lock = self.box.lock()
+        commit = self.later({"src/search.cpp": LATER_SOURCE})
+        # A full checkout stays one, and has the commit with its history.
+        boundary.fetch_opened(lock, self.opened(commit), self.box.repo)
+        self.assertEqual(git(self.box.checkout, "rev-parse", "--is-shallow-repository"), "false")
+        self.assertGreater(int(git(self.box.checkout, "rev-list", "--count", commit)), 1)
+        # A shallow one has the commit alone, and the check reads it.
+        later = self.later({"src/weights.cpp": LATER_TABLE})
+        git(self.box.checkout, "fetch", "-q", "--depth=1", "origin", self.box.commit)
+        self.assertEqual(git(self.box.checkout, "rev-parse", "--is-shallow-repository"), "true")
+        boundary.fetch_opened(lock, self.opened(later), self.box.repo)
+        self.assertEqual(git(self.box.checkout, "rev-list", "--count", later), "1")
+        self.box.add("engine/src/weights.cpp", LATER_TABLE)
+        self.assertEqual([finding.code for finding in self.check(config=self.opened(later))], ["copied-oracle-code"])
+
+    def test_an_opened_commits_long_lines_and_capital_suffixes_are_read_and_its_links_are_not(self):
+        linked = "".join(f"int text_of_a_link_{number} = {number};\n" for number in range(8))
+        self.later({"src/Search.CPP": LATER_SOURCE + LATER_TABLE, "docs/link.txt": linked})
+        blob = git(self.box.upstream, "rev-parse", "HEAD:docs/link.txt")
+        git(self.box.upstream, "update-index", "--add", "--cacheinfo", f"120000,{blob},src/link.cpp")
+        git(self.box.upstream, "commit", "-q", "-m", "a link")
+        commit = git(self.box.upstream, "rev-parse", "HEAD")
+        git(self.box.checkout, "fetch", "-q", "origin", commit)
+        self.box.add("engine/src/link.cpp", linked)
+        self.box.add("engine/src/search.cpp", LATER_SOURCE)
+        self.box.add("engine/src/weights.cpp", LATER_TABLE)
+        findings = self.check(config=self.opened(commit))
+        self.assertEqual([finding.code for finding in findings], ["copied-oracle-code"] * 2)
+        self.assertIn(f"6 consecutive lines identical to example/fake-oracle@{commit[:12]}:src/Search.CPP:1 ", findings[0].message)
+        self.assertIn(f"characters identical to example/fake-oracle@{commit[:12]}:src/Search.CPP:", findings[1].message)
+
+    def test_a_commit_that_cannot_be_fetched_does_not_keep_the_others_from_being(self):
+        lock = self.box.lock()
+        commit = self.later({"src/search.cpp": LATER_SOURCE})
+        with self.assertRaises(HarnessError) as raised:
+            boundary.fetch_opened(lock, self.opened("0" * 40, commit, "1" * 40), self.box.repo)
+        self.assertTrue(gitutil.has_commit(self.box.checkout, commit))
+        self.assertIn("fake " + "0" * 40, str(raised.exception))
+        self.assertIn("fake " + "1" * 40, str(raised.exception))
+        self.assertNotIn(commit, str(raised.exception))
 
     # --- files and links ---------------------------------------------------------
 

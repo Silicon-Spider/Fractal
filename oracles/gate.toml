@@ -2,7 +2,7 @@
 #   source: oracles/gate.toml
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: [[boundary.opened]] lists the commits that reading passes opened, for the copy check to read (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
 # How the gate runs. Pins live in oracles.lock.toml; this file holds policy.
 schema = 1
 
@@ -256,6 +256,199 @@ manifests = [
 copy_window_lines = 6
 copy_min_line_chars = 12
 copy_long_line_chars = 160
+
+# The commits the copy check reads besides the pins. A reading pass opens other
+# engines for ideas, never for code (AGENTS.md), and it opens what is newest, which
+# a pin does not hold. So the commits of a pinned project whose files a pass opens are
+# listed here. Their files are read by the same rules as the pin's, and a finding names
+# the commit. `python oracles/harness.py sync` fetches the listed commits into their
+# pins' checkouts; one that is not there is a finding itself (copy-check-skipped).
+# To add one: `pin` is the project's id in oracles.lock.toml, `commit` the full id,
+# `note` the branch and the pass. A commit stands for the files it holds, not for the
+# commits behind it: where a pass looked at the changes of commits behind a listed one,
+# they are not here, and its report says so (for the pass of 31 December 2026,
+# docs/gates/G1c-turn-order.md). The engines that are not pinned here have a list of
+# their own, in tools/copy_check.toml.
+
+# The reading passes of 17 November 2026 (docs/gates/G1a-rules-review.md). The commit of
+# Kairos they read, 194e426, holds nothing that its pin does not.
+[[boundary.opened]]
+pin = "ftxi"
+commit = "7e8bbca6e269c154b5db2d6a66f9293158c3e446"
+note = "main; the reading passes of 17 November 2026"
+
+# The ideas pass of 1 December 2026 (docs/gates/ideas-2026-12-01.md).
+[[boundary.opened]]
+pin = "kairos"
+commit = "5081bb2f20a5a1d0166b72c68a8d83de859de550"
+note = "main; the ideas pass of 1 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "49beeef855b63c89708d15fcf653e5a637686502"
+note = "sprt; the ideas pass of 1 December 2026"
+
+[[boundary.opened]]
+pin = "ftxi"
+commit = "eb2b6bd4285e9331c24e5c4e49cde3fa1ad07ec2"
+note = "playground; the ideas pass of 1 December 2026"
+
+[[boundary.opened]]
+pin = "ftxi"
+commit = "ce142fff7bd32d3fbe34fdc7612d1526e7b3755e"
+note = "playground and playground-s2; the ideas pass of 1 December 2026"
+
+# The ideas pass of 31 December 2026 (docs/gates/ideas-2026-12-31.md).
+[[boundary.opened]]
+pin = "kairos"
+commit = "12f3ca03a20aa7b93fd75045ccf5f46e15db379f"
+note = "main, version 3.4.1; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "1200fde5a1adcc49f83d8e6ca7cb08b05170d1d1"
+note = "main; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "2d9f0c3dc485a9a30bc5dc716bfac734b78b1fb2"
+note = "main; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "ed442e3cd56647a41f4bb61bb6492fe12a6b91b4"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "0303fa065eb172bc686b09e259df7a737993b7d6"
+note = "relabel; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "069547537fe9e0bf701335107d42c5cb019a9540"
+note = "intlabel; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "a0f48605e250a937806f12e67fffcc390cda1f5f"
+note = "vdata; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "19b51768753fce3c223109264bb99454b2f3f171"
+note = "vsprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "6f1a72e11ab7643539a275089ae2012270a6c3ed"
+note = "worktree-agent-a02839b96063a19f0; the ideas pass of 31 December 2026"
+
+# Test commits that the same pass opened, outside the history of those above.
+[[boundary.opened]]
+pin = "kairos"
+commit = "3ffd2ccab0b34a57964fc3c580825b2bd6aab19c"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "b66a236b41d81c8deb507071709327deab68aa12"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "d31fafe51c94f885fa270685a6e1f979e38ac5d2"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "1336cb32a817c804b647be388363a4cc468f7543"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "55b55bf0d8b7e7d9a52858707e3d66a6c54865b9"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "40cccd22ce0b62b45a66690e32215c935044d845"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "949df1aca37ab3d2b2d394543363b796441e24f7"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "f4b4cd8ca383c5f164477fed6ad142ae24aa5d81"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "24ae617f3a9ed78bf41cee2ceaeb668ca66fca4a"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "eb314a61f8f50058a4db1da659c26f883a8b1076"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "3384cfb728d9d3e7bcb2c81ef4f0d02d6ed45b25"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "e79c0100feb10004fcf01771b2761f866ecb61f7"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "ad70d880d97a217281eaf5e1b288e0d022c3eb5b"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "5e4a38b0d3cdf6051590b265f217b0c27140cbef"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "4cab576358cc0f60d53784af8ea636ef4bb0d3ec"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "507cdcb9b101d43bd8edffdf820c6d23d81f6280"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "2ec5b12dee09a6fa83c52b5661f7b860319e0cdf"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "90a4219cb533776cb7c92079b19c62be47cd10b5"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "8e0a82dc8d2a72f622ae75551b0c5eb39b65da2d"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "a54d006bab0caa414d049ffcee6aca52e33e7ad5"
+note = "sprt; the ideas pass of 31 December 2026"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "ddda7cd7d3c5b3d536b2f4c5631b0eadb4a8be9e"
+note = "sprt; the ideas pass of 31 December 2026"
 
 # A reviewed exception, if one is ever needed. A waiver excuses one rule in one
 # file, wherever the offending text - the path, name or import the rule found -

@@ -4,6 +4,11 @@
 // rules engine's, and which moves the candidate set leaves out is read from the search's own
 // scorer (include/fractal/search.hpp: OptionScorer, BandLayout::read).
 //
+// THE SET IS SPEC 5.5'S, AS WORDED: every scorer here is made with BRANCHES LAST off. The default search has it on since
+// 1 January 2027 (docs/gates/G1c-turn-order.md) and leaves out more: below the root, a capture from an optional board that
+// makes a timeline and does not promote is no candidate of its. The figures of docs/MEASUREMENTS.md, entry 23, are of the
+// set as worded, and this tool goes on giving them.
+//
 //   fractal-optional --records DIR [--strict] [--turns CAP] [--as-search] [--examples N]
 //
 // GAMES: the *.5dpgn records of DIR in file-name order that replay to their end - in parse mode
@@ -790,7 +795,7 @@ int run(int argc, char** argv) {
     std::printf("   played: a move from or onto one      %zu (%.2f%%)\n", t.on_optional, share(t.on_optional, t.turns));
     std::printf("   played: a move from one              %zu (%.2f%%); jumps from a mandatory board onto one: %zu moves\n",
                 t.from_optional, share(t.from_optional, t.turns), t.onto_optional_moves);
-    std::printf("   played: outside the candidate set    %zu (%.2f%%)\n", t.outside, share(t.outside, t.turns));
+    std::printf("   played: outside the candidate set    %zu (%.2f%%)  (spec 5.5's set, BRANCHES LAST off)\n", t.outside, share(t.outside, t.turns));
     std::printf("   in check, with an optional board     %zu turn starts: outside the set %zu, a capture or promotion from one "
                 "and no quiet move %zu\n",
                 t.split_with_optional[0], t.split_outside[0], t.split_capture_only[0]);
