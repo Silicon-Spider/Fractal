@@ -1,6 +1,6 @@
-"""Tests of tools/check_selfplay.py: the two pins read and written, the settings and the slice's
-checksum read from a run's lines, and the checks (the slice, the short run) and the recording against
-a stand-in for the tool.
+"""Tests of tools/check_selfplay.py: the two pins read and written, the settings, the slice's
+checksum, the games and the records read from a run's lines, and the checks (the slice, the short
+run) and the recording, with what each reports and saves, against a stand-in for the tool.
 
 The stand-in is a small Python program written here, run as `python stand_in.py --slice ...`; how
 it answers is set by the environment variables STAND_IN and STAND_IN_SHORT (see STAND_IN below).
@@ -9,9 +9,12 @@ Run: python -m unittest discover -s tools/tests.
 from __future__ import annotations
 
 import contextlib
+import errno
 import importlib.util
 import io
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -40,7 +43,15 @@ spec.loader.exec_module(check_selfplay)
 # "words:notmet" or "words:TEXT" end the nm16 line so; "nonm16" and "twonm16" print it never or
 # twice; "count:N", "verdicts:N" and "played:N" put N in the line's counts; "unordered" prints the
 # undecided games last first. "faultcount:N" puts N in the line's count of faults, whatever fault
-# lines follow: a fault still, never an error.
+# lines follow: a fault still, never an error. "datafault:75" gives game 75 a fault text in its line
+# of data and nowhere else. "other:G" plays another game G, whose record is not the honest one's.
+# "stuck:N" sleeps 10 s once it has printed N games, "cut:N" the same with the next game's line of
+# data half printed, and "dies:N" exits 3 there. "slow" sleeps 0.05 s after each game, having added a
+# byte to the file `played` beside this program. "loud" writes 200,000 bytes to its standard error
+# before its first game. The records: "absent:N" counts N absent in the
+# header; "none" loads none, and "zero" says so as "0 record games"; "nosetting" and "nocount" leave out the `setting records` line and the
+# header's `records` line. "new" prints what this tool does not know: header lines, settings,
+# fields of the lines of data and a closing line.
 STAND_IN = """\
 import os, sys, time
 args = sys.argv[1:]
@@ -65,7 +76,10 @@ if "crash" in tokens:
 undecided = games("undecided", "600")
 faults = games("fault", "25")
 checksum = (24 if short else 42) + (1 if "moved" in tokens else 0)
-status = 1 if undecided or faults or "faultline" in tokens else 0
+status = 1 if undecided or faults or "faultline" in tokens or "datafault" in tokens else 0
+absent = int(tokens.get("absent", 0))
+new = "new" in tokens
+fault_text = "T 5: the engine's turn (a turn) is illegal: no such move"
 if "silent" not in tokens:
     print("fractal-selfplay: NM16's self-play games (tools/bench/selfplay.hpp)")
     print("commit           abc")
@@ -80,8 +94,56 @@ if "silent" not in tokens:
     print("engine           Threads 1, Hash 64 MiB")
     print("verdicts         cross-checked")
     print("undecided ends   not rechecked (--no-recheck)")
-    print("game   0 | set-up Standard | ... | cap boards")
-    print("data game=0 record=game 0 nodes 300")
+    if "nocount" not in tokens and "none" not in tokens:
+        print("records          %s: 507 start games listed, 475 usable, 11 on another set-up, %d absent, 0 do not replay; "
+              "%d record games (254 held-out games never drawn)" % (args[-1], absent, 464 - absent))
+    if new:
+        print("build            Release, of commit abc")
+    print("setting seed 20261205")
+    if new:
+        print("setting search all switches on")
+        print("setting seed again and again")
+    if "nosetting" not in tokens:
+        print("setting records " + ("none" if "none" in tokens else "%d record games, FNV-1a 64 1187 of their numbers"
+                                    % (0 if "zero" in tokens else 464 - absent)))
+    print("range 0 999 slice")
+    if "loud" in tokens:
+        print("x" * 199999, file=sys.stderr)
+    for at, g in enumerate(range(0, 1000, 25)):
+        if at == int(tokens.get("stuck", -1)):
+            sys.stdout.flush()
+            time.sleep(10)
+        if at == int(tokens.get("dies", -1)):
+            print("terminate called", file=sys.stderr)
+            sys.exit(3)
+        end, code = "cap boards", 1
+        if g in faults:
+            end, code = "fault", 5
+        if g in undecided:
+            end, code = "undecided", 4
+        told = fault_text if g in faults else ""
+        if "faultline" in tokens and g == 50:
+            told = "a fault beside another end"
+        if g in games("datafault", "75"):
+            told = "a fault in the data alone"
+        record = "game %d nodes 300 | source set-up Small | opening | turns %s submit | end %s" % (
+            g, "b1c3" if g in games("other", "0") else "b1a3", end)
+        data = "data game=%d end=%d depths=1,1 recheck=#0: fault=#%d:%s record=%s" % (g, code, len(told), told, record)
+        if new:
+            trap = "fault=#5:wrong record=wrong"
+            data = data.replace(" end=", " aside=#%d:%s end=" % (len(trap), trap))
+            data = data.replace(" record=game", " line=77 record=game")
+        print("game %3d | set-up Small | N 300 | 1.000 s | %s%s" % (g, end, " (%s)" % told if told else ""))
+        if at == int(tokens.get("cut", -1)):
+            sys.stdout.write(data[:len(data) // 2])
+            sys.stdout.flush()
+            time.sleep(10)
+        print(data)
+        if "slow" in tokens:
+            sys.stdout.flush()
+            with open(os.path.join(os.path.dirname(__file__), "played"), "a") as played:
+                played.write(".")
+            time.sleep(0.05)
     print("checksum 99 over 40 games (0 to 975)")
     if "noslice" not in tokens:
         print("slice checksum %d over 40 games (every 25th)" % checksum)
@@ -102,11 +164,13 @@ if "silent" not in tokens:
     if "twonm16" in tokens:
         print(line)
     for g in faults:
-        print("fault: game %d: T 5: the engine's turn (a turn) is illegal: no such move" % g)
+        print("fault: game %d: %s" % (g, fault_text))
     if "faultline" in tokens:
         print("fault: game 50: a fault beside another end")
     for g in (undecided[::-1] if "unordered" in tokens else undecided):
         print("undecided: game %d (game %d nodes 333 | source set-up Small)" % (g, g))
+    if new:
+        print("finder: 12 turns found, 0 faults")
     print("complete 40 games")
 if "exit" in tokens:
     status = int(tokens["exit"])
@@ -129,6 +193,15 @@ SHORT_SETTINGS = dict(SETTINGS, cap="200 turns or 60 boards")
 ENDS = check_selfplay.Ends(30, 10, ())
 ENDS_600 = check_selfplay.Ends(29, 10, (600,))
 ENDS_325_600 = check_selfplay.Ends(28, 10, (325, 600))
+# A line of data of the short run (game 25), as the tool prints it, and its fields.
+GAME_25 = ("data game=25 kind=1 setup=9 nodes=264 opening=4,4,0 engine_turns=1 turns=4,5 boards=8 timelines=3 end=2 depths=1,1 "
+           "searches=2 roots=0,0 answered=- refused=0,0,0 stack_turns=0,1,0,0,0 stack_created=0,1,0,0,0 "
+           "cross_check_undecided=0 unchecked=0 ms=7 recheck=#0: fault=#0: record=game 25 nodes 264 | source set-up Focused - "
+           "Just Kings | opening (0T1)a1a2 submit (0T1)c3c2 submit (0T2)a2a3 submit (0T2)c2(0T1)c2 submit | turns "
+           "(-1T2)a2(0T1)b1 submit | end mate")
+GAME_25_FIELDS = ["game", "kind", "setup", "nodes", "opening", "engine_turns", "turns", "boards", "timelines", "end", "depths",
+                  "searches", "roots", "answered", "refused", "stack_turns", "stack_created", "cross_check_undecided",
+                  "unchecked", "ms", "recheck", "fault", "record"]
 MET_LINE = "nm16: 40 of 1000 games: 30 verdicts, 10 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap\n"
 
 
@@ -155,18 +228,33 @@ class Base(unittest.TestCase):
         check_selfplay.write_short_pin(self.short_pin, short_sum, SHORT_SETTINGS, short_ends,
                                        slice_sum if beside is None else beside)
 
-    def check(self, short=False, timeout=check_selfplay.TIMEOUT_SECONDS):
-        return check_selfplay.check(self.command, "records", self.pin, self.short_pin, short=short, timeout=timeout)
+    def check(self, short=False, timeout=check_selfplay.TIMEOUT_SECONDS, output=None):
+        return check_selfplay.check(self.command, "records", self.pin, self.short_pin, short=short, timeout=timeout,
+                                    output=output)
 
-    def record(self, timeout=check_selfplay.TIMEOUT_SECONDS):
-        return check_selfplay.record(self.command, "records", self.pin, self.short_pin, timeout=timeout)
+    def record(self, timeout=check_selfplay.TIMEOUT_SECONDS, output=None):
+        return check_selfplay.record(self.command, "records", self.pin, self.short_pin, timeout=timeout, output=output)
+
+    def record_text(self, game, turn="b1a3", end="cap boards"):
+        """The record the stand-in prints for a game."""
+        return f"game {game} nodes 300 | source set-up Small | opening | turns {turn} submit | end {end}"
+
+    def listed(self, text):
+        """The games a report lists, by number: each one's hash (or what stands for it) and its line."""
+        found = {}
+        for line in text.splitlines():
+            m = re.match(r"^ *(\d+|no record read)  (game +(\d+) \|.*)$", line)
+            if m:
+                self.assertNotIn(int(m.group(3)), found)
+                found[int(m.group(3))] = (m.group(1), m.group(2))
+        return found
 
     def main(self, *extra):
         """main with --exe the stand-in, run through this Python, and the two temporary pins."""
         real_run = check_selfplay.run
 
-        def via_python(command, timeout):
-            return real_run([sys.executable] + command, timeout)
+        def via_python(command, *rest):
+            return real_run([sys.executable] + command, *rest)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), mock.patch.object(check_selfplay, "run", via_python):
             status = check_selfplay.main(["--exe", str(self.stand_in), "--records", "r", "--pin", str(self.pin),
@@ -283,6 +371,57 @@ class ReadTests(unittest.TestCase):
         # The header comes first: a later line that starts with a setting's key is not the setting.
         text = "".join(f"{k}   {v}\n" for k, v in SETTINGS.items()) + "seed   7\nnodes 1\n"
         self.assertEqual(check_selfplay.settings_of(text), SETTINGS)
+
+    def test_a_header_line_named_by_two_words_is_no_setting(self):
+        # `undecided ends` is one; a name whose first word is a setting's would be another.
+        text = "engine build     Release\nnet file         none\n" + "".join(f"{k}   {v}\n" for k, v in SETTINGS.items())
+        self.assertEqual(check_selfplay.settings_of(text), SETTINGS)
+
+    def test_the_hash_is_fnv_1a_64(self):
+        # The published test values of FNV-1a 64: the empty text, "a" and "foobar".
+        for text, want in ((b"", 0xCBF29CE484222325), (b"a", 0xAF63DC4C8601EC8C), (b"foobar", 0x85944171F73967E8)):
+            self.assertEqual(check_selfplay.fnv1a(text), want)
+
+    def test_a_line_of_data_as_the_tool_prints_it(self):
+        # Game 25 of the short run, as fractal-selfplay prints it.
+        fields = check_selfplay.data_fields(GAME_25)
+        self.assertEqual(list(fields), GAME_25_FIELDS)
+        self.assertEqual((fields["game"], fields["end"], fields["fault"], fields["recheck"]), (b"25", b"2", b"", b""))
+        self.assertEqual(fields["record"].decode(), GAME_25[GAME_25.index("game 25 nodes"):])
+        self.assertEqual(check_selfplay.fnv1a(fields["record"]), 14623781218926728686)
+
+    def test_a_text_in_a_line_of_data_is_read_by_its_length(self):
+        # What looks like a field inside a text is the text's: neither a fault nor a record.
+        text = "x fault=#1:y record=z"
+        fields = check_selfplay.data_fields(f"data game=5 aside=#{len(text)}:{text} fault=#4:a b= record=game 5 | end = mate")
+        self.assertEqual(fields, {"game": b"5", "aside": text.encode(), "fault": b"a b=", "record": b"game 5 | end = mate"})
+        # The length counts bytes, not characters.
+        self.assertEqual(check_selfplay.data_fields("data fault=#3:\u00e9! record=r")["fault"], "\u00e9!".encode())
+
+    def test_a_line_of_data_that_cannot_be_read_is_none(self):
+        for line in ("data ", "data game=5", "data game=5 ", "data game=5 fault=#90:short record=r", "data fault=#1:xy record=r",
+                     "data game=5 fault=#1"):
+            with self.subTest(line=line):
+                self.assertIsNone(check_selfplay.data_fields(line))
+
+    def test_the_games_are_read_to_the_last_whole_line(self):
+        text = "game   0 | a\ndata game=0 record=r0\ngame  25 | b\ndata game=25 record=r2"
+        self.assertEqual(check_selfplay.games_printed(text), [(0, "game   0 | a"), (25, "game  25 | b")])
+        self.assertEqual(check_selfplay.games_data(text), {0: {"game": b"0", "record": b"r0"}})
+        self.assertEqual(check_selfplay.games_data(text + "5\n")[25]["record"], b"r25")
+        self.assertEqual(check_selfplay.games_printed("games            every 25th\ngame theory | x\n"), [])
+
+    def test_where_a_run_was(self):
+        self.assertEqual(check_selfplay.where_it_was(""), "before its first game: it had printed nothing")
+        self.assertEqual(check_selfplay.where_it_was("seed   1\n"), "in game 0: it had printed 0 of its 40 games")
+        text = "".join(f"game {g:3} | x\n" for g in range(0, 1000, 25))
+        self.assertEqual(check_selfplay.where_it_was(text), "after its last game: it had printed all 40")
+        self.assertEqual(check_selfplay.where_it_was(text[:text.index("game 975")]),
+                         "in game 975: it had printed 39 of its 40 games")
+
+    def test_a_byte_that_is_not_utf8_is_shown_and_never_a_traceback(self):
+        self.assertEqual(check_selfplay.text_of(b"a\xffb\r\n"), "a\\xffb\n")
+        self.assertEqual(check_selfplay.text_of(None), "")
 
     def test_the_short_runs_arguments_are_the_slices_with_one_cap(self):
         self.assertEqual((check_selfplay.SLICE_GAMES, check_selfplay.SLICE_STEP), (40, 25))
@@ -484,11 +623,41 @@ class TimeoutTests(Base):
         self.assertEqual(seen["timeout"], 5400)
 
     def test_a_limit_that_is_not_a_positive_number_is_refused(self):
-        for value in ("0", "-1", "soon"):
+        for value in ("0", "-1", "soon", "inf", "nan"):
             with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit) as raised:
                     self.main("--timeout", value)
                 self.assertEqual(raised.exception.code, 2)
+
+    def test_a_run_that_prints_much_to_its_standard_error_is_no_run_past_the_limit(self):
+        self.recorded()
+        with self.mode("loud"):
+            status, message = self.check(timeout=20)
+        self.assertEqual(status, 0, message)
+
+    def test_a_run_does_not_play_on_when_this_tool_is_killed(self):
+        # The run's next write fails, where into a file it would play its forty games to their end.
+        output = self.root / "run.txt"
+        played = self.root / "played"
+        code = f"""
+import sys
+sys.path.insert(0, {str(TOOL.parent)!r})
+import check_selfplay
+from pathlib import Path
+check_selfplay.run({self.command + ['--slice', 'r']!r}, 60, Path({str(output)!r}))
+"""
+        with self.mode("slow"), subprocess.Popen([sys.executable, "-c", code]) as tool:
+            while not (played.exists() and played.stat().st_size >= 3):
+                self.assertIsNone(tool.poll())
+                time.sleep(0.01)
+            tool.kill()
+        last = -1
+        while last != (now := played.stat().st_size):
+            last = now
+            time.sleep(1)
+        self.assertLess(now, 40)
+        # The file is there all the same, as far as the run went.
+        self.assertIn(f"record={self.record_text(25)}\n", output.read_text(encoding="utf-8"))
 
     def test_no_flag_sets_the_cap(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
@@ -772,6 +941,43 @@ class OutcomeTests(unittest.TestCase):
     def test_the_nm16_lines_ends_are_as_many_as_its_games(self):
         with self.assertRaisesRegex(check_selfplay.SelfplayError, "counts 39 ends for 40 games"):
             check_selfplay.outcome_of(MET_LINE.replace("30 verdicts", "29 verdicts"), 0)
+
+    def test_a_fault_counted_beside_another_end_is_a_fault_and_no_error(self):
+        # A tool whose line counts a faulted game by its fault text counts it by its end too: 41 for 40 games.
+        line = "fault: game 50: beside another end"
+        outcome = check_selfplay.outcome_of(self.NOT_MET % (30, 10, 0, 1) + line + "\n", 1)
+        self.assertEqual(outcome, check_selfplay.Outcome(ENDS, (line,)))
+
+    def test_an_undecided_game_with_a_fault_may_be_counted_as_the_fault_alone(self):
+        # A tool whose line counts such a game among the faults alone still names it as undecided: a fault, no error.
+        named = "undecided: game 600 (y)\n"
+        line = "fault: game 600: broken"
+        want = check_selfplay.Outcome(ENDS_600, (line,))
+        for counts in ((29, 10, 0, 1), (29, 10, 1, 1), (29, 10, 1, 0)):
+            with self.subTest(counts=counts):
+                self.assertEqual(check_selfplay.outcome_of(self.NOT_MET % counts + line + "\n" + named, 1), want)
+        # The game must be the faulted one, and one fault excuses one game.
+        for lines, counts in ((line.replace("600", "325") + "\n" + named, (29, 10, 0, 1)),
+                              (line + "\nundecided: game 325 (x)\n" + named, (28, 10, 0, 2)),
+                              (line + "\n", (28, 10, 1, 1))):
+            with self.subTest(lines=lines), self.assertRaisesRegex(check_selfplay.SelfplayError, "`undecided: game` lines"):
+                check_selfplay.outcome_of(self.NOT_MET % counts + lines, 1)
+
+    def test_the_ends_never_count_more_than_the_games(self):
+        for counts in ((31, 10, 0, 0), (31, 10, 0, 1)):
+            with self.subTest(counts=counts), self.assertRaisesRegex(check_selfplay.SelfplayError, "ends for 40 games"):
+                check_selfplay.outcome_of(self.NOT_MET % counts + "fault: game 50: x\n", 1)
+
+    def test_a_fault_text_in_a_line_of_data_alone_is_a_fault(self):
+        data = "data game=75 end=1 fault=#6:broken record=game 75 | end cap boards\n"
+        outcome = check_selfplay.outcome_of(data + self.NOT_MET % (30, 10, 0, 0), 1)
+        self.assertEqual(outcome.faults, ("game 75 has a fault text in its line of data, with no `fault: game` line: broken",))
+        # Named by its `fault: game` line too, it is one fault.
+        line = "fault: game 75: broken"
+        self.assertEqual(check_selfplay.outcome_of(data + self.NOT_MET % (30, 10, 0, 0) + line + "\n", 1).faults, (line,))
+        # A run that calls itself clean beside it does not agree with itself, and the error says the fault.
+        with self.assertRaisesRegex(check_selfplay.SelfplayError, r"0 undecided and 1 with a fault \(game 75 has .*: broken\)"):
+            check_selfplay.outcome_of(data + MET_LINE, 0)
 
     def test_the_undecided_lines_are_as_many_as_the_nm16_line_counts(self):
         with self.assertRaisesRegex(check_selfplay.SelfplayError, "0 `undecided: game` lines, where its nm16 line counts 1"):
@@ -1074,6 +1280,327 @@ class CheckEndsTests(Base):
         with self.mode("undecided+exit:0", short="honest"):
             status, out = self.main()
         self.assertEqual(status, 2, out)
+
+
+class GamesTests(Base):
+    """The report of a run that failed: each game's line after its record's hash, and the game a stopped run was in."""
+
+    def test_a_mismatch_lists_all_forty_games_each_after_its_records_hash(self):
+        self.recorded(slice_sum=41, short_sum=23)
+        for short in (False, True):
+            with self.subTest(short=short), self.mode("honest"):
+                status, message = self.check(short=short)
+            self.assertEqual(status, 1, message)
+            self.assertIn(f"the games {'the short run' if short else 'the slice'} printed (40 of 40)", message)
+            games = self.listed(message)
+            self.assertEqual(list(games), list(range(0, 1000, 25)))
+            for game, (digest, line) in games.items():
+                self.assertEqual(digest, str(check_selfplay.fnv1a(self.record_text(game).encode())))
+                self.assertEqual(line, f"game {game:3} | set-up Small | N 300 | 1.000 s | cap boards")
+
+    def test_two_reports_differ_in_the_hash_of_the_game_that_differs(self):
+        self.recorded(slice_sum=41)
+        with self.mode("honest"):
+            honest = self.listed(self.check()[1])
+        with self.mode("other:325"):
+            other = self.listed(self.check()[1])
+        self.assertEqual([g for g in honest if honest[g] != other[g]], [325])
+        self.assertEqual(honest[325][1], other[325][1])
+        self.assertEqual(other[325][0], str(check_selfplay.fnv1a(self.record_text(325, "b1c3").encode())))
+
+    def test_a_pass_lists_no_game(self):
+        self.recorded()
+        with self.mode("honest"):
+            self.assertEqual(self.listed(self.check()[1]), {})
+
+    def test_a_run_past_the_limit_lists_the_games_it_printed_and_names_the_one_it_was_in(self):
+        self.recorded()
+        with self.mode("stuck:9"):
+            with self.assertRaisesRegex(check_selfplay.SelfplayError, "^the short run .*past the limit of 2 s .*, in game 225: "
+                                                                      "it had printed 9 of its 40 games$") as raised:
+                self.check(short=True, timeout=2)
+        games = self.listed(raised.exception.evidence)
+        self.assertEqual(list(games), list(range(0, 225, 25)))
+        self.assertEqual(games[200][0], str(check_selfplay.fnv1a(self.record_text(200).encode())))
+        self.assertIn("the games the short run printed (9 of 40)", raised.exception.evidence)
+        self.assertIn("\n  setting records 464 record games", raised.exception.evidence)
+
+    def test_a_run_past_the_limit_before_its_first_line_says_so(self):
+        self.recorded()
+        with self.mode("hang"), self.assertRaisesRegex(check_selfplay.SelfplayError, "before its first game: it had printed "
+                                                                                     "nothing$") as raised:
+            self.check(timeout=0.5)
+        self.assertEqual(self.listed(raised.exception.evidence), {})
+
+    def test_a_line_of_data_cut_by_the_limit_is_no_record(self):
+        self.recorded()
+        with self.mode("cut:2"), self.assertRaises(check_selfplay.SelfplayError) as raised:
+            self.check(timeout=2)
+        games = self.listed(raised.exception.evidence)
+        self.assertEqual([games[g][0] == "no record read" for g in (0, 25, 50)], [False, False, True])
+
+    def test_a_run_that_dies_says_where(self):
+        self.recorded()
+        with self.mode("dies:3"), self.assertRaisesRegex(check_selfplay.SelfplayError, "the run exited 3, in game 75: it had "
+                                                                                       "printed 3 of its 40 games") as raised:
+            self.check()
+        self.assertEqual(list(self.listed(raised.exception.evidence)), [0, 25, 50])
+        self.assertIn("\nterminate called\n", raised.exception.evidence)
+        # The run's last lines, which are its header's here, leave out the games: each is listed once.
+        self.assertIn("\nrange 0 999 slice\n", raised.exception.evidence)
+        self.assertEqual(raised.exception.evidence.count("game  25 |"), 1)
+        self.assertNotIn("data game=", raised.exception.evidence)
+
+    def test_main_prints_the_games_of_every_failure(self):
+        self.recorded()
+        for mode, extra, status, count in (("moved", (), 1, 40), ("fault", (), 1, 40), ("dies:3", (), 2, 3),
+                                           ("nonm16", (), 2, 40), ("noslice", (), 2, 40), ("fault", ("--record",), 1, 40),
+                                           ("dies:3", ("--record",), 2, 3), ("two", ("--record",), 2, 40),
+                                           ("stuck:4", ("--record", "--timeout", "2"), 2, 4)):
+            with self.subTest(mode=mode, extra=extra), self.mode(mode):
+                got, out = self.main(*extra)
+                self.assertEqual(got, status, out)
+                self.assertEqual(len(self.listed(out)), count, out)
+                self.assertIn("\n  records          r: 507 start games listed, 475 usable, 11 on another set-up, 0 absent", out)
+                self.assertIn("\n  setting records 464 record games, FNV-1a 64 1187 of their numbers\n", out)
+        # What the run was doing is the last line, below what it printed.
+        self.assertTrue(out.splitlines()[-1].startswith("check_selfplay: error: the slice "), out)
+        self.assertIn("in game 100: it had printed 4 of its 40 games; neither pin recorded", out.splitlines()[-1])
+
+
+class OutputTests(Base):
+    """--output: the run's whole standard output, kept whether or not the check passes."""
+
+    def setUp(self):
+        super().setUp()
+        self.output = self.root / "run.txt"
+
+    def text(self, path=None):
+        return (path or self.output).read_text(encoding="utf-8")
+
+    def test_the_output_is_kept_when_the_check_passes_and_when_it_fails(self):
+        self.recorded()
+        for mode, extra, status in (("honest", (), 0), ("honest", ("--short",), 0), ("moved", (), 1), ("moved", ("--short",), 1),
+                                    ("fault", (), 1), ("nonm16", (), 2), ("absent:1", (), 2)):
+            with self.subTest(mode=mode, extra=extra), self.mode(mode):
+                got, out = self.main("--output", str(self.output), *extra)
+                self.assertEqual(got, status, out)
+                text = self.text()
+                self.assertTrue(text.startswith("fractal-selfplay: NM16's self-play games"), text)
+                self.assertTrue(text.endswith("\ncomplete 40 games\n"), text)
+                self.assertEqual(text.count("\ndata game="), 40)
+                self.assertIn(f"\nslice checksum {(24 if extra else 42) + (mode == 'moved')} over", text)
+
+    def test_the_output_of_a_stopped_or_a_dead_run_is_kept_as_far_as_it_went(self):
+        self.recorded()
+        self.output.write_text("an older run\n", encoding="utf-8")
+        for mode in ("stuck:9", "dies:9"):
+            with self.subTest(mode=mode), self.mode(mode):
+                got, out = self.main("--output", str(self.output), "--timeout", "2")
+                self.assertEqual(got, 2, out)
+                text = self.text()
+                self.assertTrue(text.startswith("fractal-selfplay: NM16's self-play games"), text)
+                self.assertEqual(text.count("\ndata game="), 9)
+                self.assertTrue(text.endswith(self.record_text(200) + "\n"), text)
+
+    def test_a_recording_keeps_both_runs(self):
+        with self.mode("honest"):
+            status, out = self.main("--record", "--output", str(self.output))
+        self.assertEqual(status, 0, out)
+        self.assertIn("\nslice checksum 42 over", self.text())
+        self.assertIn("\nslice checksum 24 over", self.text(self.root / "run-short.txt"))
+
+    def test_an_output_that_cannot_be_written_is_an_error(self):
+        self.recorded()
+        with self.mode("honest"):
+            status, out = self.main("--output", str(self.root / "no" / "run.txt"))
+        self.assertEqual(status, 2, out)
+        self.assertIn("check_selfplay: error: the slice (held to selfplay-slice.txt): cannot write the run's output", out)
+
+    def test_an_output_that_names_no_file_is_refused(self):
+        self.recorded()
+        for path in ("", ".", str(Path(self.root.anchor))):
+            with self.subTest(path=path), self.mode("honest"), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    self.main("--output", path)
+                self.assertEqual(raised.exception.code, 2)
+
+    def on_a_disk(self, room, most):
+        """The tool's `open` replaced by one whose file takes `most` bytes a write at the most, and `room` bytes in all."""
+        real_open = open
+
+        class Disk(io.FileIO):
+            left = room
+
+            def write(self, data):
+                if not self.left:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                taken = super().write(data[:min(most, self.left)])
+                self.left -= taken
+                return taken
+        return mock.patch.object(check_selfplay, "open", lambda path, mode, buffering: Disk(path, mode) if mode == "wb" else
+                                 real_open(path, mode, buffering), create=True)
+
+    def test_an_output_on_a_full_disk_stops_the_run_and_says_so(self):
+        self.recorded()
+        began = time.monotonic()
+        with self.mode("stuck:2"), self.on_a_disk(room=500, most=1 << 20):
+            status, out = self.main("--output", str(self.output))
+        self.assertLess(time.monotonic() - began, 8)
+        self.assertEqual(status, 2, out)
+        # How far the run had come by then is a race, so what is held is that the report agrees with itself.
+        self.assertRegex(out.splitlines()[-1], r"^check_selfplay: error: the slice .*: cannot write the run's output: .*No space left "
+                                               rf"on device, in game \d+: it had printed {len(self.listed(out))} of its 40 games$")
+        self.assertEqual(self.output.stat().st_size, 500)
+
+    def test_an_output_written_in_parts_is_whole(self):
+        self.recorded()
+        with self.mode("honest"):
+            self.assertEqual(self.main("--output", str(self.output))[0], 0)
+            whole = self.output.read_bytes()
+            with self.on_a_disk(room=1 << 20, most=100):
+                self.assertEqual(self.main("--output", str(self.output))[0], 0)
+        self.assertEqual(self.output.read_bytes(), whole)
+
+    def test_an_output_over_a_pin_is_refused(self):
+        self.recorded()
+        before = (self.pin.read_bytes(), self.short_pin.read_bytes())
+        (self.root / "sub").mkdir()
+        for path, extra in ((self.pin, ()), (self.short_pin, ()), (self.root / "sub" / ".." / self.pin.name, ("--record",))):
+            with self.subTest(path=path, extra=extra), self.mode("honest"):
+                status, out = self.main("--output", str(path), *extra)
+                self.assertEqual(status, 2, out)
+                self.assertIn("would write a run's output over a pin", out)
+        # The short run's file of a recording, too.
+        other = self.root / "other.txt"
+        with self.mode("honest"):
+            status, out = self.main("--output", str(other), "--record", "--short-pin", str(self.root / "other-short.txt"))
+        self.assertEqual(status, 2, out)
+        self.assertFalse(other.exists())
+        self.assertEqual((self.pin.read_bytes(), self.short_pin.read_bytes()), before)
+        # A check writes one file, so a pin named as the short run's file would be is in no danger.
+        (self.root / "other-short.txt").write_bytes(self.short_pin.read_bytes())
+        with self.mode("honest"):
+            status, out = self.main("--output", str(other), "--short-pin", str(self.root / "other-short.txt"))
+        self.assertEqual(status, 0, out)
+        self.assertEqual((self.root / "other-short.txt").read_bytes(), before[1])
+
+
+class RecordsTests(Base):
+    """The t0database records a run loaded: a directory that lacks one is never held to a pin, nor recorded from."""
+
+    WHY = {
+        "absent:1": "1 of the t0database records the run looks for is absent from r, so",
+        "absent:12": "12 of the t0database records the run looks for are absent from r, so",
+        "absent:1+nosetting": "1 of the t0database records the run looks for is absent from r, so",
+        "none": r"the run loaded no t0database record from r \(`setting records none`\), so",
+        "zero": r"the run loaded no t0database record from r \(`setting records 0 record games, .*`\), so",
+        "absent:464": "464 of the t0database records the run looks for are absent from r, so",
+        "nosetting": "the run does not say which t0database records it loaded from r, so",
+        "nocount": "the run does not count the t0database records absent from r, so",
+    }
+
+    def test_both_checks_refuse_a_run_whose_records_are_not_whole(self):
+        # Every other line is as pinned, the checksum too: the records alone refuse the run.
+        self.recorded()
+        for mode, why in self.WHY.items():
+            for extra, name in (((), r"the slice \(held to selfplay-slice.txt\)"),
+                                (("--short",), r"the short run \(held to selfplay-slice-short.txt\)")):
+                with self.subTest(mode=mode, extra=extra), self.mode(mode):
+                    status, out = self.main(*extra)
+                    self.assertEqual(status, 2, out)
+                    self.assertRegex(out, f"\ncheck_selfplay: error: {name}: not compared with its pin: {why}")
+                    self.assertNotIn("as pinned", out)
+                    self.assertNotIn("--record", out)
+
+    def test_a_recording_refuses_a_run_whose_records_are_not_whole(self):
+        for mode, why in self.WHY.items():
+            for slice_mode, short_mode, name in ((mode, "honest", "the slice"), ("honest", mode, "the short run")):
+                with self.subTest(slice=slice_mode, short=short_mode), self.mode(slice_mode, short=short_mode):
+                    self.recorded(slice_sum=7, short_sum=8)
+                    before = (self.pin.read_bytes(), self.short_pin.read_bytes())
+                    status, out = self.main("--record")
+                    self.assertEqual(status, 2, out)
+                    self.assertRegex(out, f"\ncheck_selfplay: error: {name} .*: {why} .*; neither pin recorded\n")
+                    self.assertEqual((self.pin.read_bytes(), self.short_pin.read_bytes()), before)
+
+    def test_every_report_of_a_failure_has_the_records_lines(self):
+        # With `records` a directory whose name holds what looks like a count, which is not the run's.
+        self.recorded()
+        name = "x: 3 start games listed, 9 absent"
+        with self.mode("honest"):
+            self.assertEqual(check_selfplay.check(self.command, name, self.pin, self.short_pin)[0], 0)
+        for mode, count in (("moved", 464), ("fault", 464), ("nonm16", 464), ("absent:1", 463), ("absent:1+fault", 463),
+                            ("absent:1+two", 463), ("dies:3+absent:2", 462)):
+            for act in ("check", "record"):
+                if (mode, act) == ("moved", "record"):
+                    continue
+                with self.subTest(mode=mode, act=act), self.mode(mode):
+                    try:
+                        status, out = getattr(check_selfplay, act)(self.command, name, self.pin, self.short_pin)
+                        self.assertEqual(status, 1)
+                    except check_selfplay.SelfplayError as e:
+                        out = e.evidence
+                    self.assertIn(f"\n  records          {name}: 507 start games listed, 475 usable, 11 on another set-up, "
+                                  f"{464 - count} absent, 0 do not replay; {count} record games", out)
+                    self.assertIn(f"\n  setting records {count} record games, FNV-1a 64 1187 of their numbers", out)
+
+    def test_the_report_says_when_a_line_of_the_records_is_missing(self):
+        self.recorded()
+        with self.mode("nocount+nosetting"):
+            out = self.main()[1]
+        self.assertIn("\n  (the run printed no `records` line that counts the absent ones)\n"
+                      "  (the run printed no `setting records` line)\n", out)
+
+    def test_a_fault_is_reported_as_a_fault_beside_absent_records(self):
+        self.recorded()
+        with self.mode("absent:1+fault"):
+            status, out = self.main()
+            self.assertEqual(status, 1, out)
+            self.assertIn("a game of the slice had a fault, and a fault never passes: fault: game 25", out)
+            self.assertIn("the slice against selfplay-slice.txt: 1 of the t0database records the run looks for is absent", out)
+            status, out = self.main("--record")
+            self.assertEqual(status, 1, out)
+            self.assertIn("a fault is never recorded", out)
+
+
+class UnknownLinesTests(Base):
+    """What the tool may print that this checker does not know: it is passed over, and a fault is still a fault."""
+
+    def test_unknown_lines_and_fields_change_nothing(self):
+        self.recorded(ends=ENDS_600)
+        with self.mode("undecided+new", short="new"):
+            for short in (False, True):
+                status, message = self.check(short=short)
+                self.assertEqual(status, 0, message)
+            before = (self.pin.read_bytes(), self.short_pin.read_bytes())
+            status, message = self.record()
+            self.assertEqual(status, 0, message)
+            self.assertEqual((self.pin.read_bytes(), self.short_pin.read_bytes()), before)
+
+    def test_unknown_fields_do_not_move_a_records_hash(self):
+        self.recorded(slice_sum=41)
+        with self.mode("honest"):
+            honest = self.listed(self.check()[1])
+        with self.mode("new"):
+            self.assertEqual(self.listed(self.check()[1]), honest)
+
+    def test_a_fault_beside_another_end_fails_with_and_without_unknown_lines(self):
+        # The nm16 line counts the game by its end, by its fault text or by both.
+        self.recorded()
+        for extra in ("", "+new"):
+            for mode in ("faultline", "faultline+faultcount:1", "faultline+faultcount:1+verdicts:29", "datafault",
+                         "datafault+faultcount:1", "fault:600+undecided:600+verdicts:29",
+                         "fault:600+undecided:600+verdicts:29+count:0"):
+                with self.subTest(mode=mode + extra), self.mode(mode + extra):
+                    for short, name in ((False, "the slice"), (True, "the short run")):
+                        status, message = self.check(short=short)
+                        self.assertEqual(status, 1, message)
+                        self.assertIn(f"a game of {name} had a fault, and a fault never passes: ", message)
+                    status, message = self.record()
+                    self.assertEqual(status, 1, message)
+                    self.assertIn("a fault is never recorded", message)
+                    self.assertEqual(check_selfplay.read_pin(self.pin), (42, SETTINGS, ENDS))
 
 
 class RecordEndsTests(Base):
