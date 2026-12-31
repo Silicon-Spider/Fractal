@@ -2359,7 +2359,7 @@ The one it misses is `t0db-0070` at turn start 28. The clause search took 2.5 s 
 
 ### What it does not show
 
-How strong play is with the finder on. How the 1,000 games end with it: that run is under way and will be entry 33. Timed play.
+How strong play is with the finder on. How the 1,000 games end with it: entry 33 has that. Timed play.
 
 ## 32. The checks and trials behind the self-play review: the finder against brute force and a solver, the q-node budget, the speed changes (2026-12-31)
 
@@ -2413,3 +2413,78 @@ At six mates of games to larger caps, 62 to 183 boards, it ran out every time.
 ### What it does not show
 
 Strength, with any of these settings. The speed changes on the desktop, or on the whole of the 1,000 games.
+
+## 33. The 1,000 games with the turn finder on and a q-node generator budget of 10,000: 2 end undecided (2026-12-31)
+
+The run that `docs/gates/G1c-selfplay-review.md` waited for: NM16's 1,000 games again, with the two options that report proposes. **NM16's clause is not met with them: 2 games end undecided, where entry 29 has 18.** Both options are off by default, so this is not the search as it stands.
+
+- **Machine:** entry 31's, not quiet: test suites and sanitiser builds ran beside most of it.
+- **The tool:** `fractal-selfplay` on a scratch build, the pull request's code with entry 32's four speed changes to the copied engine, which are in no branch. Its commit line reads `d945ec3 and the four speed changes`. That commit was rewritten before it was pushed. `d777de4` holds the same search: what differs from the run's source, besides the speed changes, is comments, the engine's author line, the new test file and what the journal does on a full disk. 37 of the quicker games, 29 of them with turns of the finder's, were played again on an unchanged build of the pull request and gave the same lines but for the seconds.
+- **Settings:** entry 29's, but for `--turn-finder before` and `--quiescence-generator-nodes 10000`.
+
+  ```
+  COST_FAST=1 fractal-selfplay --records build/t0db --no-recheck --turn-finder before --quiescence-generator-nodes 10000 --jobs 4 --journal run.journal --progress --commit ... > run.txt
+  ```
+
+  `COST_FAST=1` switches the scratch build's speed changes on.
+
+- **It was stopped and gone on with from its journal** at the machine's limit of two hours a command, with three threads and then four, and paused once while tests ran. A game that was being played at a stop was played again from its start. By `G1c-selfplay.md`'s ruling 17 the games around a stopped one are played again too, which was not done (ruling 8 of the review).
+- **`fractal-selfplay --combine`, built from the pull request, took the file:** every record was played again and agrees with its line.
+
+```
+checksum 17194063020375921549 over 1000 games (0 to 999)
+slice checksum 16940687005374611871 over 40 games (every 25th)
+second check: 304 verdicts agreed by the naive detector, 475 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 735 verdicts, 263 at the cap, 2 undecided, 0 faults: the whole run; NOT MET
+undecided: game 102 (game 102 nodes 315 | source set-up Very Small - Open); the root's detector stopped by nodes after 5 calls, its generator by nodes
+undecided: game 668 (game 668 nodes 267 | source set-up Misc - Timeline Battleground); the root's detector stopped by nodes after 5 calls, its generator by nodes
+```
+
+### The ends, beside entry 29's
+
+| Start | Games | Mate or stalemate | in entry 29 | At the cap | in entry 29 | Undecided | in entry 29 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 50 | 23 | 19 | 27 | 30 | 0 | 1 |
+| Standard - Turn Zero | 50 | 23 | 19 | 27 | 31 | 0 | 0 |
+| Standard - Two Timelines | 50 | 13 | 9 | 37 | 40 | 0 | 1 |
+| Standard - Half Reflected | 50 | 22 | 13 | 28 | 35 | 0 | 2 |
+| Standard - Defended Pawn | 50 | 26 | 23 | 24 | 25 | 0 | 2 |
+| Standard - Reversed Royalty | 50 | 38 | 31 | 12 | 19 | 0 | 0 |
+| Very Small - Open | 50 | 49 | 50 | 0 | 0 | 1 | 0 |
+| Very Small | 50 | 49 | 49 | 1 | 1 | 0 | 0 |
+| Small | 50 | 45 | 41 | 5 | 5 | 0 | 4 |
+| Focused - Just Kings | 50 | 30 | 30 | 20 | 20 | 0 | 0 |
+| Focused - Just Pawns | 50 | 47 | 48 | 3 | 2 | 0 | 0 |
+| Focused - Just Brawns | 50 | 49 | 49 | 1 | 1 | 0 | 0 |
+| Misc - Timeline Battleground | 50 | 42 | 43 | 7 | 5 | 1 | 2 |
+| Misc - Timeline Tactician | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Strategos | 50 | 50 | 49 | 0 | 0 | 0 | 1 |
+| Misc - Timeline Formations | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| t0database starts | 200 | 129 | 108 | 71 | 87 | 0 | 5 |
+| **All** | 1,000 | 735 | 681 | 263 | 301 | 2 | 18 |
+
+- **None of the 18 games of entry 29 ends undecided here.** The two that do ended otherwise there.
+- **38 fewer games reach the cap,** 16 of them t0database starts. On gen 1's four set-ups (Standard, Turn Zero, Half Reflected and Defended Pawn) it is 106 of 200, where entry 29 has 121. The whole rate is 26%, and NQ9 predicts under 20%.
+- **Which of the two options did what is not known:** they were on together.
+
+### The two undecided ends
+
+| Game | Start | Turn | Boards | Timelines | Engine turns |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 102 | Very Small - Open | 17 | 128 | 40 | 10 |
+| 668 | Misc - Timeline Battleground | 38 | 206 | 62 | 31 |
+
+At both the finder's four steps find nothing, and the detector stops again under 102,400,000 nodes. Eight forms of a wider finder, prototypes outside the tree, find no turn either. So it is open whether these positions have a legal turn that nothing here finds, or are a mate or stalemate that nothing here proves.
+
+### What else the tables show
+
+- **The turn finder answered 1,042 roots.** 1,020 of the engine's 29,348 turns (3%) were forced: the one turn found was the only one the root had.
+- **The detector** was asked at 56 of 30,085 searches' roots. In entry 29 it was 733 of 23,527.
+- **Turns that make a new timeline,** by the active timelines at the turn's start: 7% at one, 12% at two, 64% at three or four, 73% at five to eight and 76% (9,562 of 12,538) at nine or more.
+- **The second check** agreed with 304 verdicts of the games and their starts, contradicted none and ran out at 475.
+- **Seconds, for scale only:** the games' own sum to 70,612. 21 games took more than ten minutes, 20 without the pause. The longest three, 81 (5,257 s), 193 and 241, were being played at the pause and hold about 43 minutes of it each.
+
+### What it does not show
+
+Strength. The same run on an unchanged engine, on another machine or by another compiler. Whether either undecided end has a legal turn.
