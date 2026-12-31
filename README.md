@@ -2,19 +2,29 @@
 
 A CPU-only engine for 5D Chess With Multiverse Time Travel: alpha-beta search over whole turns, scored by an NNUE that reads the boards themselves. Written in C++20.
 
-Status: Phase 0 is done, and Phase 1's first part is under way. The rules engine is copied from Temporal-5D at a pinned commit, builds on Linux and Windows and passes its tests, and its legality checks have been made faster for an alpha-beta search. The engine itself (the net, the search and the protocol) is not built yet.
+It is a standalone project. The rules engine was copied in once from Temporal-5D, and nothing in the build or in the running engine depends on that project or on any other engine.
 
-- [Design spec](docs/SPEC.md)
-- [Decision register](docs/DECISIONS.md)
-- [Build prompt for the coding agent](docs/BUILD_PROMPT.md)
-- [Rules for agents and contributors](AGENTS.md), and [the procedures around the oracle harness](CONTRIBUTING.md)
-- [G0, the Phase 0 gate report](docs/gates/G0.md), and [the rulings and spec revision that followed it](docs/gates/G0-rulings.md)
-- [G1a, part 1: the copied rules engine reviewed for an alpha-beta search](docs/gates/G1a-rules-review.md)
-- [Measurements](docs/MEASUREMENTS.md)
-- [Provenance of the copied files](PROVENANCE.md)
-- [The prompt that started Phase 0](docs/INITIAL_PROMPT.md), kept for the record
+## Status
 
-To build and test what exists:
+Phase 1 of the [design spec](docs/SPEC.md) is under way. You can't play against Fractal from `main` yet: the rules engine and the net are here, the search and the protocol are not.
+
+| Part | State |
+| --- | --- |
+| Phase 0: copy and review the rules engine | Done ([G0](docs/gates/G0.md)) |
+| Phase 1, part a: make the rules engine faster and check it harder | In `main` ([G1a](docs/gates/G1a.md)). Rulings in its report are still open |
+| Phase 1, part b: the net and its evaluation | In `main` ([G1b](docs/gates/G1b.md)). Rulings in its report are still open |
+| Phase 1, part c: the search, the 5DUCI protocol and `bench` | Built on the branch `phase-1c-search`, in [pull request 10](https://github.com/Silicon-Spider/Fractal/pull/10). Not merged, and not every check it owes is met |
+| Phase 2: self-play and the first trained net | Not started |
+
+What `main` has today:
+
+- **Rules.** Every legal turn, check and mate comes from the copied rules engine. On human games under 50 boards, building a turn generator and taking eight turns from it now takes about 22 µs, less than half what it took as copied, and gives the same answers. It is compared with independent implementations of the rules on a corpus of 768 game records.
+- **Evaluation.** The net reads the pieces on each board, which pieces attack or defend which (within a board and across boards), and where each board stands in the multiverse. It runs in integers and gives the same result, bit for bit, on its scalar, AVX2, AVX-512 and NEON paths. An evaluation takes about 11 µs under 50 boards (one thread, AVX-512, on the project's desktop).
+- **Nets.** No net has been trained yet. The only net of record is the bootstrap net, which is set by hand and knows material alone ([NETS.md](NETS.md)).
+
+## Build and test
+
+You need CMake 3.20 or later, Ninja, and g++ 13 or later or clang. The tests also need Python 3.12 or later and git. On Windows, build with MSYS2 ucrt64; the Python command there may be `py -3.12`.
 
 ```
 cmake -S . -B build/engine -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -23,6 +33,48 @@ python tools/run_tests.py --exe build/engine/t5d-tests --inventory tools/invento
 python tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --inventory tools/inventory/fractal-tests.tsv
 ```
 
-The engine builds and passes these with no submodule checked out. The differential gate against other implementations needs them: `python oracles/harness.py sync`, then the commands in `AGENTS.md`.
+`t5d-tests` is the suite copied with the rules engine, and `fractal-tests` is Fractal's own. Both build and pass with no submodule checked out.
 
-Licensed under AGPL-3.0 (see `LICENSE`); commits before 1 December 2026 were released under GPL-3.0. The human games from t0database keep their MIT licence, and the oracle harness's ftxi driver keeps the BSD 2-Clause notice for the part adapted from ftxi.
+Comparing the rules engine with other implementations does need the submodules. Fetch them with `python oracles/harness.py sync`, never with a recursive submodule update, then follow the commands in [AGENTS.md](AGENTS.md). [The harness's manual](oracles/README.md) explains what it checks.
+
+## Try the evaluation
+
+Nets are kept out of git, so write the bootstrap net first. The last command prints what the file holds and whether the engine accepts it.
+
+```
+cmake -E make_directory build/nets
+build/engine/fractal-net bootstrap build/nets/bootstrap-gen1.fnet --kinds gen1
+build/engine/fractal-net info build/nets/bootstrap-gen1.fnet
+```
+
+To time evaluations on positions from human games, convert the game records once and run the cost tool over them:
+
+```
+python -I data/t0database/to_5dpgn.py build/t0db
+build/engine/fractal-evalcost --records build/t0db --net bootstrap
+```
+
+## Where things are
+
+| Path | What it holds |
+| --- | --- |
+| `engine/` | The rules engine copied from Temporal-5D, with its tests and the harness's adapter. Every file is listed in [PROVENANCE.md](PROVENANCE.md) |
+| `include/fractal/`, `src/` | Fractal's own engine code: the net's inputs, the net and its evaluation |
+| `tests/` | Fractal's own tests |
+| `tools/` | Measurement tools, the net tool and the repository's checks |
+| `data/` | Human games from t0database, and their split into start games and held-out games |
+| `oracles/` | The harness that compares the rules engine with other implementations. Test-only: nothing outside it may use it |
+| `docs/` | The design, the decisions, the rulebook, the measurements and the gate reports |
+
+## Documents
+
+- [Design spec](docs/SPEC.md) and [decision register](docs/DECISIONS.md)
+- [Rulebook](docs/rules/README.md): the rules of 5D chess as the engine plays them
+- [Gate reports](docs/gates): what each piece of work did, what it measured and what is still to be ruled on
+- [Measurements](docs/MEASUREMENTS.md) and [nets](NETS.md)
+- [Rules for agents and contributors](AGENTS.md), and [the procedures around the oracle harness](CONTRIBUTING.md)
+- [Build prompt for the coding agent](docs/BUILD_PROMPT.md), and [the prompt that started Phase 0](docs/INITIAL_PROMPT.md), kept for the record
+
+## Licence
+
+AGPL-3.0 (see [LICENSE](LICENSE)); commits before 1 December 2026 were released under GPL-3.0. The human games from t0database keep their MIT licence, and the oracle harness's ftxi driver keeps the BSD 2-Clause notice for the part adapted from ftxi.
