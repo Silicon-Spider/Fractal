@@ -531,8 +531,8 @@ std::string net_name(const fractal::Net& net, const Options& o) {
 
 std::string on_off(bool b) { return b ? "on" : "off"; }
 
-// The search's options as the search holds them, each " name=value," (the value-shaping ones and the
-// budgets), so that a case can hold every one to a fresh SearchOptions.
+// The search's options as the search holds them, each " name=value," (the value-shaping ones, every switch of the
+// heuristics and of the order, and the budgets), so that a case can hold every one to a fresh SearchOptions.
 std::string search_line(const fractal::SearchOptions& h) {
   std::string s = "the search, its options as it holds them:";
   auto put = [&s](const char* name, const std::string& value) { s += std::string(" ") + name + "=" + value + ","; };
@@ -541,6 +541,16 @@ std::string search_line(const fractal::SearchOptions& h) {
   put("quiescence_evasions", std::to_string(h.quiescence_evasions));
   put("exchange_test", on_off(h.exchange_test));
   put("candidate_limit", on_off(h.candidate_limit));
+  put("history", on_off(h.history));
+  put("killers", on_off(h.killers));
+  put("reverse_futility", on_off(h.reverse_futility));
+  put("null_move", on_off(h.null_move));
+  put("iir", on_off(h.iir));
+  put("late_move_caps", on_off(h.late_move_caps));
+  put("lmr", on_off(h.lmr));
+  put("rank_pruning", on_off(h.rank_pruning));
+  put("branches_last_root", on_off(h.branches_last_root));
+  put("branches_last_below", on_off(h.branches_last_below));
   put("generator_nodes", std::to_string(h.generator_nodes));
   put("generator_stored", std::to_string(h.generator_stored));
   put("detector_nodes", std::to_string(h.detector_nodes));

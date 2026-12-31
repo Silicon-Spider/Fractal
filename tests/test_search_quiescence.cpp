@@ -416,8 +416,8 @@ TEST(quiescence_the_sanitiser_sample_by_index_stride_and_extras) {
     std::size_t allowed;  // the lines of the file, outside the block and this case, that may name them
   };
   // The header's block and this case are the allowed regions; a suite's own lines are counted. The
-  // heuristics piece's suite sweeps through the same helper and names none of them itself.
-  const std::vector<Source> sources{{dir + "sanitiser_sample.hpp", 0}, {here, 0}, {dir + "test_search_heuristics.cpp", 0}};
+  // heuristics piece's suite and the order's sweep through the same helper and name none of them themselves.
+  const std::vector<Source> sources{{dir + "sanitiser_sample.hpp", 0}, {here, 0}, {dir + "test_search_heuristics.cpp", 0}, {dir + "test_search_order.cpp", 0}};
   const std::string definition = std::string("FRACTAL_") + "SANITIZED";
   const std::string environment = std::string("get") + "env";
   const std::string kind = std::string("kSanitiser") + "Build";

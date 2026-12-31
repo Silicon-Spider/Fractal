@@ -55,8 +55,8 @@ option(FRACTAL_WERROR "Treat compiler warnings as errors" OFF)
 # file and line to each frame. MinGW has no sanitiser runtime: there the undefined-behaviour
 # checks alone run, each as a trap, with
 #   -DFRACTAL_SANITIZE=undefined -DCMAKE_CXX_FLAGS=-fsanitize-undefined-trap-on-error
-# In such a build the sweeps of tests/test_search_quiescence.cpp and tests/test_search_heuristics.cpp
-# take a sample of their positions through one helper, tests/sanitiser_sample.hpp
+# In such a build the sweeps of tests/test_search_quiescence.cpp, tests/test_search_heuristics.cpp and
+# tests/test_search_order.cpp take a sample of their positions through one helper, tests/sanitiser_sample.hpp
 # (docs/gates/G1c-quiescence.md, "The suite under the sanitisers"). The full sample: run the tests
 # with the environment variable FRACTAL_FULL_SAMPLE=1, which only a sanitised build reads.
 set(FRACTAL_SANITIZE "" CACHE STRING
@@ -337,6 +337,8 @@ target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 # 5.3, 6.1 steps 3, 4, 6 and 8; NT4, NA3, NA4): their options and tag, the typing of a result of
 # less depth than needed, every switch off as the quiescence piece's search node for node, and
 # every node's claims and stores to the same reference at the depth each is of (NM15 again).
+# test_search_order holds the order of moves that make a timeline (spec 5.3, 5.5; NT3, NT6): every
+# option's score and every node's turns to the rule stated again in the test, and NM15 again.
 # test_notation holds the text of 5DUCI to the moves and states of the rules engine (spec 11).
 # test_timeman holds the time manager's limits to hand-computed cases (spec 6, NA7); test_engine
 # the engine object - its options, its one end record a go, its limits and NE4's determinism -
@@ -373,6 +375,7 @@ add_executable(fractal-tests
   tests/test_search_base.cpp
   tests/test_search_driver.cpp
   tests/test_search_heuristics.cpp
+  tests/test_search_order.cpp
   tests/test_search_quiescence.cpp
   tests/test_selfplay.cpp
   tests/test_small_words.cpp

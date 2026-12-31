@@ -2,7 +2,7 @@
 #   source: oracles/tests/support.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: the sandboxes' boundary policy leaves out the commits that reading passes opened (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
 """Test fixtures: throwaway git repositories with a fake oracle pinned in them."""
 
 from __future__ import annotations
@@ -59,9 +59,10 @@ FAKE_ORACLE_TABLE = "static const int CENTRALITY[64] = {" + ", ".join(
 
 FAKE_RECORD = '[Board "Standard"]\r\n[Mode "5D"]\r\n\r\n1. e3 / e6\r\n'
 
-# The repository's own boundary policy, without its waivers: the tests hold the
-# check to the lists it will actually be run with.
-BOUNDARY = dataclasses.replace(config.load().boundary, waivers=())
+# The repository's own boundary policy, without its waivers and its opened commits
+# (of pins no sandbox has): the tests hold the check to the lists it will actually
+# be run with.
+BOUNDARY = dataclasses.replace(config.load().boundary, waivers=(), opened=())
 
 
 def golden_files_predate_this_schema(source: str) -> str | None:
