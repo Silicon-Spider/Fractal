@@ -2,6 +2,8 @@
 
 31 December 2026, at the owner's request. This note builds nothing, and it changes neither `docs/SPEC.md` nor `docs/DECISIONS.md`. It is written against the spec's eleventh revision and `phase-1c-search` at `f688099`. "Entry" means an entry of `docs/MEASUREMENTS.md`.
 
+**Ruled on 1 January 2027: yes to all four, as recommended.** The record is [search-changes-2026-12-31-rulings.md](search-changes-2026-12-31-rulings.md). It also corrects some self-play figures of this note, most of them times. The text below stands as it was ruled on.
+
 **As the search stands, G1c can't pass, and gen 1's games couldn't be trained on.** The search misses 13 of 475 mates in one, and 18 of 1,000 self-play games end undecided: no turn found, and none ruled out [NM16]. Of 400 self-play games from gen 1's kind of start, 208 ran into a cap of 200 turns or 400 boards. Above one in five, §9.2 has the settings looked at again before anything trains. On scratch copies three changes removed nearly all of this:
 
 1. **New-timeline moves last.** A move that makes a new timeline is tried after every move that doesn't, even when it captures.
@@ -142,6 +144,8 @@ Only the owner changes these. If the rulings are yes, one revision makes them, w
 - **Where the papers are.** The other pass's notes are `ideas-2026-12-31.md`, `ideas-2026-12-31-measured.md` and `gen-1-data-2026-12-31.md`, with the branch `phase-1c-turn-order`. The ray-scan note lies in the worktree `cranky-goodall-fb19ea`. None was committed when this was written, so they are named and not linked. This pass's programs and results are in `build/ideas-2026-12-31-nnue/` of its worktree, which is not in git.
 
 ## Rulings needed
+
+**Answered on 1 January 2027, all four as recommended** ([search-changes-2026-12-31-rulings.md](search-changes-2026-12-31-rulings.md)). What follows is as it was asked.
 
 "As recommended" answers all four. It also asks for one revision of the spec and the register, with the rows under "What would change in the spec", three of them on committed decisions, and for a change under `oracles/`. Ruling 4 is the urgent one, because it holds up work already in hand.
 
