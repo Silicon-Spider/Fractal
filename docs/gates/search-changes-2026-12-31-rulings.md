@@ -46,7 +46,7 @@ Each is marked where it stands, but for the last two rows, whose notes are on `p
 
 ## What they settle in the turn-order report
 
-`G1c-turn-order.md` came with change 1 on `phase-1c-turn-order` (`c0886b4`), after the proposal was put. So its seven rulings were not before the owner with these four, though two of them ask the same thing. The session reads the answer so:
+`G1c-turn-order.md` came with change 1 on `phase-1c-turn-order` (`c0886b4`), after the proposal was put. So its seven rulings were not before the owner with these four, though two of them ask the same thing. Pull request #14, which would merge that branch into `phase-1c-search`, names its rulings 1 and 7 as the two that matter most before the merge. This answer gives the first, and the second but for one point. The session reads it so:
 
 | Its ruling | What this answer gives |
 | --- | --- |
@@ -87,7 +87,7 @@ The proposal took its self-play figures from the other pass's first runs. On 1 J
 
 ## What follows
 
-1. **Change 1 and the copy check** are built, in one commit on `phase-1c-turn-order`. Rulings 1 and 4 let it go into `phase-1c-search`. Its report still owes the projection of the sanitiser jobs before a push.
+1. **Change 1 and the copy check** are built, in one commit on `phase-1c-turn-order`, which the owner had pushed on 1 January 2027. Pull request #14 is open for it, and rulings 1 and 4 allow the merge. The sanitiser jobs were not projected before the push, as ruling 46 of [G1c-driver.md](G1c-driver.md) asks, so CI's own times on it have to show that they fit.
 2. **Change 2** is not begun. It goes on a branch of its own on top of that one, built and tested as the proposal says. The limit on the whole check is set there, with its reason in that piece's report.
 3. **Change 3** is not begun. It comes after change 2.
 4. **NM16's two counts and the sizing of the budgets** are run again on the search with the changes in.
@@ -99,4 +99,4 @@ None new. The turn-order report's 5 and 6 are still to be given, with the parts 
 
 ## How to merge
 
-This branch holds documents only: the proposal, this file, and a sentence or two in each report marked above. It was cut from `phase-1c-search` at `f688099`, and changes no file that `phase-1c-turn-order` or `phase-1c-travel-and-checks` changes.
+This branch holds documents only: the proposal, this file, and a sentence or two in each report marked above. It was cut from `phase-1c-search` at `f688099`, and changes no file that `phase-1c-turn-order` or `phase-1c-travel-and-checks` changes, so it can go in before or after them.
