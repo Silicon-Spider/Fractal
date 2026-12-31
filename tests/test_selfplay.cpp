@@ -4131,21 +4131,29 @@ TEST(selfplay_lists_of_games) {
   }
   CHECK_EQ(read, 6);
   int refused = 0;
-  for (const auto& [text, why] : std::vector<std::pair<std::string, std::string>>{{"", "a whole number from 0 to 999, not ''"},
-                                                                                  {"6,", "not ''"},
-                                                                                  {",6", "not ''"},
-                                                                                  {"6,,7", "not ''"},
-                                                                                  {"6..", "not ''"},
-                                                                                  {"6...8", "not '.8'"},
-                                                                                  {"6 ,7", "not '6 '"},
-                                                                                  {"999..1000", "not '1000'"},
-                                                                                  {"1000", "not '1000'"},
-                                                                                  {"5..3", "A must not be above B in A..B, as in '5..3'"},
-                                                                                  {"7,6", "'6' after game 7: the games must be in ascending order, "
-                                                                                          "each once"},
-                                                                                  {"6..8,8", "'8' after game 8"},
-                                                                                  {"6..8,7..9", "'7..9' after game 8"},
-                                                                                  {"6,6", "'6' after game 6"}}) {
+  // Arrays of literals, here and below: a vector of pairs of strings built in the loop's head is refused by
+  // g++ 16.2 on Windows (a false free-nonheap-object under -Werror).
+  struct Refused {
+    const char* text;
+    const char* why;
+  };
+  const Refused lists[] = {
+      {"", "a whole number from 0 to 999, not ''"},
+      {"6,", "not ''"},
+      {",6", "not ''"},
+      {"6,,7", "not ''"},
+      {"6..", "not ''"},
+      {"6...8", "not '.8'"},
+      {"6 ,7", "not '6 '"},
+      {"999..1000", "not '1000'"},
+      {"1000", "not '1000'"},
+      {"5..3", "A must not be above B in A..B, as in '5..3'"},
+      {"7,6", "'6' after game 7: the games must be in ascending order, "
+               "each once"},
+      {"6..8,8", "'8' after game 8"},
+      {"6..8,7..9", "'7..9' after game 8"},
+      {"6,6", "'6' after game 6"}};
+  for (const auto& [text, why] : lists) {
     const std::string list = text;
     const bool so = throws_with([&list]() { (void)sp::game_list(list); }, why);
     CHECK(so);
@@ -4179,16 +4187,17 @@ TEST(selfplay_lists_of_games) {
     if (has_line(c.out, "nm16: 4 of 1000 games: 4 verdicts")) ++combined;
   }
   // Its range line altered: another list, one that cannot be read, one a run does not write.
-  for (const auto& [line, why] : std::vector<std::pair<std::string, std::string>>{
-           {"range list 6,22..24", "its range names 4 games, its closing line 3"},
-           {"range list 6,22,24", "game 23 where its range has game 24"},
-           {"range list 6,22..", "a range line that cannot be read: 'range list 6,22..'"},
-           {"range list 6,22,23", "a range line not written as a run writes it: 'range list 6,22,23', for 'range list 6,22..23'"},
-           {"range list 6..23", "a range line not written as a run writes it: 'range list 6..23', for 'range 6 23 all'"},
-           {"range list 6,22..23\nrange list 6,22..23", "two range lines"},
-           {"range list 6,22..23\nrange 6 23 all", "two range lines"},
-           {"range 6 23 all\nrange list 6,22..23", "two range lines"},
-       }) {
+  const Refused lines[] = {
+      {"range list 6,22..24", "its range names 4 games, its closing line 3"},
+      {"range list 6,22,24", "game 23 where its range has game 24"},
+      {"range list 6,22..", "a range line that cannot be read: 'range list 6,22..'"},
+      {"range list 6,22,23", "a range line not written as a run writes it: 'range list 6,22,23', for 'range list 6,22..23'"},
+      {"range list 6..23", "a range line not written as a run writes it: 'range list 6..23', for 'range 6 23 all'"},
+      {"range list 6,22..23\nrange list 6,22..23", "two range lines"},
+      {"range list 6,22..23\nrange 6 23 all", "two range lines"},
+      {"range 6 23 all\nrange list 6,22..23", "two range lines"},
+  };
+  for (const auto& [line, why] : lines) {
     const Ran c = program({"--combine", file("altered.txt", replaced_once(list.out, "range list 6,22..23", line))});
     CHECK_EQ(c.status, 2);
     CHECK(c.err.find(why) != std::string::npos);
