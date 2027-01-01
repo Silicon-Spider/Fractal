@@ -2334,3 +2334,70 @@ Against the search before, four of the 475 are gained (t0db-0005 turn 30, 0261 t
 - **NM16's two clauses are not met by this search,** and both are nearer.
 - **The run reproduces the slice's pin,** checksum and ends.
 - **What they do not show.** Any target but this one: CI plays the slice's forty games. How strong the search is: a game's end says nothing of that.
+
+## 31. NM16's two counts with a mate check at the root, and what the check costs (2027-01-01)
+
+Both counts on the default search of `phase-1c-mate-check`: entry 30's search with THE ROOT'S MATE CHECK on (`docs/gates/G1c-mate-check.md`). The games start where entries 29 and 30's did. Neither count reads a clock, so no figure but the seconds depends on the machine.
+
+- **Machine:** the desktop, Ryzen 9 9900X (12 cores, 24 threads), 31 GB, Windows 11, the AVX-512 path. **Not quiet:** other sessions' tests and matches ran beside it, and took every core at times.
+- **The tools:** MSYS2 ucrt64 g++ 16.2.0, Release, warnings as errors. Copies were run: `fractal-searchcheck` SHA-256 `7be9f4bfc36c4727b658de9d1a8c5a49e6f9805af766701a3758cf2fc0f54617`, `fractal-selfplay` `3b872aab765580825a7722ab078153c68d0822b7154600ae6980869f286c186f`.
+- **Commit:** `c0886b4` with the change uncommitted. The search's code is that of `2f67060`.
+- **Settings:** the defaults of both tools; the games with `--no-recheck`.
+- **Commands,** from the repository's root:
+
+  ```
+  fractal-searchcheck --mates start --records build/t0db --jobs 8 --times FILE
+  fractal-selfplay --games A..B --records build/t0db --no-recheck --commit "..." --machine "..."     (forty ranges of 25, five at once)
+  fractal-selfplay --combine 0..24.txt 25..49.txt ... 975..999.txt
+  ```
+
+### Mates in one at depth one
+
+```
+examined: 15371
+with a mate in one (the enumeration's witness): 475
+found at depth one: 475
+missed: 0
+false mates: 0 (where no legal turn mates: 0; whose turn does not replay or mate: 0)
+no mate in one, none claimed: 14387
+undecided: 509 (the enumeration's budget: 508; a detector's budget: 1; the search's turn: 0; of them, the search's mate confirmed by replay and detector: 41)
+the search's mates judged again by a turn generator run to its end, without the detector: 516 confirmed, 0 refuted, 0 not finished within the enumeration's budget
+checksum over (class, existence, turns, detector calls, the search's claim) of every position in order: 16208580811598138994
+findings: 0
+```
+
+The search claims 516 mates, 453 of them from the check, and each is confirmed by the second judge. Against entry 30's search it gains 15 and loses 0: 12 that it missed of the 475, and 3 at positions that the enumeration can't decide, where 41 claims are confirmed and 38 were. The enumeration's verdict and turn count are the same as then at 15,371 of the 15,371 positions.
+
+### The 1,000 games
+
+```
+checksum 1882262019347666361 over 1000 games (0 to 999)
+slice checksum 2019992003260430466 over 40 games (every 25th)
+nm16: 1000 of 1000 games: 860 verdicts, 139 at the cap, 1 undecided, 0 faults: the whole run; NOT MET
+undecided: game 556 (game 556 nodes 258 | source set-up Misc - Timeline Battleground)
+```
+
+| Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 to 15 (set-up starts, 300 nodes) | 10 | 1 | 0 | 5 | 0 | 16 |
+| 16 to 799 (set-ups with an opening) | 652 | 35 | 4 | 92 | 1 | 784 |
+| 800 to 999 (t0database starts) | 161 | 1 | 1 | 37 | 0 | 200 |
+| **All** | 823 | 37 | 5 | 134 | 1 | 1,000 |
+| Entry 30 | 816 | 41 | 7 | 134 | 2 | 1,000 |
+| Entry 29 | 605 | 76 | 262 | 39 | 18 | 1,000 |
+
+860 of the 1,000 games end in a verdict, where 857 did; 139 at the cap, where 141 did; and 1 undecided, where 2 did. 823 end in mate, where 816 did. No game had a fault. **So the clause is not met, by 1 game of 1,000:** game 556, which was undecided before too. Game 484, the other one then, now ends: mate.
+
+### What the check costs
+
+A scratch program ran the check alone, with no limit on the whole of it, at the 15,371 start positions and at the 1,902 turn starts of NM16's every 25th game. What it spent is one for each move played, plus the detector's nodes.
+
+| Turn starts | Median | 90% | 99% | 99.9% | Most |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Start positions with no mate found (14,917): spent | 109 | 345 | 1,672 | 8,843 | 19,091 |
+| The same: microseconds | 74 | 235 | 6,609 | 11,900 | 72,176 |
+| Start positions with a mate found (454): spent | 267 | 2,745 | 15,305 | 210,458 | 210,458 |
+| Self-play with no mate found (1,881): spent | 33 | 178 | 689 | 4,643 | 7,102 |
+| The same: microseconds | 57 | 148 | 645 | 3,663 | 10,244 |
+
+The means are 363 and 94 microseconds. The times are from a busy machine; what was spent is exact. All 454 mates were confirmed by a turn generator run to its end, in at most 10,808 nodes. 429 of them are among the 475 that the enumeration knows, and 25 are at positions that it can't decide.
