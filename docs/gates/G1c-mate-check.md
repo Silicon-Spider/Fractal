@@ -175,7 +175,7 @@ On the slowest runner on record, by the travel-fix report's figures, the two sca
 
 The runs are 53055004680 and 53058336916, both of `c0886b4`'s code, and 53069480338 of `9d73e3c`. In the last the first two jobs failed (below), so their times here don't have the travel fix's suite in them.
 
-**Those two jobs will fail on this branch too, until a test is mended.** CI's run of `9d73e3c` stopped at `tests/test_search_neutral.cpp`, line 446, which came with the travel fix: it gives the scorer `ordering_values(net1())`, a temporary, and the scorer keeps a reference to it. AddressSanitizer reports a use after its scope ended, twice. It is a fault of the test and not of the search: the search keeps its ordering values itself. It is no part of this change and is left as it is. Giving the temporary a name mends it.
+**What failed those two jobs is mended here.** CI's run of `9d73e3c` stopped at `tests/test_search_neutral.cpp`, line 446, which came with the travel fix: it gave the scorer `ordering_values(net1())`, a temporary, and the scorer keeps a reference to it. AddressSanitizer reported a use after its scope had ended. It was a fault of the test and not of the search, which keeps its ordering values itself. At the owner's word the test now gives the values a name. This machine can't run AddressSanitizer, so the mend was shown another way: with a scorer that refuses a temporary when it is compiled, the old line is refused and every source that makes a scorer compiles. Both new suites and their neighbours, 79 cases in a sanitiser build's sample, also pass with undefined-behaviour traps and the library's own assertions on, which is all that this compiler has. CI has still to show it, and how long the two jobs take with both new suites in them.
 
 **Timing cases.** A few cases that count nodes against a clock or a cap fail now and then on this busy machine, on the base as with the check. At 60 runs each, `threads_node_clock` failed 29 times with it and 25 without, and three others once or never on either.
 
@@ -201,7 +201,7 @@ All on this desktop (Ryzen 9 9900X, Windows 11, MSYS2 ucrt64 g++ 16.2.0, Release
 | `oracles/harness.py verify` | Exit 0 |
 | `oracles/harness.py gate --tier commit` | "oracle layer [commit]: ok"; "engine differential: SMOKE TEST - PASSED" |
 
-**Not run:** the long cases; `fractal-legality --verify` and the nightly tier, since no copied file changed here; anything under a sanitiser; and CI.
+**Not run:** the long cases; `fractal-legality --verify` and the nightly tier, since no copied file changed here; anything under the address or the thread sanitiser; and CI.
 
 ## What this does not show
 
@@ -238,6 +238,6 @@ For the owner's next revision, with the rows of the turn-order and travel-fix re
 
 - **Into `phase-1c-search`.** The branch holds that branch as of `9d73e3c` (pull requests 14, 16, 17 and 18), so it goes in without a conflict while nothing newer does.
 - **The merge was made here,** in a commit of its own. All 19 conflicts were two additions to the same list, and both sides were kept. The pins and NM16's two counts were then taken again on the combined search, as the travel fix's report asks. The work before the merge ends at `60e3cf9`.
-- **Before a push:** the sanitiser jobs' projection, and the test that fails two of them on `phase-1c-search` itself (both above).
+- **Before a push:** the sanitiser jobs' projection (above). `phase-1c-search` itself still has the test that fails two of them: this branch brings the mend.
 - **Pull request 15,** `1c-Self-Play-Adjustment`, changes the same lists in eight files, and the next number in `MEASUREMENTS.md`.
 - Change 3, the rule for loops in self-play, is no part of this. A branch for it exists, `phase-1c-loop-rule`.
