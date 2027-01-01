@@ -44,7 +44,9 @@
 //                    1 .. 8, the OPENING TURNS wanted; then one draw a turn: the turn is drawn
 //                    uniformly among the first min(32, as many as it yields) turns that a turn
 //                    generator yields for the position, scored by the search's own option scorer
-//                    (OptionScorer, ScoreRole::Root, no hint) under the search's generator budget
+//                    (OptionScorer, ScoreRole::Root, no hint, and BRANCHES LAST off whatever the
+//                    engine's options say, so that the starts of the games stay where they are when
+//                    the search's order moves) under the search's generator budget
 //                    (SearchOptions::generator_nodes plus the position's move count, nodes;
 //                    generator_stored, positions held; the engine's options). A generator that
 //                    yields none ends the opening there, and the game records it. An opening turn
@@ -593,8 +595,8 @@ struct RecheckSeams {
 /// inside it is in the text.
 Recheck recheck_position(const t5d::GameState& position, std::uint64_t detector_nodes, const RecheckSeams& seams = {});
 
-/// The first `most` turns a generator yields for `state` under the search's option scorer and
-/// generator budget (header comment, "The games").
+/// The first `most` turns a generator yields for `state` under the search's option scorer, with BRANCHES LAST off
+/// whatever `options` says, and generator budget (header comment, "The games").
 std::vector<std::vector<t5d::Move>> first_turns(const t5d::GameState& state, const Net& net, const SearchOptions& options,
                                                 std::size_t most);
 

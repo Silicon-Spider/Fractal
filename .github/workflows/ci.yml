@@ -82,7 +82,7 @@ jobs:
         # Each of the two jobs leaves out the other's suites. Named here: the suites both leave
         # out on purpose (docs/gates/G1c-driver.md, ruling 37). Any other suite that neither
         # runs, or that both run, fails this step.
-        run: $PY tools/check_inventory_split.py --whole tools/inventory/fractal-tests.tsv --part tools/inventory/fractal-tests-thread-threads.tsv --part tools/inventory/fractal-tests-thread-rest.tsv --neither test_search_driver.cpp --neither test_tt.cpp --neither test_search_quiescence.cpp --neither test_mates_in_one.cpp --neither test_search_heuristics.cpp --neither test_evalshare.cpp --neither test_turn_finder.cpp
+        run: $PY tools/check_inventory_split.py --whole tools/inventory/fractal-tests.tsv --part tools/inventory/fractal-tests-thread-threads.tsv --part tools/inventory/fractal-tests-thread-rest.tsv --neither test_search_driver.cpp --neither test_tt.cpp --neither test_search_quiescence.cpp --neither test_mates_in_one.cpp --neither test_search_heuristics.cpp --neither test_evalshare.cpp --neither test_turn_finder.cpp --neither test_search_order.cpp
       - name: The search calls neither per-move exact legality nor the unbudgeted verdicts (spec 6.3, NF13)
         run: |
           $PY tools/check_search_calls.py
@@ -101,10 +101,11 @@ jobs:
       - name: The same, the default search (quiescence of two turns, the heuristics' defaults)
         # Each of the four lines holds its checksum with --expect: the same number on every job,
         # or the search depends on the target (NE4). The first three never move: --driver plain
-        # and --heuristics off are earlier pieces' searches. The last moved once, in the heuristics
-        # piece's last commit, when all eight heuristics went on by default together, and was written
-        # here again on purpose then, with the reason in the gate report (docs/gates/G1c-heuristics.md).
-        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 3953747515176712902
+        # and --heuristics off are earlier pieces' searches. The last has moved twice, and was written
+        # here again on purpose each time, with the reason in the gate report: when all eight
+        # heuristics went on by default together (docs/gates/G1c-heuristics.md), and when moves that
+        # make a timeline were put last in the order (docs/gates/G1c-turn-order.md).
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 17574165252261498463
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
       # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
@@ -234,10 +235,11 @@ jobs:
       - name: The same, the default search (quiescence of two turns, the heuristics' defaults)
         # Each of the four lines holds its checksum with --expect: the same number on every job,
         # or the search depends on the target (NE4). The first three never move: --driver plain
-        # and --heuristics off are earlier pieces' searches. The last moved once, in the heuristics
-        # piece's last commit, when all eight heuristics went on by default together, and was written
-        # here again on purpose then, with the reason in the gate report (docs/gates/G1c-heuristics.md).
-        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 3953747515176712902
+        # and --heuristics off are earlier pieces' searches. The last has moved twice, and was written
+        # here again on purpose each time, with the reason in the gate report: when all eight
+        # heuristics went on by default together (docs/gates/G1c-heuristics.md), and when moves that
+        # make a timeline were put last in the order (docs/gates/G1c-turn-order.md).
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 17574165252261498463
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
       # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
@@ -344,10 +346,11 @@ jobs:
       - name: The same, the default search (quiescence of two turns, the heuristics' defaults)
         # Each of the four lines holds its checksum with --expect: the same number on every job,
         # or the search depends on the target (NE4). The first three never move: --driver plain
-        # and --heuristics off are earlier pieces' searches. The last moved once, in the heuristics
-        # piece's last commit, when all eight heuristics went on by default together, and was written
-        # here again on purpose then, with the reason in the gate report (docs/gates/G1c-heuristics.md).
-        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 3953747515176712902
+        # and --heuristics off are earlier pieces' searches. The last has moved twice, and was written
+        # here again on purpose each time, with the reason in the gate report: when all eight
+        # heuristics went on by default together (docs/gates/G1c-heuristics.md), and when moves that
+        # make a timeline were put last in the order (docs/gates/G1c-turn-order.md).
+        run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 17574165252261498463
       # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
       # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
       # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
@@ -521,7 +524,8 @@ jobs:
     # its inventory in a run of their own before the suite they are for arrived, and
     # tests/test_evalshare.cpp, the suite of the tool that measures the evaluation's share of
     # search time (docs/gates/G1c-evalshare.md), given to this job when it arrived: a suite
-    # named in no job would run in all of them.
+    # named in no job would run in all of them. tests/test_search_order.cpp, the suite of the
+    # order of branching moves (docs/gates/G1c-turn-order.md), joined them on 1 January 2027.
     #
     # Each of the three jobs names the others' suites with tools/run_tests.py --skip-suite and is
     # held to an inventory of its own (tools/inventory/fractal-tests-scalar-first.tsv,
@@ -574,7 +578,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           FRACTAL_SIMD: scalar
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_inline_vector.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_search_base.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_threads.cpp --skip-suite test_turn_finder.cpp --inventory tools/inventory/fractal-tests-scalar-first.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_inline_vector.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_search_base.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_threads.cpp --skip-suite test_turn_finder.cpp --skip-suite test_search_order.cpp --inventory tools/inventory/fractal-tests-scalar-first.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -590,8 +594,8 @@ jobs:
   sanitise-address-undefined-scalar-second:
     # The second of the three jobs of the scalar-path pass (the header of the job above says how
     # the pass is divided and held): the same build, options, time limit and reports step, and
-    # three of the suites the job above leaves out: tests/test_inline_vector.cpp,
-    # tests/test_search_heuristics.cpp and tests/test_evalshare.cpp.
+    # four of the suites the job above leaves out: tests/test_inline_vector.cpp,
+    # tests/test_search_heuristics.cpp, tests/test_evalshare.cpp and tests/test_search_order.cpp.
     name: linux sanitisers (clang, address + undefined, scalar path, second half)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -694,7 +698,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           FRACTAL_SIMD: scalar
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_capi_game.cpp --skip-suite test_engine.cpp --skip-suite test_eval.cpp --skip-suite test_evalshare.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_inline_vector.cpp --skip-suite test_kernels.cpp --skip-suite test_legality.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_relations.cpp --skip-suite test_search_driver.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_selfplay.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_tt.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-scalar-third.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_capi_game.cpp --skip-suite test_engine.cpp --skip-suite test_eval.cpp --skip-suite test_evalshare.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_inline_vector.cpp --skip-suite test_kernels.cpp --skip-suite test_legality.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_relations.cpp --skip-suite test_search_driver.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_selfplay.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_tt.cpp --skip-suite test_turn_state.cpp --skip-suite test_search_order.cpp --inventory tools/inventory/fractal-tests-scalar-third.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -736,14 +740,15 @@ jobs:
     # of 5 December 2026; the last two by that ruling's rule, docs/gates/G1c-quiescence.md and
     # G1c-heuristics.md), and the suite of the search check's mates in one,
     # tests/test_mates_in_one.cpp, whose cases run that search on one thread (by the same rule,
-    # docs/gates/G1c-mates.md, ruling 6), and the suite of the tool that measures the
-    # evaluation's share of search time, tests/test_evalshare.cpp, whose cases run their
-    # searches on one thread too (by the same rule, docs/gates/G1c-evalshare.md), and the turn
-    # finder's suite, tests/test_turn_finder.cpp, whose searches are on one thread (by the same
-    # rule, docs/gates/G1c-selfplay-review.md; the finder in a search of four threads is a case of
-    # tests/test_engine.cpp, which this job runs). They start
-    # no thread, so this sanitiser has no race to find in them, and they run under address and
-    # undefined behaviour on both kernel paths in the four jobs above. A suite that starts a
+    # docs/gates/G1c-mates.md, ruling 6), the suite of the tool that measures the
+    # evaluation's share of search time, tests/test_evalshare.cpp, the suite of the order of
+    # branching moves, tests/test_search_order.cpp, and the turn finder's,
+    # tests/test_turn_finder.cpp, whose cases run their searches on one thread too (by the same
+    # rule, docs/gates/G1c-evalshare.md, G1c-turn-order.md and G1c-selfplay-review.md; the
+    # finder in a search of four threads is a case of tests/test_engine.cpp, which this job
+    # runs). They start no thread, so this sanitiser has no race to find in them, and they run
+    # under address and undefined behaviour on both kernel paths in the four jobs above. A
+    # suite that starts a
     # thread is never left out of both, the Lazy SMP suite above all (NM17): the check's step
     # names the suites that are, and no other suite may be.
     #
@@ -788,7 +793,7 @@ jobs:
         run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's suites that start threads, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --skip-suite test_turn_finder.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --skip-suite test_turn_finder.cpp --skip-suite test_search_order.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -840,7 +845,7 @@ jobs:
         run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's other suites but the single-thread search suites added after the base, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_engine.cpp --skip-suite test_inline_vector.cpp --skip-suite test_legality.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_selfplay.cpp --skip-suite test_threads.cpp --skip-suite test_turn_finder.cpp --inventory tools/inventory/fractal-tests-thread-rest.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_engine.cpp --skip-suite test_inline_vector.cpp --skip-suite test_legality.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_selfplay.cpp --skip-suite test_threads.cpp --skip-suite test_turn_finder.cpp --skip-suite test_search_order.cpp --inventory tools/inventory/fractal-tests-thread-rest.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -964,9 +969,13 @@ jobs:
           g++ --version
           cmake --version
           node --version
+      - name: The commits that reading passes opened, for the copy check
+        # The checkouts above hold their pins alone. `sync` fetches the other commits that
+        # oracles/gate.toml lists for the copy check, without their history and large files.
+        run: python oracles/harness.py sync
       - name: Static checks - pins, corpus, known divergences, rulebook, boundary, provenance, baseline, golden files
         # With the checkouts in place nothing is excused: every section passes, the
-        # copy check against all five pinned sources among them.
+        # copy check against all five pinned sources, and the listed commits, among them.
         run: python oracles/harness.py verify --tracked-only
       # Restored and saved as separate steps, so that a build is kept even when a later
       # step of the same run fails.

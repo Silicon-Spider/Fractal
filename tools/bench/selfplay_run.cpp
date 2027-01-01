@@ -971,7 +971,7 @@ std::string search_options_text(const SearchOptions& options) {
   const auto& [generator_nodes, generator_stored, detector_nodes, detector_stored, root_detector_retries, turn_finder, turn_finder_conflicts,
                turn_finder_nodes, quiescence_generator_nodes, candidate_limit, node_limit, eval_cache, evaluator, table_entries,
                hint_replay, aspiration_delta, aspiration_depth, aspiration_widenings, new_generation, deepen, pvs, quiescence_turns, quiescence_captures,
-               quiescence_evasions, exchange_test, history, killers, reverse_futility, null_move, iir, late_move_caps, lmr, rank_pruning,
+               quiescence_evasions, exchange_test, branches_last_root, branches_last_below, history, killers, reverse_futility, null_move, iir, late_move_caps, lmr, rank_pruning,
                history_max, killer_moves, rfp_depth, rfp_margin, null_min_depth, null_base, null_divisor, null_min_pieces, iir_min_depth,
                late_move_cap, late_move_cap_pv_factor, rank_after, rank_base, rank_min_moves, lmr_min_depth, lmr_after, lmr_deep_depth,
                lmr_deep_after, lmr_r, lmr_deep_r, lmr_pv_less] = options;
@@ -991,7 +991,8 @@ std::string search_options_text(const SearchOptions& options) {
     << " table_entries=" << table_entries << " hint_replay=" << hint_replay << " aspiration_delta=" << aspiration_delta
     << " aspiration_depth=" << aspiration_depth << " aspiration_widenings=" << aspiration_widenings << " deepen=" << deepen << " pvs=" << pvs
     << " quiescence_turns=" << quiescence_turns << " quiescence_captures=" << quiescence_captures << " quiescence_evasions=" << quiescence_evasions
-    << " exchange_test=" << exchange_test << " history=" << history << " killers=" << killers << " reverse_futility=" << reverse_futility
+    << " exchange_test=" << exchange_test << " branches_last_root=" << branches_last_root << " branches_last_below=" << branches_last_below
+    << " history=" << history << " killers=" << killers << " reverse_futility=" << reverse_futility
     << " null_move=" << null_move << " iir=" << iir << " late_move_caps=" << late_move_caps << " lmr=" << lmr << " rank_pruning=" << rank_pruning
     << " history_max=" << history_max << " killer_moves=" << killer_moves << " rfp_depth=" << rfp_depth << " rfp_margin=" << rfp_margin
     << " null_min_depth=" << null_min_depth << " null_base=" << null_base << " null_divisor=" << null_divisor

@@ -24,8 +24,8 @@
 //     detector pinned to what they were before it; on, at the root, at inner nodes and at q-nodes
 //     in check whose generator and detector stop - who is asked, in which order and how often,
 //     and what one turn may claim; a finder that answers nothing; its proof of no turn; a step of it
-//     that throws; the whole driver with it; and its moves tried in the order of the search's killers
-//     and history.
+//     that throws; the whole driver with it; its moves tried in the order of the search's killers
+//     and history; and moves that make a timeline tried last where the search's order has them last.
 //  3. A generator budget for the q-nodes (SearchOptions::quiescence_generator_nodes): 0 is
 //     generator_nodes, node for node; a value of its own bounds the q-nodes' generators and no
 //     other.
@@ -992,7 +992,7 @@ MateResult order_watching_detector(const GameState& s, Detector d, const SearchB
   q.killers = &w.search->killers(w.open);
   MoveList scratch;
   const auto answer = [&](const std::optional<fractal::QuietOrder>& order) {
-    const fractal::OptionScorer scorer(s, *w.values, fractal::ScoreRole::Below, {}, order);
+    const fractal::OptionScorer scorer(s, *w.values, fractal::ScoreRole::Below, {}, order, w.search->options().branches_last_below);
     return find_turn(s, &scorer, SearchBudget::nodes(1), scratch).turn;
   };
   const std::optional<std::vector<Move>> want = answer(q);
@@ -1099,7 +1099,8 @@ void check_finder_nodes(const Run& run, int net, const SearchOptions& o, const s
       fail("a proof of no turn that is no exact verdict");
     }
     // The finder asked again, its moves tried in the order of the node's own scores.
-    const fractal::OptionScorer scorer(n.state, ov, r.ply == 0 ? fractal::ScoreRole::Root : fractal::ScoreRole::Below);
+    const fractal::OptionScorer scorer(n.state, ov, r.ply == 0 ? fractal::ScoreRole::Root : fractal::ScoreRole::Below, {}, std::nullopt,
+                                       r.ply == 0 ? o.branches_last_root : o.branches_last_below);
     const FoundTurn own =
         find_turn(n.state, &scorer, SearchBudget::nodes(o.turn_finder_nodes + count_moves(n.state)), scratch, o.turn_finder_conflicts);
     check_answer(n.state, own, where, o.turn_finder_conflicts);
@@ -1259,6 +1260,9 @@ StarvedPin starved_pin(int kind, const std::function<void(SearchOptions&)>& chan
     const GameState& s = positions()[i].state;
     for (int net = 0; net < 2; ++net) {
       SearchOptions o = starved_kind(kind);
+      // The search those numbers were recorded from had no order of moves that make a timeline (search.hpp, BRANCHES
+      // LAST): with it off they stand. With it on, the bench's signature and the self-play pins hold the finder off.
+      o.branches_last_root = o.branches_last_below = false;
       if (change) change(o);
       const SearchOutcome out = run_search(net_of(net), s, 3, o).out;
       feed_outcome(h, out, s.multiverse().even());
@@ -1832,7 +1836,7 @@ TEST(search_finder_in_the_whole_driver_is_deterministic_and_its_root_turn_is_rep
   // other position), a node counts none, whatever the killers its siblings left.
   std::size_t unscored = 0;
   std::uint64_t hits = 0;
-  for (const std::uint64_t seed : {std::uint64_t{103}, std::uint64_t{104}}) {
+  for (const std::uint64_t seed : {std::uint64_t{121}, std::uint64_t{122}}) {
     SearchOptions o = starved_kind(3);
     o.generator_nodes = SearchOptions{}.generator_nodes;
     o.node_limit = 6000;
@@ -1910,6 +1914,55 @@ TEST(search_finder_in_the_whole_driver_is_deterministic_and_its_root_turn_is_rep
               searches, replayed_roots, unscored, ordered, told[1], told[0]);
   CHECK(replayed_roots >= 2 * searches);
   CHECK(searches >= 10);
+}
+
+TEST(search_finder_tries_moves_that_make_a_timeline_last_where_the_order_does) {
+  // The finder's moves are tried in the order of the scores the node's own generator has, the order of moves that
+  // make a timeline among them (search.hpp, BRANCHES LAST): by the root's switch at the root, by the other below it.
+  // Where that order changes the turn step 1 gives, each of the four settings is searched.
+  const fractal::OrderingValues ov = fractal::ordering_values(net1());
+  MoveList scratch;
+  const auto by_scores = [&](const GameState& s, fractal::ScoreRole role, bool last) {
+    const fractal::OptionScorer scorer(s, ov, role, {}, std::nullopt, last);
+    return find_turn(s, &scorer, SearchBudget::nodes(1), scratch, kNoClauses);
+  };
+  std::size_t roots = 0;
+  std::size_t below = 0;
+  for (const Pos& p : positions()) {
+    if (p.state.obligations_met()) continue;
+    const FoundTurn plain = by_scores(p.state, fractal::ScoreRole::Root, false);
+    const FoundTurn last = by_scores(p.state, fractal::ScoreRole::Root, true);
+    CHECK_EQ(plain.turn.has_value(), last.turn.has_value());  // the order decides which turn, not whether
+    const bool tells = plain.turn != last.turn;
+    if (tells) {
+      // With it on, a move that makes a timeline is the turn only where no other single move is one.
+      REQUIRE(last.turn.has_value() && plain.turn.has_value());
+      CHECK(plain.turn->front().branching());
+    }
+    if (!tells && roots > 0 && below > 60) continue;
+    for (const int setting : {0, 1, 2, 3}) {
+      SearchOptions o = starved_kind(1);
+      o.turn_finder = TurnFinderUse::BeforeDetector;
+      o.turn_finder_nodes = 1;
+      o.turn_finder_conflicts = kNoClauses;
+      o.branches_last_root = (setting & 1) != 0;
+      o.branches_last_below = (setting & 2) != 0;
+      const Run run = run_search(net1(), p.state, 2, o);
+      for (const NodeLog& n : run.nodes) {
+        if (!n.rep.finder_turn) continue;
+        const bool root = n.rep.ply == 0;
+        const fractal::ScoreRole role = root ? fractal::ScoreRole::Root : fractal::ScoreRole::Below;
+        const bool on = root ? o.branches_last_root : o.branches_last_below;
+        const FoundTurn want = by_scores(n.state, role, on);
+        CHECK(!n.rep.turns.empty() && want.turn == std::optional<std::vector<Move>>(n.rep.turns.front()));
+        if (want.turn != by_scores(n.state, role, !on).turn) ++(root ? roots : below);
+      }
+    }
+  }
+  CHECK(roots >= 12);
+  CHECK(below >= 20);
+  std::printf("  finder: the order of moves that make a timeline decides its turn at %zu roots and %zu nodes below, by the switch of each\n",
+              roots, below);
 }
 
 // ==== 3. A generator budget for the q-nodes (SearchOptions::quiescence_generator_nodes) ================

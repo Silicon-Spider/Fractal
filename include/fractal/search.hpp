@@ -11,10 +11,11 @@
 // their switches and numbers, the typing of a result found at less than the depth its user
 // needs, and the static evaluation at a node of depth 1 or more. Each heuristic is one switch
 // of SearchOptions, built in a commit of its own (docs/gates/G1c-heuristics.md); a switch not yet
-// built reads nothing. Time and threads live in the engine object. SearchOptions::plain() is the
+// built reads nothing. The order's two switches (BRANCHES LAST; docs/gates/G1c-turn-order.md) came
+// after them and go off with them. Time and threads live in the engine object. SearchOptions::plain() is the
 // first piece's search, node for node, kept as the tests' reference; with every switch of the
-// heuristics off the search is the quiescence piece's, node for node; with quiescence_turns 0 as
-// well, the driver's.
+// heuristics and the order's two off (set_heuristics(false)) the search is the quiescence piece's,
+// node for node; with quiescence_turns 0 as well, the driver's.
 //
 // New code written for Fractal, from the spec's text. It reads the rules engine copied from
 // Temporal-5D only through its public headers and implements no rule: which turns are legal
@@ -114,6 +115,8 @@
 //    value, then the attacker's, the lowest attacker first. key <= kMaxCaptureKey (155).
 //  - A quiet move on an optional board: -O + its quiet rank. So leaving an optional board
 //    (0) scores above every quiet move on it.
+//  - With BRANCHES LAST on (below), a move that branches and does not promote, whatever it
+//    captures: as a quiet move of quiet rank 0, so 1 on a mandatory board, -O on an optional one.
 //  - A sub-move of the hint (6.1: the transposition table's turn, when it could not be
 //    replayed whole), on the board it leaves: H plus the score above. Up to kMaxHintMoves
 //    packed sub-moves (tt.hpp); an option move is hinted when it matches one.
@@ -167,6 +170,39 @@
 // no quiet move on an optional board, the quiet sub-moves' ranks outweigh the capture keys. The
 // best turn is still the best capture with the best quiet moves (a ruling of G1c-heuristics).
 //
+// BRANCHES LAST (5.3, NT3; SearchOptions::branches_last_root, ::branches_last_below; arm NX37 in the
+// wider form of docs/gates/ideas-2026-12-31.md, ruling 5 (a)). Two switches of the MAIN scorer's order,
+// both on by default: the first is the root's (role Root), the second every other main scorer's (role
+// Below: a node below the root, and a q-node in check). A sub-move BRANCHES when it makes a new
+// timeline (Move::branching(): it lands on a history board, or it is the J6 twin of a jump). Where the
+// switch is on, a sub-move that branches and does not promote RANKS LAST of the quiet moves, whatever
+// it captures: its quiet rank is 0 (killers and history don't rank it, and no killer hit is counted),
+// and a capture leaves the capture band. So it scores 1 on a mandatory board - above leaving the board,
+// below every quiet move there whose rank is above 0 - and -O on an optional board. A hinted one has H
+// on top of that, so it keeps the hint's band; a promotion that branches keeps its place in the capture
+// band. The rule reads the sub-move, not the turn: a turn that branches on a mandatory board and
+// captures without branching on another still sums in the capture band; one that branches from an
+// optional board sums below zero, whatever its other boards play.
+//  - AT THE ROOT, which takes every legal turn, the rule changes the order and leaves no turn out by
+//    itself. Where the root's generator stops at its budget, or the search is cut short, what stays
+//    unsearched is what the order puts last: the turns that branch now, a mate in one among them
+//    perhaps (NM16).
+//  - BELOW THE ROOT turns are left out by it as well, each a skip: a branching capture from an optional
+//    board is no candidate (THE CANDIDATE SET); one from a mandatory board lies behind a late-move
+//    cap's stop (LATE-MOVE CAPS); and a quiet turn of two or more sub-moves that holds a branching one
+//    is skipped by board rank more often, since that sub-move ranks below nearly every other option of
+//    its board (BOARD-RANK PRUNING).
+//  - AT A Q-NODE IN CHECK the evasion cap searches the first turns of this order, so a capture that
+//    branches may be among the evasions it leaves: a skip, as any it leaves.
+//  - A turn that captures is not QUIET (LATE TURNS), whatever its moves rank: it isn't counted towards
+//    a cap, reduced, or skipped by board rank. A branching option's low score does count when the other
+//    options of its board are ranked (BOARD-RANK PRUNING).
+//  - The quiescence scorer never reads the switches: which capture turns Q takes, and in what order,
+//    does not depend on them.
+//  - THE TURN FINDER tries its moves in this order too, by the switch of the node that asks it (THE TURN
+//    FINDER), so a single move that makes a timeline is tried after every one that makes none and scores
+//    above it. The turn it gives may differ; whether there is one does not.
+//
 // WHAT A SUM TELLS (5.3, NT3; proof). Write a turn's sum S as h x H - k x O + P: h the hinted
 // sub-moves it holds (0 <= h <= min(n, kMaxHintMoves): a turn plays each board once), k its
 // quiet moves on optional boards (0 <= k <= n), and P the sum over its n boards of the rest of
@@ -183,6 +219,11 @@
 // a capture or promotion sums higher than none. A turn with no hinted sub-move sums below
 // zero exactly when it plays a quiet move on an optional board; one with a hinted sub-move
 // sums at least H - n x O = O > 0.
+// With BRANCHES LAST on, read "a quiet move" in this proof as "a quiet move, or a branching one that
+// does not promote", and "a capture or promotion" as "an option of the capture band": such a move
+// scores as a quiet move of rank 0, so every bound above stands. The reading then tells which bands'
+// options a turn holds, not whether it captures: a turn all of whose captures branch without promoting
+// reads as one with none.
 //
 // THE QUIESCENCE SCORER (5.3's bands, 6.2; ScoreRole::Quiescence). The capture search at the
 // horizon orders a turn start's turns under a scorer of its own, with the constants C, O and H
@@ -255,9 +296,10 @@
 // are never added to a score.
 //
 // THE CANDIDATE SET (5.5, NT6). At the root, every legal turn. Below it, MANDATORY BOARDS
-// ONLY: a turn is a candidate when it plays no quiet move on an optional board. The node
+// ONLY: a turn is a candidate when it plays no quiet move on an optional board (with BRANCHES
+// LAST on below the root, nor a branching move there that does not promote). The node
 // stops pulling when the generator's bound() is below zero - by the proof above, every turn
-// left then plays a quiet move on an optional board and holds no hinted sub-move - and it
+// left then plays such a move on an optional board and holds no hinted sub-move - and it
 // passes over a turn it pulls that is not a candidate (one whose sum shows k > 0; with no
 // hinted sub-move, every turn after it is no candidate either, and it stops). WIDENING and
 // the MATE GUARD (6.3): while the node has searched no turn, or its best value is a mated
@@ -401,7 +443,9 @@
 // candidate-limited node the stop on the generator's bound (THE CANDIDATE SET) is tested
 // before each pull, so when every turn left is no candidate the node stops before the
 // generator's copy of a replayed hint that is no candidate is pulled, and counts a skip,
-// though it searched every distinct successor. Its result is then weaker than it might be
+// though it searched every distinct successor. (A late-move cap's stop does the same where only
+// that copy is left behind it, as the copy of a hint that branches may be with BRANCHES LAST on.)
+// Its result is then weaker than it might be
 // (LOWER or NONE where EXACT or UPPER held), never false. A hint that could not be replayed whole (not
 // whole, or the replay failed) goes to the scorer's band instead. SearchOptions::hint_replay
 // off sends every hint to the band (NT3's switch).
@@ -606,14 +650,15 @@
 // an optional board and a capture (r.optional_quiet == 0 and r.capture), it pulls: a turn that is not
 // quiet is searched; a quiet one is PASSED OVER, a SKIP (cap_skips), the guard read before each (where it
 // holds, the turn is searched: caps_withheld_by_guard). Otherwise it STOPS (NodeEnd::LateMoveCap; a SKIP,
-// counted once in cap_skips). Why the stop leaves no turn but quiet ones and non-candidates (proof, by
-// WHAT A SUM TELLS): every turn not yet emitted sums at most bound(); a sum with fewer hinted sub-moves is
+// counted once in cap_skips). Why the stop leaves no turn but quiet ones, non-candidates and, with BRANCHES
+// LAST on, turns all of whose captures branch (proof, by WHAT A SUM TELLS): every turn not yet emitted sums at most bound(); a sum with fewer hinted sub-moves is
 // below every sum with more, so r.hinted = 0 leaves no turn with a hinted sub-move; with r.hinted = 0 and
 // r.optional_quiet = k >= 1 every turn left plays a quiet move on an optional board; with r.hinted = 0, k =
 // 0 and no capture, every turn left with k = 0 has P <= r's P < C, so holds no capture or promotion: it is
 // quiet. A turn left that captures and also plays a quiet move on an optional board (only with the
-// candidate set off, or widened) is left unsearched by the stop: a skip, sound. Capped implies skipped: the
-// node then returns LOWER or NONE and never proves a loss.
+// candidate set off, or widened) is left unsearched by the stop: a skip, sound. So is, with BRANCHES LAST on, a
+// turn left all of whose captures branch: they rank with the quiet moves, and no option of the capture band is
+// left. Capped implies skipped: the node then returns LOWER or NONE and never proves a loss.
 // THE NULL MOVE (6.1 step 4; SearchOptions::null_move, null_min_depth, null_base, null_divisor, null_min_pieces;
 // null_move_applies(), null_move_depth(), null_move_pieces(), null_move_position()). At a node of depth d >=
 // null_min_depth that is not the root nor a PV node, whose window holds no mate score (THE MATE GUARD's
@@ -728,6 +773,10 @@
 //    set's stop reads WHAT A SUM TELLS, which holds for any L, and the caps and the rank rule set the skip flag. The
 //    horizon's value is Q, whose scorer reads neither (THE QUIESCENCE SCORER), so no full-width value depends on
 //    them; a q-node in check orders its evasions by them, and its cap is a skip.
+//  - branches last: the main scorer's order only, as history and killers are. It moves turns out of the candidate
+//    set, behind the caps' stop and past the rank rule's bar, and each turn so left sets the skip flag as any other
+//    there does; the root leaves a turn only where its generator stops or the search is cut short, a skip whatever
+//    the order; and Q's scorer does not read it.
 //  - reverse futility and the null move: an unproven cut (3.), under the guard's extension to the window (no mate
 //    score at either edge), which keeps proofs, not claims.
 //  - internal iterative reduction: the typing of a shallower result (5.: its entry at d - 1 as found, its return
@@ -953,7 +1002,8 @@ inline constexpr int kMaxCaptureKey = 12 * 12 + 11;  // 155
 /// The largest magnitude a sum may reach: every integer up to it is a double, exactly.
 inline constexpr std::int64_t kExactLimit = std::int64_t{1} << 53;
 
-/// What a turn's sum tells (header comment, "What a sum tells").
+/// What a turn's sum tells (header comment, "What a sum tells"). With BRANCHES LAST on, a branching sub-move
+/// that does not promote reads as a quiet move, whatever it captures.
 struct SumReading {
   int hinted = 0;          // hinted sub-moves it holds
   int optional_quiet = 0;  // quiet moves on optional boards it plays
@@ -1036,10 +1086,12 @@ class OptionScorer final : public t5d::TurnScorer {
   /// The scorer of the main search (`role` Root or Below). `hint`: the packed sub-moves of the
   /// band (header comment), at most kMaxHintMoves; an option move is hinted when it matches
   /// one. `order`: what quiet moves rank by (killers and history), copied; none, every quiet
-  /// rank 0 and L = 1. Throws std::invalid_argument for more hinted moves, for the role
+  /// rank 0 and L = 1. `branches_last`: BRANCHES LAST on (header comment), whatever the role.
+  /// Throws std::invalid_argument for more hinted moves, for the role
   /// Quiescence, or for an order whose levels are not 1 and not 2 x history_max + 3.
   OptionScorer(const t5d::GameState& turn_start, const OrderingValues& ordering, ScoreRole role,
-               std::span<const PackedMove> hint = {}, std::optional<QuietOrder> order = std::nullopt);
+               std::span<const PackedMove> hint = {}, std::optional<QuietOrder> order = std::nullopt,
+               bool branches_last = false);
   /// The QUIESCENCE SCORER (role Quiescence; header comment, "The quiescence scorer"), never
   /// with a hint. `moves`: the pseudo-legal moves of `turn_start` in t5d::generate_moves' order
   /// (the node's list, which t5d::count_moves leaves in its scratch); the scorer copies what it
@@ -1081,8 +1133,12 @@ class OptionScorer final : public t5d::TurnScorer {
   /// The exchange test of a capture, with the scorer's defended squares and switch.
   bool qualifies(const t5d::Move& m) const noexcept;
 
+  /// Whether `m` ranks last of the quiet moves under this scorer (header comment, "Branches last"): it was made
+  /// with `branches_last`, and `m` branches and does not promote. Never in the quiescence scorer.
+  bool ranks_last(const t5d::Move& m) const noexcept { return branches_last_ && m.branching() && !m.promotes(); }
+
   /// A quiet move's rank within its band, 0 .. L - 1 (header comment, "Killers and history"):
-  /// always 0 in the quiescence scorer and without an order.
+  /// always 0 in the quiescence scorer, without an order, and for a move that ranks last.
   int quiet_rank(const t5d::Move& m) const noexcept;
 
   /// Board-rank pruning (header comment, "Board-rank pruning"): from now on, each score the generator asks
@@ -1104,6 +1160,7 @@ class OptionScorer final : public t5d::TurnScorer {
   ScoreRole role_;
   std::vector<PackedMove> hint_;
   std::optional<QuietOrder> order_;
+  bool branches_last_ = false;
   std::optional<BandLayout> layout_;
   // The quiescence scorer's own: each mandatory board's designated move (by ascending
   // timeline), the best promotion of each promoting move (its kBranching flag cleared), the
@@ -1206,6 +1263,13 @@ struct SearchOptions {
   int quiescence_evasions = 4;
   bool exchange_test = true;
 
+  /// BRANCHES LAST (5.3, NT3; header comment): a sub-move that makes a new timeline and does not promote ranks
+  /// last of the quiet moves, whatever it captures - at the root; and at every other node whose turns the main
+  /// scorer orders. Arm NX37 in its wider form, its two halves apart (docs/gates/G1c-turn-order.md). Both are off
+  /// in plain() and under set_heuristics(false), and both are in the table's tag.
+  bool branches_last_root = true;
+  bool branches_last_below = true;
+
   /// The heuristics (5.3, NT4; 6.1 steps 3, 4, 6 and 8, NA3, NA4; header comment, "The
   /// heuristics"). One switch each, every one ON by default since the piece's last commit turned
   /// all eight on together; with every switch off (plain(), set_heuristics(false)) the search is
@@ -1257,9 +1321,11 @@ struct SearchOptions {
     return o;
   }
 
-  /// Every switch of the heuristics piece set to `on` (fractal-searchcheck's --heuristics off,
-  /// and the tests); the numbers are left as they are.
+  /// Every switch of the heuristics piece, and the two of BRANCHES LAST, set to `on`
+  /// (fractal-searchcheck's --heuristics off, and the tests); the numbers are left as they are.
   void set_heuristics(bool on) noexcept {
+    branches_last_root = on;
+    branches_last_below = on;
     history = on;
     killers = on;
     reverse_futility = on;
@@ -1443,7 +1509,7 @@ struct SearchCounters {
   std::uint64_t lmr_researches = 0;       // reduced turns searched again at full depth
   std::uint64_t lmr_restored = 0;         // reduced children in check that restored their depth
   std::uint64_t caps_reached = 0;         // nodes that reached their late-move cap
-  std::uint64_t cap_skips = 0;            // quiet turns the cap passed over or left (skips)
+  std::uint64_t cap_skips = 0;            // turns the cap passed over (quiet ones) or left at its stop (skips)
   std::uint64_t caps_withheld_by_guard = 0;  // the cap not applied: the mate guard held
   std::uint64_t rank_skips = 0;           // quiet turns board-rank pruning skipped
   std::uint64_t rank_withheld = 0;        // ... not skipped: the mate guard or a mate threat held

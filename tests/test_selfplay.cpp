@@ -517,8 +517,9 @@ TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
   // seam: both arms set both switches, so that neither rests on the defaults, every switch on since
   // the heuristics piece's last commit), so that what a game leaves in a Search's history and
   // killers is what the engine's new game must clear (G1c-heuristics; the fifth delegate's
-  // condition 7). Games 7, 23 and 39 of Very Small at 400 nodes (at 40 no record differed from
-  // the same game with every switch off), each alone in a new
+  // condition 7). Games 7 and 23 of Very Small and 8 of Small at 400 nodes (game 8 took game 39's place when moves that
+  // make a timeline were put last, search.hpp's BRANCHES LAST: at 400 nodes the records of 7, 23 and 39 then no longer
+  // differed from the same game with both switches off, and at 40 no quiet cut-off is made), each alone in a new
   // engine, in two orders through one engine, and game 7 again after them. A game is compared by its
   // record AND by every search's end record (its result, depth, line and every counter, through the
   // tool's end-record seam): a history carried into the next game changes the searches' counters even
@@ -555,7 +556,7 @@ TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
   };
   sp::Settings st = small_settings();
   st.nodes = 400;
-  const std::vector<std::uint64_t> games = {7, 23, 39};
+  const std::vector<std::uint64_t> games = {7, 23, 8};
   std::vector<std::string> alone;
   std::vector<std::string> alone_records;
   std::vector<std::string> off_records;
@@ -599,7 +600,7 @@ TEST(selfplay_game_alone_equals_game_in_run_with_history_and_killers_on) {
   CHECK(differ > 0);
   CHECK(w_alone.quiet_cutoffs > 0);
   CHECK_EQ(w_off.quiet_cutoffs, std::uint64_t{0});
-  std::printf("  games 7, 23, 39 (Very Small, %llu nodes) with history and killers on, alone, forward, backward and game 7 again after "
+  std::printf("  games 7, 23 (Very Small) and 8 (Small), %llu nodes, with history and killers on, alone, forward, backward and game 7 again after "
               "them: %d of 7 records and every search's end record equal to the game alone (%llu quiet cut-offs alone); %d of 3 games' "
               "records differ from the same game with history and killers off\n",
               static_cast<unsigned long long>(st.nodes), equal, static_cast<unsigned long long>(w_alone.quiet_cutoffs), differ);
@@ -1763,14 +1764,16 @@ TEST(selfplay_stacks_counted_by_hand) {
     }
   };
   sp::Player p(st, setups(), marks);
-  const sp::GameSummary g = p.play(2);
+  // Game 10: with moves that make a timeline last (search.hpp, BRANCHES LAST) game 2, which this case played before, makes none.
+  constexpr std::size_t kGame = 10;
+  const sp::GameSummary g = p.play(kGame);
   CHECK_EQ(real_unchecked, std::uint64_t{0});
   CHECK(marked > 0);
   CHECK_EQ(g.unchecked_submissions, marked);
-  const std::vector<std::vector<t5d::Move>> turns = engine_turns_of(g, setups().setups[2], {});
+  const std::vector<std::vector<t5d::Move>> turns = engine_turns_of(g, setups().setups[kGame], {});
   std::array<std::uint64_t, sp::kStacks> want_turns{};
   std::array<std::uint64_t, sp::kStacks> want_created{};
-  t5d::GameState s = setups().setups[2].turn_start;
+  t5d::GameState s = setups().setups[kGame].turn_start;
   for (const std::vector<t5d::Move>& turn : turns) {
     const int timelines = s.multiverse().timeline_count();
     const int active = timelines - static_cast<int>(s.inactive_timelines().size());
@@ -1817,7 +1820,7 @@ TEST(selfplay_stacks_counted_by_hand) {
     CHECK(inactive >= 1);  // the guard: active and all differ at the end
     CHECK_EQ(h.timelines, end.multiverse().timeline_count());
   }
-  std::printf("  game 2 (12 turns): %llu engine turns over %zu stacks, %llu creating a timeline: the counts as counted by hand; %llu "
+  std::printf("  game 10 (12 turns): %llu engine turns over %zu stacks, %llu creating a timeline: the counts as counted by hand; %llu "
               "of them marked Unchecked by the seam, each counted; a game ending with %zu inactive timeline(s): every timeline "
               "counted\n",
               static_cast<unsigned long long>(all), stacks_used, static_cast<unsigned long long>(made),
@@ -3286,7 +3289,7 @@ TEST(selfplay_recheck_of_a_position) {
            std::to_string(told.tried) + " single moves): " + fractal::write_turn(*one.turn));
     CHECK(r.text.find(counts(told)) != std::string::npos);
   }
-  // 16. Neither answers: game 56 played on the finder's turns alone (every other search of one node) to where it finds
+  // 16. Neither answers: game 76 played on the finder's turns alone (every other search of one node) to where it finds
   // none. The finder's generator spends its own budget to the last node, the position's moves on top of it, and the text
   // names the four steps, since the generator's was not the last of them.
   {
@@ -3300,7 +3303,7 @@ TEST(selfplay_recheck_of_a_position) {
       o.history = false;
       o.killers = false;
     };
-    const sp::GameSummary g = played(56, st, starved);
+    const sp::GameSummary g = played(76, st, starved);
     REQUIRE(g.end == sp::EndKind::Undecided && g.engine_turns > 0);
     const t5d::GameState last = sp::replay_record(g, setups()).last;
     const std::uint64_t moves = t5d::count_moves(last, scratch);
@@ -3967,6 +3970,8 @@ TEST(selfplay_search_settings) {
       {"quiescence_captures", [](O& o) { ++o.quiescence_captures; }},
       {"quiescence_evasions", [](O& o) { ++o.quiescence_evasions; }},
       {"exchange_test", [](O& o) { o.exchange_test = false; }},
+      {"branches_last_root", [](O& o) { o.branches_last_root = false; }},
+      {"branches_last_below", [](O& o) { o.branches_last_below = false; }},
       {"history", [](O& o) { o.history = false; }},
       {"killers", [](O& o) { o.killers = false; }},
       {"reverse_futility", [](O& o) { o.reverse_futility = false; }},

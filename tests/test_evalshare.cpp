@@ -541,13 +541,17 @@ TEST(evalshare_heuristics_and_switches_reach_the_search) {
   const fractal::SearchOptions two = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", "lmr,history"})));
   CHECK(two.lmr && two.history);
   CHECK(!two.killers && !two.reverse_futility && !two.null_move && !two.iir && !two.late_move_caps && !two.rank_pruning);
-  const std::string eight = "history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning";
-  const fractal::SearchOptions all = es::search_options(es::read_settings(base(r, {"--switches", eight})));
+  CHECK(!two.branches_last_root && !two.branches_last_below);
+  const fractal::SearchOptions half = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", "branches_last_root"})));
+  CHECK(half.branches_last_root && !half.branches_last_below && !half.history);
+  const std::string ten = "history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning,branches_last_root,branches_last_below";
+  const fractal::SearchOptions all = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", ten})));
   CHECK(all.history && all.killers && all.reverse_futility && all.null_move && all.iir && all.late_move_caps && all.lmr && all.rank_pruning);
+  CHECK(all.branches_last_root && all.branches_last_below);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--switches", "lmr,lmr"})), std::invalid_argument);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--switches", "nonesuch"})), std::invalid_argument);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--heuristics", "maybe"})), std::invalid_argument);
-  // By the nodes: every switch off against all eight on, at depth 2, summed over positions.
+  // By the nodes: every switch off against every one on, at depth 2, summed over positions.
   const es::PositionSet set = es::read_positions(r.records, 1);
   const GameState& first = set.positions.front().state;  // the standard start, the only one --stride 12 keeps
   const std::uint64_t nodes_off = es::search_once(net1(), none, first, 2, false).counters.nodes;
@@ -557,11 +561,11 @@ TEST(evalshare_heuristics_and_switches_reach_the_search) {
   fractal::SearchOptions held;
   es::Seams seams;
   seams.on_search = [&held](const fractal::Search& s) { held = s.options(); };
-  const Ran on = program(r, base(r, {"--depth", "2", "--stride", "12", "--switches", eight}), seams);
+  const Ran on = program(r, base(r, {"--depth", "2", "--stride", "12", "--switches", ten}), seams);
   CHECK_EQ(on.status, 0);
   CHECK(held.lmr && held.rank_pruning && held.null_move);
   CHECK(has(on.text, "the search holds: " + es::options_text(all) + "\n"));
-  CHECK(has(on.text, "heuristics the search's own, on by --switches " + eight + "\n"));
+  CHECK(has(on.text, "heuristics the search's own, on by --switches " + ten + "\n"));
   const Ran off = program(r, base(r, {"--depth", "2", "--stride", "12", "--heuristics", "off", "--switches", "lmr"}), seams);
   CHECK_EQ(off.status, 0);
   CHECK(held.lmr && !held.history);
@@ -572,7 +576,7 @@ TEST(evalshare_heuristics_and_switches_reach_the_search) {
   REQUIRE(row_on.size() >= 4 && row_none.size() >= 4);
   CHECK_EQ(row_on[3], std::to_string(nodes_on));
   CHECK_EQ(row_none[3], std::to_string(nodes_off));
-  std::printf("  depth 2 from the standard start: %llu nodes with every switch off, %llu with all eight on; the program printed both and "
+  std::printf("  depth 2 from the standard start: %llu nodes with every switch off, %llu with every one on; the program printed both and "
               "the options the search held\n",
               static_cast<unsigned long long>(nodes_off), static_cast<unsigned long long>(nodes_on));
   // Not vacuous: the searches went below the root.

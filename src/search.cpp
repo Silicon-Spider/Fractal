@@ -542,8 +542,13 @@ bool key_before(const std::pair<Move, std::int64_t>& a, const std::pair<Move, st
 }  // namespace
 
 OptionScorer::OptionScorer(const GameState& turn_start, const OrderingValues& ordering, ScoreRole role,
-                           std::span<const PackedMove> hint, std::optional<QuietOrder> order)
-    : state_(turn_start), ordering_(ordering), role_(role), hint_(hint.begin(), hint.end()), order_(order) {
+                           std::span<const PackedMove> hint, std::optional<QuietOrder> order, bool branches_last)
+    : state_(turn_start),
+      ordering_(ordering),
+      role_(role),
+      hint_(hint.begin(), hint.end()),
+      order_(order),
+      branches_last_(branches_last) {
   if (role_ == ScoreRole::Quiescence) {
     throw std::invalid_argument("option scorer: the quiescence scorer is made from the node's moves");
   }
@@ -635,6 +640,8 @@ int OptionScorer::quiet_rank_counted(const Move& m, bool count) const noexcept {
   // The quiescence scorer never ranks a quiet move (header comment, "Killers and history"): Q
   // depends on no history.
   if (role_ == ScoreRole::Quiescence || !order_ || order_->levels == kQuietLevels) return 0;
+  // Branches last (header comment): below every quiet move that killers or history rank above 0.
+  if (ranks_last(m)) return 0;
   const int most = order_->history_max;
   if (order_->killers != nullptr) {
     const int k = order_->killers->rank_of(m);
@@ -683,7 +690,7 @@ std::int64_t OptionScorer::move_score_counted(const Move& m, int timeline, bool 
   // The arrival half of a jump onto another playable board: scored on the board it leaves.
   if (timeline != m.from_timeline) return 0;
   std::int64_t score = 0;
-  if (m.capture() || m.promotes()) {
+  if ((m.capture() && !ranks_last(m)) || m.promotes()) {
     score = l.capture + capture_key(m);
   } else if (optional_board(timeline)) {
     score = -l.optional + quiet_rank_counted(m, count);
@@ -743,14 +750,16 @@ int OptionScorer::rank(const Move& m) const {
 
 namespace {
 
-// Whether a sub-move of the turn start `s` is a quiet move on one of its optional boards: the
+// Whether a sub-move of the turn start `s` is a quiet move on one of its optional boards - or, with
+// `branches_last` (header comment, "Branches last"), one there that branches and does not promote: the
 // candidate set's test (5.5), read from the moves.
-bool optional_quiet(const GameState& s, const Move& m) noexcept {
-  return !(m.capture() || m.promotes()) && s.playable_by_mover(m.from_timeline) && !s.mandatory(m.from_timeline);
+bool optional_quiet(const GameState& s, const Move& m, bool branches_last) noexcept {
+  const bool captures = m.capture() && !(branches_last && m.branching());
+  return !(captures || m.promotes()) && s.playable_by_mover(m.from_timeline) && !s.mandatory(m.from_timeline);
 }
 
-bool candidate_turn(const GameState& s, const std::vector<Move>& moves) noexcept {
-  return std::none_of(moves.begin(), moves.end(), [&](const Move& m) { return optional_quiet(s, m); });
+bool candidate_turn(const GameState& s, const std::vector<Move>& moves, bool branches_last) noexcept {
+  return std::none_of(moves.begin(), moves.end(), [&](const Move& m) { return optional_quiet(s, m, branches_last); });
 }
 
 // A QUIET turn (header comment, "Killers and history"): none of its sub-moves captures or promotes,
@@ -884,6 +893,8 @@ TableTag Search::tag() const {
   h.late_move_caps = o.late_move_caps;
   h.lmr = o.lmr;
   h.rank_pruning = o.rank_pruning;
+  h.branches_last_root = o.branches_last_root;
+  h.branches_last_below = o.branches_last_below;
   h.history_max = o.history_max;
   h.killer_moves = o.killer_moves;
   h.rfp_depth = o.rfp_depth;
@@ -1105,7 +1116,8 @@ FoundTurn Search::ask_finder(const GameState& s, int ply, NodeReport& rep) {
   // Its moves are tried in the order of the scores the node's own generator had, a hint's band left
   // out; no killer hit is counted for them. A position whose sums do not fit has no scores: the move
   // list's order.
-  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, {}, quiet_order(ply, nullptr));
+  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, {}, quiet_order(ply, nullptr),
+                            ply == 0 ? options_.branches_last_root : options_.branches_last_below);
   const std::uint64_t moves = t5d::count_moves(s, scratch_);
   FoundTurn found = find_turn(s, scorer.fits() ? &scorer : nullptr,
                               budget(saturating_add(options_.turn_finder_nodes, moves), options_.generator_stored), scratch_,
@@ -1646,7 +1658,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
     rep.hint_child_key = hint_child->zobrist();
     // At the root a legal turn in hand: the fallback, recorded before its search (5.4, NT5).
     if (ply == 0) root_hint_ = hint_turn;
-    if (limited && !candidate_turn(s, hint_turn)) {
+    if (limited && !candidate_turn(s, hint_turn, options_.branches_last_below)) {
       ++counters_.hints_outside_candidates;
       rep.hint_outside_candidates = true;
     }
@@ -1674,7 +1686,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
   rep.cap = late_move_cap_of(options_, ply, rep.pv, depth);
 
   // ---- the generator, under the budget rule (5.4) -------------------------------------
-  OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order(ply, &rep.killer_hits));
+  OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order(ply, &rep.killer_hits),
+                      ply == 0 ? options_.branches_last_root : options_.branches_last_below);
   // Board-rank pruning (6.1 step 8; header comment, "Board-rank pruning"): at a node that is no PV node and not the
   // root, the scores the generator asks are recorded, for the sub-moves' ranks.
   const bool rank_node = options_.rank_pruning && ply > 0 && !rep.pv;
@@ -1725,8 +1738,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       }
     }
     // The late-move cap reached, the mate guard not holding: before each pull, the generator's bound read.
-    // Turns are pulled while a hinted sub-move, or a capture with no quiet move on an optional board, may be
-    // left; otherwise the node stops, a skip (header comment, "Late-move caps").
+    // Turns are pulled while a hinted sub-move, or an option of the capture band with none of the optional band, may
+    // be left; otherwise the node stops, a skip (header comment, "Late-move caps").
     if (rep.cap > 0 && rep.quiet_searched >= rep.cap && searched > 0 && !is_mated_score(best)) {
       if (!rep.cap_reached) {
         rep.cap_reached = true;
@@ -2369,8 +2382,8 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
     // 7. In check: no stand pat; the evasions, over the full set, under the main scorer.
     ++counters_.q_in_check;
     // The main scorer, so its evasions follow killers and history (header comment, "Killers and
-    // history"); nothing at a q-node updates them.
-    const OptionScorer scorer(s, ordering_, ScoreRole::Below, {}, quiet_order(ply, &rep.killer_hits));
+    // history"), which nothing at a q-node updates, and the order of branching moves ("Branches last").
+    const OptionScorer scorer(s, ordering_, ScoreRole::Below, {}, quiet_order(ply, &rep.killer_hits), options_.branches_last_below);
     if (!scorer.fits()) {
       ++counters_.layouts_unfit;
       end = NodeEnd::Unfit;
