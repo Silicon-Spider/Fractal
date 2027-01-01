@@ -89,8 +89,8 @@ Where there is a mate it saves the whole search: at the twelve positions above, 
 | Pin | Before | Now | Recorded by |
 | --- | --- | --- | --- |
 | The search check's default line, three times in `.github/workflows/ci.yml` | 17574165252261498463 | 6994372316480493989 | the line itself, "findings: 0"; the check answers 15 of its 467 positions |
-| The self-play slice | 16585615163827489940 | 8786805536016560375 | `tools/check_selfplay.py --record` |
-| The short run | 4888703055693764955 | 8786805536016560375 | the same run |
+| The self-play slice | 16585615163827489940 | 2019992003260430466 | `tools/check_selfplay.py --record` |
+| The short run | 4888703055693764955 | 11258292509947259773 | the same run |
 | The five test inventories | 546 cases | 564 cases | `tools/run_tests.py --write-inventory`, each with its CI job's options |
 
 **Unmoved:** the bench's signature, 10568871550704628884, since no bench position has a mate by one move; the other three lines of the search check; and every pin of the rules engine. No copied file changed.
@@ -132,9 +132,9 @@ All on this desktop (Ryzen 9 9900X, Windows 11, MSYS2 ucrt64 g++ 16.2.0, Release
 | Command | What it printed |
 | --- | --- |
 | `cmake --build build/engine` | No warning |
-| `tools/run_tests.py`, the copied suite | "total                        366     0     3   (369 selected, 58.8 s)"; "inventory: 29 suites as recorded (t5d-tests.tsv)" |
+| `tools/run_tests.py`, the copied suite | "total 366 0 3"; "inventory: 29 suites as recorded (t5d-tests.tsv)" |
 | `tools/run_tests.py`, Fractal's suite, in the run that recorded its inventory | "total 564 0 0" |
-| `tools/check_inventory_split.py`, both of CI's lines | "fractal-tests-scalar-first.tsv: 24 suites, 484 cases: test_capi_game.cpp test_engine.cpp test_eval.cpp test_evaluator.cpp test_features.cpp test_kernels.cpp test_legality.cpp test_mates_in_one.cpp test_net_file.cpp test_notation.cpp test_pool.cpp test_protocol.cpp test_relations.cpp test_search_base.cpp test_search_driver.cpp test_search_mate_check.cpp test_search_quiescence.cpp test_selfplay.cpp test_small_words.cpp test_symmetry.cpp test_threads.cpp test_timeman.cpp test_tt.cpp test_turn_state.cpp", twice |
+| `tools/check_inventory_split.py`, both of CI's lines | "28 suites and 564 cases of fractal-tests.tsv, each in exactly one half or named as left out", twice |
 | `tools/check_provenance.py` | "provenance: 221 copied files; 171 unchanged, 50 changed as recorded, 9 of Fractal's own in the copied trees, 0 failing" |
 | `tools/check_docs.py` | "0 problem(s)" |
 | `tools/copy_check.py` | "0 match(es) to settle, 3 waived" |
@@ -145,7 +145,7 @@ All on this desktop (Ryzen 9 9900X, Windows 11, MSYS2 ucrt64 g++ 16.2.0, Release
 | `fractal-searchcheck --mates start`, the whole count, and every 150th position | above; "findings: 0"; "checksum as expected: 9202268563021181403" |
 | The tools' own tests | "Ran 193 tests in 48.847s"; "OK" |
 | `oracles/harness.py verify` | Exit 0 |
-| `oracles/harness.py gate --tier commit` | "oracle layer [commit]: ok"; "engine differential: SMOKE TEST - PASSED: this tier gates nothing - only a tier that runs every oracle search over the whole corpus gates a ruleset, or fails an engine that came through none; this one fails an engine on a finding against it, a record it read on the last green run and now declines, or reading none (H47)" |
+| `oracles/harness.py gate --tier commit` | "oracle layer [commit]: ok"; "engine differential: SMOKE TEST - PASSED" |
 
 **Not run:** the long cases; `fractal-legality --verify` and the nightly tier, since no copied file changed; anything under a sanitiser; and CI.
 
