@@ -2861,3 +2861,29 @@ nm16: 1000 of 1000 games: 856 verdicts, 144 at the cap, 0 undecided, 0 faults: e
 ### What it does not show
 
 Strength with the finder on. The finder asked before the detector, on this search. The games once the mate check and the rule for loops are in. The seconds of the games sum to 11,445, for scale only.
+
+## 39. The 1,000 games on the search as it stands, the turn finder on by default: none ends undecided (2027-01-01)
+
+Entry 38's games again by the self-play tool's own settings, after the owner had the turn finder turned on (`docs/gates/G1c-selfplay-review.md`, ruling 1): the finder asked once a detector has stopped, and four root retries. **856 games end in a verdict, 144 at the cap, none undecided and none with a fault. So NM16's self-play clause is met by the search as it stands.** NM16 as a whole is not: its first clause finds 463 of 475 mates in one (entry 31).
+
+- **Machine:** entry 33's, not quiet: test suites and the check list ran beside the first third.
+- **The tool:** `fractal-selfplay` by g++ 13.3.0 in Release, from `f5c0339` with the change uncommitted. The change is the commit `e931bbc`: `include/fractal/search.hpp` and `src/search.cpp` have the same git blobs there as in the build that played.
+- **Settings:** the tool's defaults.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --jobs 4 --journal run.journal --progress --commit "..." --machine "..." > run.txt
+  ```
+
+- **One run, never stopped,** in 3,156 s on four cores. `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 6669196576172761570 over 1000 games (0 to 999)
+slice checksum 16925465164101564386 over 40 games (every 25th)
+second check: 361 verdicts agreed by the naive detector, 539 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 856 verdicts, 144 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap
+```
+
+**All 1,000 records are entry 38's,** which were played at ten retries, and the slice's checksum is the pin's. So entry 38's tables are this run's too.
+
+**What it does not show.** Strength with the finder on. The games once the mate check and the rule for loops are in: those change games, so the 1,000 are played again on the finished search.
