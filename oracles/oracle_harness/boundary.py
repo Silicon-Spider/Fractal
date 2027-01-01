@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/boundary.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: the copy check also reads the commits that reading passes opened, which `fetch_opened` fetches for `sync`, and each source blob once (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
 """The boundary between the engine and the oracle harness.
 
 An oracle is worth exactly as much as its independence from the thing it checks.
@@ -40,10 +40,13 @@ The rules:
   symlink-into-harness  a link from outside the harness into it
   copied-oracle-code    a run of lines identical to an oracle's source, after
                         white space and quote style are set aside - or one
-                        long line (a data table, say) identical to one of its
+                        long line (a data table, say) identical to one of its.
+                        Its source is read at its pin, and at each other commit
+                        a reading pass opened (gate.toml [[boundary.opened]])
   unscanned-core-file   a file that could not be read as text, so nothing above
                         was checked in it
-  copy-check-skipped    a pinned repository is not checked out, so copies of its
+  copy-check-skipped    a pinned repository is not checked out, or its checkout
+                        lacks a commit a reading pass opened, so copies of its
                         code could not be looked for
   waiver-unused         a waiver in gate.toml that no longer excuses anything
 
@@ -76,9 +79,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import gitutil, paths
-from .config import Boundary
+from .config import Boundary, Opened
 from .lockfile import Lock, normalise_url, read_gitmodules
-from .util import Finding
+from .util import Finding, HarnessError
 
 _MAX_BYTES = 2 * 1024 * 1024
 _BINARY_PROBE = 8000
@@ -354,36 +357,94 @@ def _line_digest(line: str) -> bytes:
     return hashlib.sha1(("\0line\0" + line).encode("utf-8", "replace")).digest()
 
 
-def oracle_fingerprints(lock: Lock, config: Boundary, repo_root: Path) -> tuple[dict[bytes, str], list[str]]:
-    """Hash of every run of ``copy_window_lines`` logic lines in the pinned sources -> where it is.
+def _index_commit(index: dict[bytes, str], read: set[tuple[str, bool]], checkout: Path, commit: str, name: str,
+                  config: Boundary) -> None:
+    """Fingerprint the sources of one commit into ``index`` as ``name``'s; what is in it already keeps its place.
+
+    ``read`` names the blobs read so far, each with whether it was read as literate
+    Haskell. The commits of a project share most of their files: none is read twice.
+    """
+    fresh: dict[tuple[str, bool], str] = {}  # the blobs this commit adds, and where
+    for mode, oid, path in gitutil.list_tree(checkout, commit):
+        suffix = posixpath.splitext(path)[1].lower()
+        blob = (oid, suffix == ".lhs")
+        if mode.startswith("100") and suffix in _CODE_SUFFIXES and blob not in read:
+            read.add(blob)
+            fresh[blob] = path
+    blobs = gitutil.read_blobs(checkout, [oid for oid, _ in fresh])
+    for (oid, literate), path in fresh.items():
+        # One the batch leaves out is asked for by itself, so that git says why: it is never passed over.
+        data = blobs[oid] if oid in blobs else gitutil.read_blob(checkout, oid)
+        if len(data) > _MAX_BYTES or b"\0" in data:
+            continue
+        text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+        lines = significant_lines(text, config.copy_min_line_chars, literate=literate)
+        for digest, line, _ in _windows(lines, config.copy_window_lines):
+            index.setdefault(digest, f"{name}:{path}:{line}")
+        for line, key in lines:
+            if len(key) >= config.copy_long_line_chars:
+                index.setdefault(_line_digest(key), f"{name}:{path}:{line}")
+
+
+def oracle_fingerprints(lock: Lock, config: Boundary, repo_root: Path
+                        ) -> tuple[dict[bytes, str], list[str], list[Opened]]:
+    """Hash of every run of ``copy_window_lines`` logic lines in the oracles' sources -> where it is.
 
     Every logic line of at least ``copy_long_line_chars`` characters (white space
-    not counted) is fingerprinted on its own as well. Also returns the ids of the
-    pins that could not be read: a repository that is not checked out cannot be
-    searched for, and that must not pass silently.
+    not counted) is fingerprinted on its own as well. The sources are the pins' and,
+    after them all, those of the commits gate.toml lists as opened by a reading pass
+    ([[boundary.opened]]): what any pin holds is placed at a pin, and what only an
+    opened commit holds at that commit, named by its id. Also returns the ids of the
+    pins that could not be read, and the opened commits that the checkouts of the
+    others lack: a repository that is not checked out cannot be searched for, and
+    that must not pass silently.
     """
     index: dict[bytes, str] = {}
+    read: set[tuple[str, bool]] = set()
     unread: list[str] = []
+    missing: list[Opened] = []
     for pin in lock.pins.values():
         checkout = repo_root / pin.path
         if not gitutil.is_checkout(checkout) or not gitutil.has_commit(checkout, pin.commit):
             unread.append(pin.id)
             continue
-        for mode, oid, path in gitutil.list_tree(checkout, pin.commit):
-            suffix = posixpath.splitext(path)[1].lower()
-            if not mode.startswith("100") or suffix not in _CODE_SUFFIXES:
-                continue
-            data = gitutil.read_blob(checkout, oid)
-            if len(data) > _MAX_BYTES or b"\0" in data:
-                continue
-            text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
-            lines = significant_lines(text, config.copy_min_line_chars, literate=suffix == ".lhs")
-            for digest, line, _ in _windows(lines, config.copy_window_lines):
-                index.setdefault(digest, f"{pin.upstream}:{path}:{line}")
-            for line, key in lines:
-                if len(key) >= config.copy_long_line_chars:
-                    index.setdefault(_line_digest(key), f"{pin.upstream}:{path}:{line}")
-    return index, unread
+        _index_commit(index, read, checkout, pin.commit, pin.upstream, config)
+    for opened in config.opened:
+        pin = lock.pin(opened.pin)  # an error where the lock file has no such pin
+        if pin.id in unread:
+            continue  # the pin's own finding is enough
+        checkout = repo_root / pin.path
+        if not gitutil.has_commit(checkout, opened.commit):
+            missing.append(opened)
+            continue
+        _index_commit(index, read, checkout, opened.commit, f"{pin.upstream}@{opened.commit[:12]}", config)
+    return index, unread, missing
+
+
+def fetch_opened(lock: Lock, config: Boundary, repo_root: Path | None = None) -> None:
+    """Fetch each opened commit its pin's checkout does not hold, for the copy check to read (part of `sync`).
+
+    It is fetched by its id: no branch or tag moves, and nothing is checked out. Into a
+    shallow checkout, such as CI makes, it comes without its history and without its
+    large files, since one of the commits listed holds a gigabyte of data; git fetches a
+    source file left out that way when the check reads it. One that cannot be fetched
+    does not keep the others from being fetched: all of those are named at the end.
+    """
+    repo_root = repo_root or paths.REPO_ROOT
+    # Asked of all before any is fetched: in a checkout that such a fetch has made a partial one, git goes to the
+    # network for an object it is asked about and does not hold.
+    wanted = [(opened, checkout) for opened in config.opened
+              if not gitutil.has_commit(checkout := repo_root / lock.pin(opened.pin).path, opened.commit)]
+    failed: list[str] = []
+    for opened, checkout in wanted:
+        shallow = gitutil.git(checkout, ["rev-parse", "--is-shallow-repository"]).strip() == "true"
+        limits = ["--depth=1", "--filter=blob:limit=200k"] if shallow else []
+        try:
+            gitutil.git(checkout, ["fetch", "--quiet", "--no-tags", *limits, "origin", opened.commit])
+        except HarnessError as problem:
+            failed.append(f"{opened.pin} {opened.commit} ({opened.note}): {problem}")
+    if failed:
+        raise HarnessError("these commits that gate.toml lists as opened could not be fetched:\n" + "\n".join(failed))
 
 
 # --- what a core file says ----------------------------------------------------
@@ -692,12 +753,17 @@ def check(lock: Lock, config: Boundary, repo_root: Path | None = None, *, includ
 
     findings: list[Finding] = []
     if core_files:
-        index, unread = oracle_fingerprints(lock, config, repo_root)
+        index, unread, missing = oracle_fingerprints(lock, config, repo_root)
         for pin_id in unread:
             findings.append(Finding(
                 "copy-check-skipped",
                 f"{pin_id} is not checked out at its locked commit, so code copied from it would go unnoticed "
                 f"(run: python {harness_rel}/harness.py sync)"))
+        for opened in missing:
+            findings.append(Finding(
+                "copy-check-skipped",
+                f"{opened.pin}'s checkout does not hold {opened.commit}, a commit a reading pass opened, so code copied "
+                f"from it would go unnoticed (run: python {harness_rel}/harness.py sync)"))
         for core in core_files:
             written = core.text.split("\n")
             lines = significant_lines(core.text, config.copy_min_line_chars,

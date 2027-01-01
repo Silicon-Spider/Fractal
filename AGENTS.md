@@ -81,6 +81,7 @@ python tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --i
 python tools/check_provenance.py
 python tools/check_docs.py
 python tools/copy_check.py
+python tools/check_search_calls.py
 python oracles/harness.py verify
 python oracles/harness.py gate --tier commit
 ```

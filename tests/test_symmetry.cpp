@@ -2,8 +2,9 @@
 //
 // New code, written for Fractal from spec 12.1's words and the rulebook (docs/rules/README.md).
 // It reads the copied engine through its public headers, the random games and the colour swap
-// of tests/relation_games.hpp; it implements no rule, and takes no test position or test from
-// any other implementation.
+// of tests/relation_games.hpp, and the hand-built checkmate and stalemate of
+// tests/mate_positions.hpp; it implements no rule, and takes no test position or test from any
+// other implementation.
 //
 // Two maps of a position, each claimed by the spec to be an exact symmetry of the rules:
 //
@@ -56,6 +57,7 @@
 #include <utility>
 #include <vector>
 
+#include "mate_positions.hpp"
 #include "relation_games.hpp"
 #include "t5d/board.hpp"
 #include "t5d/check.hpp"
@@ -725,33 +727,14 @@ TEST(symmetry_the_colour_swap_keeps_the_mate_verdicts_of_the_random_turn_starts_
   check_claim(Map::Swap, t);
 }
 
-namespace {
-
-// A position of one timeline, timeline 0 of an odd game, its boards from half-turn `first` on;
-// the player to move is the one to move on its last board.
-GameState one_timeline(int first, std::vector<BoardRef> boards, const RuleOptions& rules = {}) {
-  Multiverse mv(BoardSize{8, 8}, false);
-  mv.set_to_move(to_move_at(first + static_cast<int>(boards.size()) - 1));
-  mv.add_timeline(NewTimeline{0, first, std::move(boards), std::nullopt, 0, std::nullopt});
-  return GameState(std::move(mv), rules);
-}
-
-}  // namespace
-
 TEST(symmetry_both_maps_keep_the_verdicts_of_hand_built_checkmates_and_stalemates) {
-  // The random games reach no stalemate. One board, Black to move at half-turn 3, the first board of
-  // the only timeline, so that no piece can leave it: there is no earlier board and no other
-  // timeline to go to (J2, L4).
-  //  - Checkmate (C5): Black's king on a8 is in check from White's queen on b7, which White's
-  //    king on c6 guards; a7 and b8 are the queen's, and taking it leaves the king capturable.
-  //  - Stalemate (C5): the queen on c7 instead. a7, b7 and b8 are the queen's, a8 is not: no
-  //    legal action, and not in check.
-  using fractal_test::board_of;
-  const Piece bk(PieceKind::King, Colour::Black);
-  const Piece wk(PieceKind::King, Colour::White);
+  // The random games reach no stalemate. The hand-built checkmate and stalemate of
+  // tests/mate_positions.hpp (moved there from this file, unchanged): one board, Black to move at
+  // half-turn 3, the first board of the only timeline, so that no piece can leave it; Black's
+  // king on a8, White's king on c6, White's queen on b7 (checkmate) or c7 (stalemate).
   const Piece wq(PieceKind::Queen, Colour::White);
-  const GameState mate = one_timeline(3, {board_of({{"a8", bk}, {"b7", wq}, {"c6", wk}})});
-  const GameState stalemate = one_timeline(3, {board_of({{"a8", bk}, {"c7", wq}, {"c6", wk}})});
+  const GameState mate = fractal_test::hand_built_checkmate();
+  const GameState stalemate = fractal_test::hand_built_stalemate();
   const auto verdict = [](const GameState& g) { return detect_mate(g, Detector::Hypercuboid).verdict; };
   const auto successors = [](const GameState& g) {
     return count_legal_successors(g, std::numeric_limits<std::size_t>::max(), Detector::Hypercuboid).count;
@@ -801,7 +784,7 @@ TEST(symmetry_counter_example_the_colour_swap_is_no_symmetry_under_q8s_alternati
   //    under Q8's alternative. The swap's White king steps one turn back onto half-turn 2, turn 1.
   {
     const auto b = [&] { return board_of({{"e1", wk}, {"e8", bk}}); };
-    const GameState s = one_timeline(1, {b(), b(), b()}, q8);
+    const GameState s = fractal_test::single_line(1, {b(), b(), b()}, q8);
     const GameState w = colour_swapped(s);
     CHECK_EQ(count_moves(s), std::size_t{5});
     CHECK_EQ(count_moves(w), std::size_t{10});
@@ -811,7 +794,7 @@ TEST(symmetry_counter_example_the_colour_swap_is_no_symmetry_under_q8s_alternati
     CHECK_EQ(count_legal_actions(s, all, Detector::Hypercuboid).count, std::size_t{5});
     CHECK_EQ(count_legal_actions(w, all, Detector::Hypercuboid).count, std::size_t{10});
     // Under the default rules the same position and its swap agree: ten each.
-    const GameState d = one_timeline(1, {b(), b(), b()});
+    const GameState d = fractal_test::single_line(1, {b(), b(), b()});
     CHECK_EQ(count_moves(d), std::size_t{10});
     CHECK_EQ(move_difference(d, colour_swapped(d), Map::Swap), std::string());
     // And the file mirror keeps Q8's alternative: it moves no board in time.
@@ -824,12 +807,12 @@ TEST(symmetry_counter_example_the_colour_swap_is_no_symmetry_under_q8s_alternati
   //    board: check under the default rules, none under Q8's alternative. In the swap the knight
   //    is White's, on e6, and the king Black's, on e8 of half-turn 2, turn 1: check under both.
   {
-    const GameState s = one_timeline(1, {board_of({{"e1", wk}, {"e8", bk}}), board_of({{"e1", wk}, {"e8", bk}, {"e3", bn}})}, q8);
+    const GameState s = fractal_test::single_line(1, {board_of({{"e1", wk}, {"e8", bk}}), board_of({{"e1", wk}, {"e8", bk}, {"e3", bn}})}, q8);
     REQUIRE(s.to_move() == Colour::White);
     const GameState w = colour_swapped(s);
     CHECK(!in_check(s));
     CHECK(in_check(w));
-    const GameState d = one_timeline(1, {board_of({{"e1", wk}, {"e8", bk}}), board_of({{"e1", wk}, {"e8", bk}, {"e3", bn}})});
+    const GameState d = fractal_test::single_line(1, {board_of({{"e1", wk}, {"e8", bk}}), board_of({{"e1", wk}, {"e8", bk}, {"e3", bn}})});
     CHECK(in_check(d));
     CHECK(in_check(colour_swapped(d)));
   }

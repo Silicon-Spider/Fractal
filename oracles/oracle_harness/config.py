@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/config.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  unchanged: below this header the file is byte for byte the source
+#   state:  changed: reads gate.toml's [[boundary.opened]], the commits that reading passes opened (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
 """gate.toml: how the gate runs - tiers, budgets, stability policy, the rulebook pin, the engine command, boundary policy."""
 
 from __future__ import annotations
@@ -108,6 +108,15 @@ class Waiver:
 
 
 @dataclass(frozen=True)
+class Opened:
+    """A commit of a pinned repository, not its pin, that a reading pass opened: the copy check reads it too (Fractal)."""
+
+    pin: str  # the pin's id in the lock file
+    commit: str  # the full id
+    note: str  # which branch, which reading pass
+
+
+@dataclass(frozen=True)
 class Boundary:
     documentation: tuple[str, ...]
     plumbing: tuple[str, ...]
@@ -116,6 +125,7 @@ class Boundary:
     copy_min_line_chars: int
     copy_long_line_chars: int  # one line this long, identical to an oracle's, is a copy on its own
     waivers: tuple[Waiver, ...]
+    opened: tuple[Opened, ...]
 
 
 @dataclass(frozen=True)
@@ -325,6 +335,13 @@ def load(path: Path | None = None) -> GateConfig:
         raise HarnessError(f"{path.name}: no [tier.*] tables")
 
     raw = data.get("boundary", {})
+    # A misspelt name would drop what it holds without a word: a commit of the list below, say (Fractal).
+    known = ("documentation", "plumbing", "manifests", "copy_window_lines", "copy_min_line_chars", "copy_long_line_chars", "waiver", "opened")
+    if unknown := sorted(set(raw) - set(known)):
+        raise HarnessError(f"{path.name}: [boundary] has no setting called {', '.join(unknown)} (it has {', '.join(known)})")
+    for name in ("waiver", "opened"):
+        if not isinstance(raw.get(name, []), list):
+            raise HarnessError(f"{path.name}: write each {name} of [boundary] as a table [[boundary.{name}]]")
     waivers = []
     for number, item in enumerate(raw.get("waiver", ()), 1):
         try:
@@ -335,6 +352,21 @@ def load(path: Path | None = None) -> GateConfig:
             raise HarnessError(
                 f"{path.name}: the boundary waiver for {waiver.path} needs the offending `text` it excuses and a `reason`")
         waivers.append(waiver)
+    opened: list[Opened] = []
+    for number, item in enumerate(raw.get("opened", ()), 1):
+        try:
+            entry = Opened(str(item["pin"]), str(item["commit"]), str(item["note"]))
+        except KeyError as missing:
+            raise HarnessError(f"{path.name}: [[boundary.opened]] entry #{number} is missing {missing}") from None
+        if not re.fullmatch(r"[0-9a-f]{40}", entry.commit):
+            raise HarnessError(f"{path.name}: [[boundary.opened]] entry #{number}: commit must be the 40 lower-case hex "
+                               f"digits of the commit's id, not '{entry.commit}'")
+        if not entry.note.strip():
+            raise HarnessError(f"{path.name}: the [[boundary.opened]] entry for {entry.commit} of {entry.pin} needs a `note` "
+                               "that says which branch it is on and which reading pass opened it")
+        if any((entry.pin, entry.commit) == (other.pin, other.commit) for other in opened):
+            raise HarnessError(f"{path.name}: the [[boundary.opened]] entry for {entry.commit} of {entry.pin} is listed twice")
+        opened.append(entry)
     boundary = Boundary(
         documentation=tuple(raw.get("documentation", ())),
         plumbing=tuple(raw.get("plumbing", ())),
@@ -343,6 +375,7 @@ def load(path: Path | None = None) -> GateConfig:
         copy_min_line_chars=int(raw.get("copy_min_line_chars", 12)),
         copy_long_line_chars=int(raw.get("copy_long_line_chars", 160)),
         waivers=tuple(waivers),
+        opened=tuple(opened),
     )
     if not (boundary.copy_window_lines >= 2 and 0 < boundary.copy_min_line_chars < boundary.copy_long_line_chars):
         raise HarnessError(f"{path.name}: [boundary] needs copy_window_lines >= 2 and "
