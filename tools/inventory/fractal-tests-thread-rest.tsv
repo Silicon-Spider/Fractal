@@ -1,5 +1,5 @@
 test_capi_game.cpp	11	0
-test_engine.cpp	0	25
+test_engine.cpp	0	26
 test_eval.cpp	24	0
 test_evalshare.cpp	0	19
 test_evaluator.cpp	26	0
