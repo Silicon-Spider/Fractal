@@ -1390,6 +1390,16 @@ std::vector<std::pair<std::string, std::string>> printed_options(const fractal::
       {"quiescence_evasions", std::to_string(o.quiescence_evasions)},
       {"exchange_test", on(o.exchange_test)},
       {"candidate_limit", on(o.candidate_limit)},
+      {"history", on(o.history)},
+      {"killers", on(o.killers)},
+      {"reverse_futility", on(o.reverse_futility)},
+      {"null_move", on(o.null_move)},
+      {"iir", on(o.iir)},
+      {"late_move_caps", on(o.late_move_caps)},
+      {"lmr", on(o.lmr)},
+      {"rank_pruning", on(o.rank_pruning)},
+      {"branches_last_root", on(o.branches_last_root)},
+      {"branches_last_below", on(o.branches_last_below)},
       {"generator_nodes", std::to_string(o.generator_nodes)},
       {"generator_stored", std::to_string(o.generator_stored)},
       {"detector_nodes", std::to_string(o.detector_nodes)},
@@ -1452,7 +1462,7 @@ TEST(mates_the_programs_search_is_the_default_search_with_the_engines_net) {
               compared, d.eval_cache);
   // Not vacuous: the seam was called and every option compared.
   CHECK_EQ(compared, want.size());
-  CHECK_EQ(compared, std::size_t{20});
+  CHECK_EQ(compared, std::size_t{30});
 }
 
 // The program's --times file: the places of the positions it took, in order.

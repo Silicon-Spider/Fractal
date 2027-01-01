@@ -3,7 +3,7 @@ Fractal provenance: copied from Temporal-5D (https://github.com/Silicon-Spider/t
   source: oracles/README.md
   commit: c8a9c490bfde650466609531f8083d69513c6036
   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-  state:  changed: three passages follow ftxi's pin to v0.5.2 (Fractal G1a ruling 2); ftxi's online games fed with a Board header, the notation driver's two misread forms, the corpus's size and the disagreements it now shows (Fractal G1a corpus rulings); see PROVENANCE.md
+  state:  changed: three passages follow ftxi's pin to v0.5.2 (Fractal G1a ruling 2); ftxi's online games fed with a Board header, the notation driver's two misread forms, the corpus's size and the disagreements it now shows (Fractal G1a corpus rulings); the commits that reading passes opened, in the copy check and in `sync` (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
 -->
 # Oracle harness
 
@@ -62,6 +62,14 @@ of 160 characters or more does (a data table, say) - not a copy with its
 identifiers renamed or its lines rearranged, and not an oracle's logic retyped in
 another language. Those are the same offence, and `CONTRIBUTING.md` and
 `AGENTS.md` say so. `PROVENANCE.md` records what came from where.
+
+An oracle's source is read at its pin and at the commits `gate.toml` lists as opened
+(`[[boundary.opened]]`): a reading pass opens what is newest, which the pin does not
+hold, so the commits of a pinned project whose files a pass opens are listed there, with
+the branch and the pass. `sync` fetches those commits into the pins' checkouts and moves
+nothing there; into a shallow checkout they come without their history and large files. The check reads their files by the same rules as the pins', and names
+the commit in what it finds; one that is not in the checkout is a finding
+(`copy-check-skipped`), as a pin that is not checked out is.
 
 ## What is pinned
 
@@ -138,7 +146,7 @@ oracles/
 ## Getting started
 
 ```
-python oracles/harness.py sync               # check out the submodules at their pins
+python oracles/harness.py sync               # check out the submodules at their pins, fetch the opened commits
 python oracles/harness.py doctor             # what is installed, what is built
 python oracles/harness.py build --bootstrap  # build the oracles
 python oracles/harness.py verify             # static checks

@@ -156,6 +156,275 @@ commit = "bd860905d38bcf4293d66845ad79ce21764abc40"
 licence = "GPL-3.0"
 note = "the head the ideas pass of 27 November read"
 
+# ---- what the ideas pass of 31 December 2026 read (docs/gates/ideas-2026-12-31.md) ----------
+# It opened source files of Stockfish, its trainer, Lc0, Lc0's trainer and BT6's side projects. A tip
+# stands for the commits it contains. The forks of Lc0 are fetched by id from Lc0's own address,
+# which serves them. All of Lc0's family carries one `engine`, its trainer included, so that what
+# they share is not taken for common ground. Commits read only as messages are not listed.
+
+[[source]]
+name = "stockfish-2026-12-30"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "190058479610b9f79754c2438fedf8fcdcb3e2eb"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 31 December read"
+
+[[source]]
+name = "stockfish-pr7406"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "ca3fcf6ef4581be50277ecae12afe9356478a6af"
+licence = "GPL-3.0"
+note = "pull request 7406, read by the ideas pass of 31 December; not in the head above"
+
+[[source]]
+name = "stockfish-pr7474"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "b885032a5bee8a38866ad42f75c285365e760d15"
+licence = "GPL-3.0"
+note = "pull request 7474, read by the ideas pass of 31 December; in the head above only in squashed form"
+
+[[source]]
+name = "nnue-pytorch-2026-12-27"
+engine = "nnue-pytorch"
+url = "https://github.com/official-stockfish/nnue-pytorch"
+commit = "17d9a8f6830655e2a98218f1548973f518255cc0"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 31 December read"
+
+[[source]]
+name = "lc0-2026-12-31"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "c03df59934343a67b26b4cf45005741057b0e4cc"
+licence = "GPL-3.0"
+note = "the head the ideas pass of 31 December read"
+
+[[source]]
+name = "lc0-pr2348"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "395573837488074361fad72096bc6feca345d646"
+licence = "GPL-3.0"
+note = "pull request 2348, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2383"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "59e507810254db67e5246b03eac61520a03898e0"
+licence = "GPL-3.0"
+note = "pull request 2383, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2386"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "d1e1a4f917fdf734fbc841810c5a2d2ceb1d6f47"
+licence = "GPL-3.0"
+note = "pull request 2386, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2394"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "9ba5e2beaa25944e4008669c128ba738f07fc4e1"
+licence = "GPL-3.0"
+note = "pull request 2394, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2412"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "e812be5474f3e58d8f59b1b2f6ec68faa47f800e"
+licence = "GPL-3.0"
+note = "pull request 2412, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2415"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "f369c890092757319b836a5beda0fc0de02ca924"
+licence = "GPL-3.0"
+note = "pull request 2415, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2440"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "eacbe711b24269004d8f1224a9870f0931e0b169"
+licence = "GPL-3.0"
+note = "pull request 2440, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2522"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "97c887ffb2b5ddd1546e989558e2a72292171b76"
+licence = "GPL-3.0"
+note = "pull request 2522, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2524"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "97a773955e2664568cdf5a15c143d32df7b5686b"
+licence = "GPL-3.0"
+note = "pull request 2524, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2525"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "a548f318eb11360d728fa140efe0230eb7b00d86"
+licence = "GPL-3.0"
+note = "pull request 2525, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2526"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "564593a15c7fd11d9c35a78f98cca40d51b9c609"
+licence = "GPL-3.0"
+note = "pull request 2526, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2547"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "7b3e8bd1f309a8a3fe38f3fb45751935ad196009"
+licence = "GPL-3.0"
+note = "pull request 2547, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2548"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "83c8b02586c259de975ba8230bef89b5a43f8713"
+licence = "GPL-3.0"
+note = "pull request 2548, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2553"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "5f9731952d4aeabfca6fcd5c1e6843e3d42e7c3c"
+licence = "GPL-3.0"
+note = "pull request 2553, BT6's code on top of pull requests 2513 and 2519, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-pr2572"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "94d87a87e1b3177ec25118d84ef74cab4c14e3d4"
+licence = "GPL-3.0"
+note = "pull request 2572, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-bt6-native"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "34d3924feb12fcfbf46ff1af63a09b40c11a6035"
+licence = "GPL-3.0"
+note = "BT6's native code in its author's fork, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-bt6-fork"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "33bc407fff462f2b20825146149cb45ed6e60d8e"
+licence = "GPL-3.0"
+note = "the same fork's data generator, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-bt6-fleet"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "ce44d88fda92f624ec318eef1546419f41a0c20a"
+licence = "GPL-3.0"
+note = "another branch of the same fork, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-value-noise"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "ed61b5fed67e5e111d24ace460c41de101173b99"
+licence = "GPL-3.0"
+note = "a commit of another fork of Lc0, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lc0-value-noise-2"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lc0"
+commit = "da87da163ebdd13895496d0a2a51c15e879ae626"
+licence = "GPL-3.0"
+note = "a commit of that fork, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lczero-training"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lczero-training"
+commit = "f699257cd3c005891bf340f679a853e47546e24c"
+licence = "GPL-3.0-or-later"
+note = "Lc0's trainer: the head the ideas pass of 31 December read"
+
+[[source]]
+name = "lczero-training-pr241"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lczero-training"
+commit = "a401ef65978001c24c3bc26d87ab386c3a4d3e64"
+licence = "GPL-3.0-or-later"
+note = "pull request 241, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lczero-training-pr251"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lczero-training"
+commit = "a1b56324ca0f2cc14e3a423f8cb5f32fcdd3a868"
+licence = "GPL-3.0-or-later"
+note = "pull request 251, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lczero-training-bt6"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lczero-training"
+commit = "5e65a04692fcce715a0a60a7e7bace1c8059fd5c"
+licence = "GPL-3.0-or-later"
+note = "BT6's author's fork of the trainer, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lczero-training-fork"
+engine = "lc0"
+url = "https://github.com/LeelaChessZero/lczero-training"
+commit = "cba36b4f3a3cf78ffa65e1ff4d68364fb24c4488"
+licence = "GPL-3.0-or-later"
+note = "another fork of the trainer, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lczero-triton"
+engine = "lc0"
+url = "https://github.com/Kovax007/lczero-triton"
+commit = "65c147c43927cc9804b043d989f59365544db70a"
+licence = "none found in its tree"
+note = "BT6's export and speed tools, read by the ideas pass of 31 December"
+
+[[source]]
+name = "lczero-triton-lc0ex-h3"
+engine = "lc0"
+url = "https://github.com/Kovax007/lczero-triton"
+commit = "9812552f58f64437fdcf32ab41218fc635813106"
+licence = "none found in its tree"
+note = "a newer branch of the same tools, two of whose files the ideas pass of 31 December read"
+
+[[source]]
+name = "ferrook"
+url = "https://github.com/ferrook/ferrook"
+commit = "df3e2ccc388dee6bee0e1ebca3170906db651005"
+licence = "GPL-3.0"
+note = "an engine with search positions labelled by Lc0's nets: the head when the ideas pass of 31 December read three of its commits"
+
 # ---- what the spec itself links to ------------------------------------------------------------
 # Spec 13.4 links Stockfish's full_threats.cpp at its release 19, and G0 drew on that file for the
 # relation inputs' design (delegate's ruling of 2 December 2026 on the copy check, question 8).

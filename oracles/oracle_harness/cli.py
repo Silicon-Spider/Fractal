@@ -2,7 +2,7 @@
 #   source: oracles/oracle_harness/cli.py
 #   commit: c8a9c490bfde650466609531f8083d69513c6036
 #   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
-#   state:  changed: `observe` notes every record not read as stored, the Variant header rewrite included (Fractal G1a corpus rulings); see PROVENANCE.md
+#   state:  changed: `observe` notes every record not read as stored, the Variant header rewrite included (Fractal G1a corpus rulings); `sync` also fetches the commits that reading passes opened (Fractal, ruling 7 of docs/gates/G1a.md); see PROVENANCE.md
 """Command line of the oracle harness: `python oracles/harness.py <command>`."""
 
 from __future__ import annotations
@@ -60,6 +60,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def cmd_sync(args: argparse.Namespace) -> int:
     lock = lockfile.load()
     lockfile.sync(lock)
+    boundary.fetch_opened(lock, config.load().boundary)
     return _report([("pins", lockfile.verify(lock))])
 
 
@@ -286,7 +287,8 @@ def parser() -> argparse.ArgumentParser:
         return sub
 
     add("doctor", cmd_doctor, "Show which build tools and oracle builds are present.")
-    add("sync", cmd_sync, "Check out every pinned submodule at its locked commit (never recursively).")
+    add("sync", cmd_sync, "Check out every pinned submodule at its locked commit (never recursively), and fetch the "
+                          "other commits the copy check reads (gate.toml [[boundary.opened]]).")
 
     # What CI checks: the files git tracks. Their contents are still read from the
     # work tree, which in a fresh checkout is what was committed.
