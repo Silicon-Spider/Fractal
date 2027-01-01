@@ -52,6 +52,16 @@
 // Checkmate is Mates; Ongoing or Stalemate NotMate; Unknown Undecided. FOUND AT DEPTH ONE is a
 // claim whose turn check is Mates: any mating turn counts, not only the witness.
 //
+// THE SECOND JUDGE (judge_mate; docs/gates/G1c-mate-check.md). The root's mate check proves a mate by
+// the same detector that the turn check asks, so the detector's word alone no longer stands apart
+// from the search. A claim whose turn check is Mates is therefore judged once more, without it: a
+// turn generator of the turn's successor with the neutral scorer, under the enumeration budget. Run
+// to its end with no turn, and the opponent in check by t5d::in_check: NoTurn, the mate confirmed. A
+// turn, or no check: Refuted, and the turn check becomes NotMate, so the claim is a false mate.
+// Stopped by its budget, or it threw: Unfinished, the turn check left as the detector's. The program
+// prints how many claims were confirmed and how many were left unfinished. The checksum's definition
+// is unchanged, and moves only where a mate is refuted.
+//
 // THE CLASS of a position, from the two (classify):
 //   Found          Mate, a claim, its turn mates;
 //   Missed         Mate, no claim (a MISS: a finding);
@@ -165,6 +175,11 @@ Enumeration enumerate(const t5d::GameState& s, const Budgets& b, const Seams& se
 enum class TurnCheck : std::uint8_t { NoClaim = 0, Mates, DoesNotReplay, NotMate, Undecided };
 const char* turn_check_name(TurnCheck t) noexcept;
 
+/// The second judge's word on a position that the detector calls checkmate (header comment).
+enum class Judge : std::uint8_t { NotAsked = 0, NoTurn, Refuted, Unfinished };
+const char* judge_name(Judge j) noexcept;
+Judge judge_mate(const t5d::GameState& mated, const Budgets& b, const Seams& seams = {});
+
 /// What the search said (header comment, "What the search says"), and what explains it.
 struct SearchLook {
   fractal::SearchResult result;
@@ -174,6 +189,7 @@ struct SearchLook {
   bool claims = false;
   TurnCheck turn_check = TurnCheck::NoClaim;
   bool turn_check_memory_stop = false;  // the turn check's detector stopped by the memory ceiling
+  Judge judge = Judge::NotAsked;        // the second judge's word on a claim whose turn check was Mates
   fractal::SearchCounters counters;
   /// The root's node report as it returned: its end, whether it skipped, turns yielded and searched,
   /// and what stopped its generator.
@@ -293,6 +309,10 @@ struct Tally {
   std::uint64_t generator_nodes = 0;
   std::uint64_t witness_rejected = 0;
   std::uint64_t search_nodes = 0;
+  /// The claims whose turn the detector called checkmate, by the second judge's word: confirmed, refuted, unfinished.
+  std::size_t judged_no_turn = 0;
+  std::size_t judged_refuted = 0;
+  std::size_t judged_unfinished = 0;
   /// Stops by the engine's memory ceiling, an estimate in bytes whose reach may differ between
   /// targets: the enumerations' generators, and the detector calls (the enumerations' and the
   /// search's turns').
@@ -321,7 +341,10 @@ std::string finding_line(const Position& p, const Verdict& v);
 /// tool's own reading of its other checks' positions, stride 1); the text goes to `out`. Each
 /// position goes through Examiner::examine, with `seams` (the rules engine's own functions and no
 /// hook, unless a test plants a result). Its header prints the search's options as the search
-/// holds them and names the net by its content. Returns the exit status: 0, 1 (a finding, or a
+/// holds them and names the net by its content. With `--jobs N` above 1 the positions are examined on N
+/// threads, each with an Examiner of its own (a position's verdict depends on nothing examined before
+/// it), and taken into the tally in order: the text is the one of a single job, the seconds apart, and
+/// the seams must then bear calls from several threads. Returns the exit status: 0, 1 (a finding, or a
 /// checksum other than --expect's), or 2 for an error, a search that throws among them (written
 /// to stderr).
 int run_program(const std::vector<std::string>& args,

@@ -23,13 +23,13 @@
 // before quiescence, node for node. --heuristics off sets every switch of the heuristics off
 // (SearchOptions::set_heuristics(false): history, killers, reverse futility, the null move,
 // internal iterative reduction, late-move caps, late-move reductions and board-rank pruning, and
-// the order's two switches, branches last at the root and below it), so
+// the order's two switches, branches last at the root and below it, and the root's mate check), so
 // that a line that held the quiescence piece's search keeps its checksum as switches go on; on (the
 // default) keeps the search's own switches (plain() has every one off, whatever this says).
 // --switches NAMES sets the named switches of the heuristics ON, after --heuristics and after
 // --driver plain: NAMES is a comma-separated list of history, killers, reverse_futility,
-// null_move, iir, late_move_caps, lmr, rank_pruning, branches_last_root and branches_last_below
-// (SearchOptions' field names), each at most
+// null_move, iir, late_move_caps, lmr, rank_pruning, branches_last_root, branches_last_below and
+// root_mate_check (SearchOptions' field names), each at most
 // once; an unknown or repeated name, or an empty one, is refused (exit 2). It leaves every other
 // switch as --heuristics and --driver left it, so that a device can be checked with the devices
 // before it on (with --heuristics off; every switch is on by default).
@@ -186,7 +186,7 @@ const char* const kUsage =
     "  --heuristics on|off  off: every switch of the heuristics off; on: the search's own (default on)\n"
     "  --switches NAMES  set these switches of the heuristics on (comma-separated: history, killers,\n"
     "                  reverse_futility, null_move, iir, late_move_caps, lmr, rank_pruning,\n"
-    "                  branches_last_root, branches_last_below)\n"
+    "                  branches_last_root, branches_last_below, root_mate_check)\n"
     "  --expect C      exit 1 unless the checksum is C (both printed when they differ)\n";
 
 using fractal_searchcheck::whole_number;  // tools/bench/searchcheck_rules.hpp
@@ -203,6 +203,7 @@ bool* switch_named(fractal::SearchOptions& o, std::string_view name) {
   if (name == "rank_pruning") return &o.rank_pruning;
   if (name == "branches_last_root") return &o.branches_last_root;
   if (name == "branches_last_below") return &o.branches_last_below;
+  if (name == "root_mate_check") return &o.root_mate_check;
   return nullptr;
 }
 
@@ -561,6 +562,7 @@ struct Checker {
                   : out.turn_from == fractal::RootTurn::FirstPulled ? "the first pulled (node limit)"
                   : out.turn_from == fractal::RootTurn::Witness     ? "the detector's witness"
                   : out.turn_from == fractal::RootTurn::Hint        ? "the replayed hint (node limit)"
+                  : out.turn_from == fractal::RootTurn::MateCheck   ? "the root's mate check"
                                                                     : "none")] += 1;
     if (out.interrupted) tally.counts["outcomes from an interrupted iteration"] += 1;
     if (out.counters.table_cuts_deeper > 0 && !tally.first_deeper) tally.first_deeper = index;
@@ -662,10 +664,10 @@ void print(const Settings& st, const Corpus& c, const Tally& t, double total_sec
   const auto on = [](bool b) { return b ? "on" : "off"; };
   std::string set_on;
   for (const std::string& name : st.switches) set_on += (set_on.empty() ? "" : ",") + name;
-  std::printf("heuristics %s%s%s: history %s, killers %s, reverse futility %s, null move %s, iir %s, late-move caps %s, lmr %s, rank pruning %s, branches last at the root %s, below it %s\n",
+  std::printf("heuristics %s%s%s: history %s, killers %s, reverse futility %s, null move %s, iir %s, late-move caps %s, lmr %s, rank pruning %s, branches last at the root %s, below it %s, the root's mate check %s\n",
               st.heuristics ? "the search's own" : "off", set_on.empty() ? "" : ", on by --switches ", set_on.c_str(), on(options.history), on(options.killers), on(options.reverse_futility),
               on(options.null_move), on(options.iir), on(options.late_move_caps), on(options.lmr), on(options.rank_pruning),
-              on(options.branches_last_root), on(options.branches_last_below));
+              on(options.branches_last_root), on(options.branches_last_below), on(options.root_mate_check));
   std::printf("records: %zu files, %zu replay to the end in parse mode, %zu distinct turn starts, %zu taken\n", c.files, c.replayed, c.distinct,
               c.starts.size());
   std::printf("timing (not a check): positions, nodes, search seconds, nodes a second, by boards on the position\n");

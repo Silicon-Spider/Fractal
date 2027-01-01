@@ -1221,11 +1221,12 @@ std::uint64_t digest(const SearchOutcome& out, bool even) {
 // THE DEFAULT OF EACH SWITCH as this tree leaves it: every one on. Each device was committed with its switch off (amendment
 // 1, B.1), and the piece's tenth commit turned all eight on together, here, in this one place: the options case and the tag
 // case read what they expect of SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1). The order's two
-// (search.hpp, BRANCHES LAST) came after the piece, on by default (docs/gates/G1c-turn-order.md).
+// (search.hpp, BRANCHES LAST) came after the piece, on by default (docs/gates/G1c-turn-order.md), and so did the root's mate
+// check (docs/gates/G1c-mate-check.md), the one switch here that the tag does not hold.
 const std::map<std::string, bool>& switch_defaults() {
   static const std::map<std::string, bool> defaults{{"history", true}, {"killers", true}, {"reverse_futility", true}, {"null_move", true},
                                                     {"iir", true},     {"late_move_caps", true}, {"lmr", true}, {"rank_pruning", true},
-                                                    {"branches_last_root", true}, {"branches_last_below", true}};
+                                                    {"branches_last_root", true}, {"branches_last_below", true}, {"root_mate_check", true}};
   return defaults;
 }
 
@@ -1247,7 +1248,8 @@ TEST(heuristics_options_every_switch_on_by_default_off_in_plain_and_every_number
                              {"iir", &SearchOptions::iir},               {"late_move_caps", &SearchOptions::late_move_caps},
                              {"lmr", &SearchOptions::lmr},               {"rank_pruning", &SearchOptions::rank_pruning},
                              {"branches_last_root", &SearchOptions::branches_last_root},
-                             {"branches_last_below", &SearchOptions::branches_last_below}};
+                             {"branches_last_below", &SearchOptions::branches_last_below},
+                             {"root_mate_check", &SearchOptions::root_mate_check}};
   // The defaults of the switches as this tree leaves them (switch_defaults(): every one on since the tenth commit).
   const std::map<std::string, bool>& default_on = switch_defaults();
   CHECK_EQ(default_on.size(), std::size(switches));
@@ -1765,11 +1767,13 @@ struct SweepConfig {
 
 // Every switch on, every number far from its default (the design's section 10): the sweep's "all on" row. The eight
 // devices' switches alone: this row, all_eight_far's and their floors were recorded before the order of branching moves
-// had its two (search.hpp, BRANCHES LAST), which have rows of their own below.
+// had its two (search.hpp, BRANCHES LAST), which have rows of their own below; and before the root's mate check, which
+// enters no node for a row to hold (tests/test_search_mate_check.cpp has it).
 void all_on_far(SearchOptions& x) {
   x.set_heuristics(true);
   x.branches_last_root = false;
   x.branches_last_below = false;
+  x.root_mate_check = false;
   x.history_max = 1;
   x.killer_moves = 1;
   x.rfp_depth = fractal::kMaxPly;
@@ -2257,6 +2261,7 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
         all_on_far(o);
       } else {
         o.set_heuristics(true);
+        o.root_mate_check = false;  // it enters no node, and its calls of in_check are in no counter
       }
       const std::string where = p.name + ", depth 3, " + (far ? "the eight devices on, the numbers far from their defaults" : "every switch on, the defaults");
       calls.checks.clear();

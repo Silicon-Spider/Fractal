@@ -76,6 +76,10 @@
 // 23. The depth a go searches to (go_depth, pure), at its edges: no depth asked, the protocol's
 //     low end (0) and below, 1, the greatest depth less one, the greatest, one above, kMaxPly and
 //     1,000, for the greatest depths of quiescence 0, 2 and 8.
+// 24. The root's mate check (search.hpp) as the engine runs it: a mate in one answered from it with
+//     no node and one info record; the wall clock's hard limit and a stop() seen between two of its
+//     moves, with a legal turn from the search all the same. (Who runs it, and the shared node cap:
+//     tests/test_threads.cpp.)
 //
 // Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
 
@@ -1572,4 +1576,81 @@ TEST(engine_root_detector_record) {
   std::printf("  a root asking once (roots_again 0); depth 2 whose second root search asks nothing while nodes below ask; two "
               "root searches asking %llu times each; the record's arithmetic; the setter refused from a sink: %d of 5\n",
               static_cast<unsigned long long>(c), held);
+}
+
+TEST(engine_root_mate_check) {
+  const Watchdog dog("engine_root_mate_check");
+  // The root's mate check (search.hpp) on by the engine's defaults. A mate in one is answered from it: no node on the one
+  // thread, one info record of depth 1, a proven win with a lower bound, and the turn mates.
+  CHECK(Engine().search_options().root_mate_check);
+  {
+    Engine e;
+    small(e);
+    REQUIRE(!e.set_position(position_of_state(mate_in_one())));
+    Collector c;
+    REQUIRE_EQ(run_go(e, c, depth_limit(4)), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(r.turn_from == fractal::RootTurn::MateCheck);
+    CHECK(r.mate_check.end == fractal::RootMateEnd::Mate);
+    CHECK(r.result == (fractal::SearchResult{fractal::mating_at(1), fractal::Bound::Lower, true}));
+    CHECK_EQ(r.depth, 1);
+    CHECK_EQ(r.nodes, std::uint64_t{0});
+    CHECK(r.counters == fractal::SearchCounters{});
+    CHECK_EQ(r.root_detector.roots, std::uint64_t{0});
+    CHECK_EQ(c.info_count(), std::size_t{1});
+    REQUIRE(r.turn.has_value());
+    t5d::GameState after(e.position().turn_start);
+    CHECK(legal_turn(e.position().turn_start, *r.turn, &after));
+    CHECK(t5d::detect_mate(after, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(100000)).verdict == t5d::Outcome::Checkmate);
+  }
+  // It looks at the wall clock before every move it plays. Here the clock is a millisecond on at each read, and the limit
+  // passes among the twenty moves of the standard start: the check ends there, and the first root still gives a legal turn.
+  std::uint64_t looks = 0;
+  {
+    std::atomic<std::int64_t> reads{0};
+    fractal::EngineSeams seams;
+    seams.clock_us = [&reads]() -> std::int64_t { return 1000 * reads.fetch_add(1); };
+    Engine e(seams);
+    small(e);
+    REQUIRE(!e.set_option("MoveOverhead", "0"));
+    REQUIRE(!e.set_position(position_of("Standard - Turn Zero")));
+    GoLimits l;
+    l.movetime = 8;
+    Collector c;
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(r.mate_check.end == fractal::RootMateEnd::Stopped);
+    looks = r.mate_check.looks;
+    CHECK(looks >= 2 && looks <= 9);
+    CHECK_EQ(r.mate_check.moves + 1, looks);
+    CHECK(r.stopped);
+    REQUIRE(r.turn.has_value());
+    CHECK(legal_turn(e.position().turn_start, *r.turn));
+  }
+  // And at the stop flag: stop() called before the search begins ends the check before its first move.
+  {
+    std::atomic<Engine*> self{nullptr};
+    fractal::EngineSeams seams;
+    seams.on_thread = [&self](int i) {
+      if (i == 0) self.load()->stop();
+    };
+    Engine e(seams);
+    self.store(&e);
+    small(e);
+    REQUIRE(!e.set_position(position_of_state(mate_in_one())));
+    Collector c;
+    REQUIRE_EQ(run_go(e, c, depth_limit(4)), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(r.mate_check.end == fractal::RootMateEnd::Stopped);
+    CHECK_EQ(r.mate_check.moves, std::uint64_t{0});
+    CHECK_EQ(r.nodes, std::uint64_t{1});
+    REQUIRE(r.turn.has_value());
+    CHECK(legal_turn(e.position().turn_start, *r.turn));
+  }
+  std::printf("  a mate in one answered with no node, LOWER, one info record; a limit of 8 ms on a clock that moves 1 ms a read ends the check at its look %llu, a stop() "
+              "before the search at its first, and each go still gives a legal turn\n",
+              static_cast<unsigned long long>(looks));
 }

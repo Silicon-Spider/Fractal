@@ -82,7 +82,9 @@
 // candidate limit, the generator's and the detector's budgets, the relation scope,
 // quiescence's turns, capture cap, evasion cap and exchange test, and every switch and number of
 // the heuristics (TableTag lists them, the heuristics' in TableTag::HeuristicsTag; the node
-// limit, the windows and the cache shape no value and are not in it). A table carries a TAG: the
+// limit, the windows and the cache shape no value and are not in it; nor are the switch and the
+// numbers of the root's mate check, which stores nothing and which one thread alone runs of those
+// that share a table, so that a tag that held them would refuse the others). A table carries a TAG: the
 // first search given the table binds it, and a table bound to another tag refuses the bind
 // (std::invalid_argument). clear() drops the entries and the tag, and is REQUIRED before a
 // table serves another net or other value-shaping options. A search that makes its own table

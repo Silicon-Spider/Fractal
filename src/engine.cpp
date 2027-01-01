@@ -387,11 +387,14 @@ std::optional<std::string> Engine::build() {
   const MemoryDivision d = division();
   try {
     table_ = std::make_shared<TranspositionTable>(static_cast<std::size_t>(d.table_entries));
-    const SearchOptions o = search_options();
+    SearchOptions o = search_options();
     for (int i = 0; i < d.threads; ++i) {
       SearchSeams s;
       s.should_stop = [this, i]() { return poll(i); };
+      // The root's mate check is the main thread's alone (header comment, "The threads"); its looks count no node.
+      if (i > 0) o.root_mate_check = false;
       if (i == 0) {
+        s.told_to_stop = [this]() { return halted(); };
         s.on_iteration = [this](const IterationReport& it) { on_iteration(it); };
         // The root searches, seen for the end record (header comment): the main thread only.
         s.on_node = [](const NodeReport& rep) { note_node(rep); };
@@ -543,7 +546,7 @@ std::optional<std::string> Engine::wait() {
 
 // ==== The threads ====================================================================
 
-bool Engine::poll(int thread) {
+bool Engine::halted() {
   Run& r = *run_;
   if (stop_.load(std::memory_order_relaxed) || r.halt.load(std::memory_order_relaxed)) return true;
   // The wall clock's hard limit, tested by every thread (header comment, "The time"): whichever
@@ -552,6 +555,12 @@ bool Engine::poll(int thread) {
     r.halt.store(true);
     return true;
   }
+  return false;
+}
+
+bool Engine::poll(int thread) {
+  if (halted()) return true;
+  Run& r = *run_;
   // The shared count (more threads under a cap): at most N polls answer "go on".
   if (r.sum_cap && r.counted.fetch_add(1, std::memory_order_relaxed) >= *r.sum_cap) {
     r.halt.store(true);
@@ -686,6 +695,7 @@ EndRecord Engine::search(Run& run) {
   end.line = out.line;
   end.counters = out.counters;
   end.root_detector = run.root_watch.record;
+  end.mate_check = out.mate_check;
   end.thread_nodes.reserve(static_cast<std::size_t>(run.threads));
   end.thread_nodes.push_back(out.counters.nodes);
   end.thread_q_nodes.reserve(static_cast<std::size_t>(run.threads));

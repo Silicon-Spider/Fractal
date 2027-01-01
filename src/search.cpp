@@ -185,6 +185,17 @@ const char* node_end_name(NodeEnd e) noexcept {
   return "?";
 }
 
+const char* root_mate_end_name(RootMateEnd e) noexcept {
+  switch (e) {
+    case RootMateEnd::NotRun: return "not run";
+    case RootMateEnd::NoMate: return "no mate";
+    case RootMateEnd::Mate: return "mate";
+    case RootMateEnd::Limit: return "limit";
+    case RootMateEnd::Stopped: return "stopped";
+  }
+  return "?";
+}
+
 const char* hint_use_name(HintUse h) noexcept {
   switch (h) {
     case HintUse::None: return "none";
@@ -788,6 +799,8 @@ void Search::check_options() const {
   }
   // 5.4: a generator's budget is always larger than the position's move count.
   if (options_.generator_nodes == 0) throw std::invalid_argument("search: generator_nodes must be at least 1");
+  if (options_.root_mate_nodes == 0) throw std::invalid_argument("search: root_mate_nodes must be at least 1");
+  if (options_.root_mate_total == 0) throw std::invalid_argument("search: root_mate_total must be at least 1");
   if (options_.aspiration_delta < 0 || options_.aspiration_delta > kInfinity) {
     throw std::invalid_argument("search: aspiration_delta must be 0 to " + std::to_string(kInfinity));
   }
@@ -890,6 +903,53 @@ TableTag Search::tag() const {
 bool Search::must_stop() const {
   if (options_.node_limit && counters_.nodes >= *options_.node_limit) return true;
   return seams_.should_stop && seams_.should_stop();
+}
+
+std::optional<Move> Search::lone_mate(const GameState& root, RootMateReport& did) const {
+  // Told to stop, asked before every move (header comment, "The root's mate check").
+  const std::function<bool()>& told = seams_.told_to_stop ? seams_.told_to_stop : seams_.should_stop;
+  t5d::MoveList moves;
+  t5d::generate_moves(root, moves);
+  for (const bool travels : {true, false}) {
+    for (const Move& m : moves) {
+      if (m.jump() != travels) continue;
+      if (did.spent() >= options_.root_mate_total) {
+        did.end = RootMateEnd::Limit;
+        return std::nullopt;
+      }
+      ++did.looks;
+      if (told && told()) {
+        did.end = RootMateEnd::Stopped;
+        return std::nullopt;
+      }
+      ++did.moves;
+      // The move alone, on a copy: a legal turn when the obligations are met (T5) and no royal is left capturable (C4).
+      GameState after = root;
+      after.apply(m);
+      if (!after.obligations_met() || after.submission_status() != t5d::SubmitStatus::Safe) continue;
+      after.submit();
+      ++did.turns;
+      if (!seams_.in_check(after)) continue;
+      const std::uint64_t left = options_.root_mate_total - std::min(options_.root_mate_total, did.spent());
+      if (left == 0) {
+        did.end = RootMateEnd::Limit;
+        return std::nullopt;
+      }
+      ++did.checks;
+      const t5d::MateResult mr =
+          seams_.detect_mate(after, t5d::Detector::Hypercuboid, budget(std::min(options_.root_mate_nodes, left), options_.root_mate_stored));
+      did.detector_nodes += mr.stats.nodes;
+      // In check, by the one function every verdict asks, and no legal turn, by a search that ran to its end: mated.
+      const bool none = mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate;
+      if (none && mr.stats.exhaustive && !mr.stats.stopped_by_budget) {
+        did.end = RootMateEnd::Mate;
+        return m;
+      }
+      if (mr.verdict == t5d::Outcome::Unknown) ++did.undecided;
+    }
+  }
+  did.end = RootMateEnd::NoMate;
+  return std::nullopt;
 }
 
 void Search::clear() {
@@ -1174,6 +1234,24 @@ SearchOutcome Search::run(const GameState& root, int depth) {
   };
   std::optional<Complete> last;
   SearchOutcome out;
+  // The root's mate check (header comment): a mate it proves is the answer, and no node is entered.
+  if (options_.root_mate_check) {
+    if (const std::optional<Move> mate = lone_mate(root, out.mate_check)) {
+      out.result = SearchResult{mating_at(1), Bound::Lower, true};
+      out.turn = Turn{*mate};
+      out.turn_from = RootTurn::MateCheck;
+      out.line = Line{Turn{*mate}};
+      out.depth = 1;
+      IterationReport it;
+      it.depth = 1;
+      it.result = out.result;
+      it.complete = true;
+      it.line = out.line;
+      out.iterations.push_back(it);
+      if (seams_.on_iteration) seams_.on_iteration(it);
+      return out;
+    }
+  }
   SearchResult r;
   Line line;
   Value lo = -kInfinity;

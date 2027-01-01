@@ -11,11 +11,12 @@
 // their switches and numbers, the typing of a result found at less than the depth its user
 // needs, and the static evaluation at a node of depth 1 or more. Each heuristic is one switch
 // of SearchOptions, built in a commit of its own (docs/gates/G1c-heuristics.md); a switch not yet
-// built reads nothing. The order's two switches (BRANCHES LAST; docs/gates/G1c-turn-order.md) came
-// after them and go off with them. Time and threads live in the engine object. SearchOptions::plain() is the
+// built reads nothing. The order's two switches (BRANCHES LAST; docs/gates/G1c-turn-order.md) and the
+// root's mate check (THE ROOT'S MATE CHECK; docs/gates/G1c-mate-check.md) came after them and go off
+// with them. Time and threads live in the engine object. SearchOptions::plain() is the
 // first piece's search, node for node, kept as the tests' reference; with every switch of the
-// heuristics and the order's two off (set_heuristics(false)) the search is the quiescence piece's,
-// node for node; with quiescence_turns 0 as well, the driver's.
+// heuristics, the order's two and the mate check off (set_heuristics(false)) the search is the
+// quiescence piece's, node for node; with quiescence_turns 0 as well, the driver's.
 //
 // New code written for Fractal, from the spec's text. It reads the rules engine copied from
 // Temporal-5D only through its public headers and implements no rule: which turns are legal
@@ -459,6 +460,43 @@
 // loss, or that found no legal turn. Each iteration's report carries its principal variation
 // when it is complete (the protocol's `info` lines read it), and none when it was cut short.
 // Everything said here of the node limit holds of the stop predicate too.
+//
+// THE ROOT'S MATE CHECK (5.4, 6.3, NM16; SearchOptions::root_mate_check, on by default;
+// docs/gates/G1c-mate-check.md).
+// Before its first iteration run() asks whether ONE MOVE, a legal turn by itself, mates. The root's
+// generator yields turns in the order of their scores and can stop at its budget before it comes to a
+// mating turn; nearly every mate in one lost that way is a single move, and there are few of those.
+//  - THE MOVES are t5d::generate_moves' at the root, every one of them, in its order: first those that
+//    travel (Move::jump()), then those within their own board.
+//  - EACH is played on a copy of the root. Unless the turn's obligations are then met (T5) and the
+//    submission test passes (C4) the move alone is no legal turn, and it is dropped. The turn is
+//    submitted, and unless t5d::in_check then says that the opponent is in check it is no mate. Else the
+//    depth-first detector is asked of that position, with at most root_mate_nodes nodes and
+//    root_mate_stored positions held. A terminated search that found no legal turn there proves the mate
+//    (check status is in_check's, as at every verdict); a stopped one proves nothing.
+//  - THE FIRST MATE PROVEN IS THE ANSWER: the move is the outcome's turn (RootTurn::MateCheck) and its
+//    whole line, and the result is (mating_at(1), LOWER, proven) - LOWER because the other turns were
+//    not searched, as at a node that skipped a turn; a proven win needs one legal turn that reaches a
+//    proven loss, and this is one. The outcome holds one iteration, complete, of depth 1. No node was
+//    entered: every counter is 0, no node is reported to the hook, and the table is given nothing.
+//  - WITH NO MATE PROVEN the search is the one it is with the check off, node for node and counter for
+//    counter: the check writes nothing that a node, the evaluator, the table, history or killers read.
+//  - ITS LIMIT, root_mate_total, is on the whole of it: one for every move played and what each detector
+//    call spent. No call is given more than what is left, and with nothing left the check ends. It is a
+//    count and never a clock, so a node-limited search stays deterministic. The node limit does not bind
+//    the check, which enters no node.
+//  - TOLD TO STOP. Before each move it asks SearchSeams::told_to_stop, or where that is not set the stop
+//    predicate. Told to stop, it ends with no mate; the first root is entered as always, and is stopped
+//    in its turn, with a legal turn in hand. (Those questions to the stop predicate are beyond the count
+//    of THE STOP PREDICATE, above; RootMateReport::looks counts them.)
+//  - IT ALONE, AND ONLY AT THE ROOT, plays a move to find out whether it is legal, and asks the detector
+//    where no generator stopped, playing the turn that the detector proves to mate. Everywhere else a
+//    turn is the generator's, the detector's witness, or a hint replayed whole.
+//  - ONE THREAD OF A SEARCH RUNS IT, the main one (engine.hpp): the engine switches it off for the
+//    helpers. So neither the switch nor its numbers are in the table's tag: they shape no stored value,
+//    and a tag that held them would refuse the helpers the main thread's table.
+//  - WHAT IT DID is in SearchOutcome::mate_check, apart from the counters, whose digests and checksums
+//    therefore do not hold it.
 //
 // THE HORIZON (6.2, NA5; 6.1 steps 2 and 3). With SearchOptions::quiescence_turns q0 > 0, a
 // node of depth 0 is the Q-ROOT: a q-node with q0 turns left. Its value is Q(s, q0), defined
@@ -1230,6 +1268,16 @@ struct SearchOptions {
   bool branches_last_root = true;
   bool branches_last_below = true;
 
+  /// THE ROOT'S MATE CHECK (5.4, 6.3; header comment; docs/gates/G1c-mate-check.md): before the first iteration,
+  /// whether one move that is a legal turn by itself mates. Off in plain() and under set_heuristics(false). Neither
+  /// the switch nor its numbers are in the table's tag: the helper threads search with it off over the same table.
+  bool root_mate_check = true;
+  /// What the detector may spend on each move that gives check, in nodes (at least 1) and in positions held, and what
+  /// the whole check may spend: one a move played, and what the detector spent (at least 1).
+  std::uint64_t root_mate_nodes = 10000;
+  std::size_t root_mate_stored = 100000;
+  std::uint64_t root_mate_total = 100000;
+
   /// The heuristics (5.3, NT4; 6.1 steps 3, 4, 6 and 8, NA3, NA4; header comment, "The
   /// heuristics"). One switch each, every one ON by default since the piece's last commit turned
   /// all eight on together; with every switch off (plain(), set_heuristics(false)) the search is
@@ -1281,9 +1329,10 @@ struct SearchOptions {
     return o;
   }
 
-  /// Every switch of the heuristics piece, and the two of BRANCHES LAST, set to `on`
-  /// (fractal-searchcheck's --heuristics off, and the tests); the numbers are left as they are.
+  /// Every switch of the heuristics piece, the two of BRANCHES LAST and the root's mate check, set to
+  /// `on` (fractal-searchcheck's --heuristics off, and the tests); the numbers are left as they are.
   void set_heuristics(bool on) noexcept {
+    root_mate_check = on;
     branches_last_root = on;
     branches_last_below = on;
     history = on;
@@ -1710,7 +1759,8 @@ struct SearchSeams {
   /// Check status (R1). In the main search, asked only at a verdict: at a node whose generator
   /// was exhausted having yielded no turn, or whose detector's terminated search proved there is
   /// none. At a q-node with turns left, asked for its check status unless the royal flag spares
-  /// the call (header comment, "The horizon", and flag_covers_check).
+  /// the call (header comment, "The horizon", and flag_covers_check). The root's mate check asks
+  /// it, and the detector below, of the position that each of its turns reaches.
   bool (*in_check)(const t5d::GameState&) = &t5d::in_check;
   /// The depth-first detector, always given a budget.
   t5d::MateResult (*detect_mate)(const t5d::GameState&, t5d::Detector, const t5d::SearchBudget&) = &t5d::detect_mate;
@@ -1729,6 +1779,11 @@ struct SearchSeams {
   /// search. Polled where the node limit is tested; true stops the search as the node limit
   /// does. It must be cheap. Empty: never polled.
   std::function<bool()> should_stop;
+  /// Whether the search has been told to stop, asked by the root's mate check before each move it plays (header
+  /// comment). The engine's answers from the stop flag and the clock and counts nothing: each poll of its should_stop
+  /// takes one node from the count that several threads share under a node cap, and the check enters no node. Empty:
+  /// should_stop is asked.
+  std::function<bool()> told_to_stop;
   /// The mate threat (header comment, "The mate threat"): a test's way to set it at a node of the main search
   /// below the root, which the null move's own search sets otherwise. Called once at each such node that
   /// searches, after reverse futility and before the hint, with the node's state, ply and depth. Empty: never.
@@ -1742,6 +1797,35 @@ enum class RootTurn : std::uint8_t {
   FirstPulled,  // no turn was searched to the end (the node limit): the generator's first
   Witness,      // the detector's witness, searched
   Hint,         // the root's replayed hint, its search cut short (the node limit)
+  MateCheck,    // the move that the root's mate check proved to mate: no node was entered
+};
+
+/// How the root's mate check ended.
+enum class RootMateEnd : std::uint8_t {
+  NotRun = 0,  // the switch off
+  NoMate,      // every move tried, no mate proven
+  Mate,        // a mate proven: the outcome's turn
+  Limit,       // root_mate_total spent before every move was tried
+  Stopped,     // told to stop before every move was tried
+};
+
+const char* root_mate_end_name(RootMateEnd e) noexcept;
+
+/// What the root's mate check did in a run (header comment, "The root's mate check"). None of it is in
+/// the counters.
+struct RootMateReport {
+  RootMateEnd end = RootMateEnd::NotRun;
+  std::uint64_t looks = 0;           // times it asked whether to stop
+  std::uint64_t moves = 0;           // moves played on a copy
+  std::uint64_t turns = 0;           // ... that were legal turns by themselves
+  std::uint64_t checks = 0;          // ... that gave check: detector calls
+  std::uint64_t undecided = 0;       // ... that the detector's budget stopped
+  std::uint64_t detector_nodes = 0;  // summed over the calls
+
+  /// What it spent of root_mate_total.
+  std::uint64_t spent() const noexcept { return moves + detector_nodes; }
+
+  friend bool operator==(const RootMateReport&, const RootMateReport&) noexcept = default;
 };
 
 /// One iteration of the driver, as it ended.
@@ -1777,6 +1861,8 @@ struct SearchOutcome {
   bool interrupted = false;
   std::vector<IterationReport> iterations;
   SearchCounters counters;
+  /// The root's mate check.
+  RootMateReport mate_check;
   /// Not deterministic (SearchEstimates): never compared, only reported.
   SearchEstimates estimates;
 };
@@ -1900,6 +1986,9 @@ class Search {
   t5d::SearchBudget budget(std::uint64_t nodes, std::size_t stored) const noexcept;
   // The node limit reached, else the stop predicate polled (header comment).
   bool must_stop() const;
+  // The root's mate check (header comment): the first single move of the turn start `root` proven to mate, if any;
+  // what was done, in `did`.
+  std::optional<t5d::Move> lone_mate(const t5d::GameState& root, RootMateReport& did) const;
   t5d::MateResult ask_detector(const t5d::GameState& s, const t5d::SearchBudget& b, NodeReport& rep);
   bool replay(const t5d::GameState& s, const std::vector<t5d::Move>& moves, t5d::GameState& out);
   bool replay_packed(const t5d::GameState& s, std::span<const PackedMove> moves, Turn& turn, t5d::GameState& out);

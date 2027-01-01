@@ -54,6 +54,10 @@
 //     table, which the new game empties, and of each search's history and killers. After gos on
 //     two positions, the one searched next among them, and a new game, a go gives the records a
 //     new engine's first go gives.
+// 17. The root's mate check (search.hpp) takes no node of a cap that threads share: with more looks
+//     than the cap has nodes, the nodes still pass the cap.
+// 18. The main thread alone runs it: on a mate in one the helper enters a node.
+// 19. NM16's count of mates in one under `--jobs` (tools/bench/mates_in_one.hpp): three threads print what one prints.
 //
 // Cases 10 to 13 hold what a helper did, and whether a helper gets to search, or to poll, before
 // the main thread ends the go is thread timing's choice (a helper that starts after the run has
@@ -70,15 +74,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <mutex>
 #include <numeric>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "engine_helpers.hpp"
 #include "fractal/engine.hpp"
+#include "mates_in_one.hpp"
+#include "own_dir.hpp"
 #include "t5d/pool.hpp"
 #include "test_framework.hpp"
 
@@ -844,6 +852,7 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
   CHECK(used.search_options().killers);
   CHECK(used.search_options().branches_last_root);  // and the order of branching moves (search.hpp, BRANCHES LAST)
   CHECK(used.search_options().branches_last_below);
+  CHECK(used.search_options().root_mate_check);  // the main thread's: the engine switches it off for the helpers
   std::uint64_t helper = 0;
   (void)records(g_used, used, "Very Small", helper);
   const std::uint64_t first_helper = helper;
@@ -875,4 +884,120 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
               "game, the records equal a new engine's\n",
               static_cast<unsigned long long>(first_helper), static_cast<unsigned long long>(after_helper),
               static_cast<unsigned long long>(fresh_helper));
+}
+
+TEST(threads_the_mate_check_takes_no_node_of_the_cap) {
+  const Watchdog dog("threads_the_mate_check_takes_no_node_of_the_cap");
+  // Under a cap of N nodes with more than one thread every poll of the stop predicate takes one node from the count that the
+  // threads share, and N of them answer "go on": each of those is a node entered, and each thread's first root is one more.
+  // The root's mate check asks whether to stop before each move it plays, twenty at the standard start, and enters no node.
+  // Were it to ask through the poll, it would use up a cap of 15 by itself. So the nodes are more than the cap, every time.
+  constexpr std::uint64_t kCap = 15;
+  int gos = 0;
+  std::uint64_t most_looks = 0;
+  for (const int t : {2, 4}) {
+    Engine e;
+    setup(e, t);
+    REQUIRE(!e.set_position(position_of("Standard - Turn Zero")));
+    for (int k = 0; k < 10; ++k) {
+      Collector c;
+      REQUIRE_EQ(run_go(e, c, nodes_limit(kCap)), std::size_t{1});
+      const EndRecord& r = c.ends.back();
+      REQUIRE_EQ(r.kind, EndKind::Turn);
+      CHECK(r.nodes > kCap);
+      CHECK(r.nodes <= kCap + static_cast<std::uint64_t>(t));
+      CHECK(r.mate_check.looks >= 1);
+      most_looks = std::max(most_looks, r.mate_check.looks);
+      CHECK(legal_turn(e.position().turn_start, *r.turn));
+      ++gos;
+    }
+  }
+  CHECK(most_looks > kCap);  // in some go the check looked more often than the cap has nodes
+  std::printf("  %d gos of nodes 15 with 2 and 4 threads: more than 15 nodes each time, and up to %llu looks by the check\n", gos, static_cast<unsigned long long>(most_looks));
+}
+
+TEST(threads_the_mate_check_is_the_main_threads_alone) {
+  const Watchdog dog("threads_the_mate_check_is_the_main_threads_alone");
+  // A mate in one under two threads. The helper's search has the check off: it enters its first root, a node, before it asks
+  // whether to stop. A helper that ran the check would ask that first, find the mate and enter none. So where a helper has
+  // read the clock, which only its polls do, it must have a node. The main thread's check is held at its looks (its reads of
+  // the clock after the one before the helper's start) until the helper has read it, or a second has passed; whether the
+  // helper starts in time is thread timing's choice, so the go is repeated, at most 20 times.
+  int tries = 0;
+  bool seen = false;
+  for (; tries < 20 && !seen; ++tries) {
+    std::atomic<int> main_reads{0};
+    std::atomic<int> helper_reads{0};
+    fractal::EngineSeams seams;
+    seams.on_thread = [](int i) { tl_search_thread = i; };
+    seams.clock_us = [&]() -> std::int64_t {
+      if (tl_search_thread == 1) helper_reads.fetch_add(1);
+      if (tl_search_thread == 0 && main_reads.fetch_add(1) >= 1) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (helper_reads.load() == 0 && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+      }
+      return 0;
+    };
+    Engine e(seams);
+    setup(e, 2);
+    REQUIRE(!e.set_position(position_of_state(mate_in_one())));
+    Collector c;
+    GoLimits l = nodes_limit(20000);
+    l.movetime = 100000;  // a hard limit, so that every look and every poll reads the clock
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(r.turn_from == fractal::RootTurn::MateCheck);
+    CHECK_EQ(r.helper_failures, 0);
+    REQUIRE_EQ(r.thread_nodes.size(), std::size_t{2});
+    CHECK_EQ(r.thread_nodes[0], std::uint64_t{0});
+    if (helper_reads.load() > 0) {
+      seen = true;
+      CHECK(r.thread_nodes[1] >= 1);
+    }
+  }
+  REQUIRE(seen);
+  std::printf("  a mate in one with two threads (go %d of at most 20): the main thread's answer with no node of its own, while the helper searched\n", tries);
+}
+
+namespace {
+
+// The text of `fractal-searchcheck --mates all` over `set` under `jobs` jobs, its lines with seconds left out; the exit status.
+std::pair<int, std::string> mates_mode(const std::vector<t5d::GameState>& set, int jobs) {
+  const fractal_test::OwnDir dir("mates_mode");
+  const std::string path = (dir.path() / "text.txt").string();
+  std::FILE* out = std::fopen(path.c_str(), "w");
+  if (out == nullptr) throw std::runtime_error("cannot write " + path);
+  const int status = fractal_mates::run_program({"--mates", "all", "--records", dir.path().string(), "--jobs", std::to_string(jobs)},
+                                                [&set](const std::string&) { return set; }, out);
+  std::fclose(out);
+  std::ifstream in(path);
+  std::string text;
+  for (std::string line; std::getline(in, line);) {
+    const bool seconds = line.starts_with("  <50") || line.starts_with("  50-99") || line.starts_with("  100-199") || line.starts_with("  200+") || line.starts_with("search nodes:");
+    if (!seconds && !line.starts_with("fractal-searchcheck --mates")) text += line + "\n";
+  }
+  return {status, text};
+}
+
+}  // namespace
+
+TEST(threads_the_mates_mode_side_by_side_prints_the_same) {
+  const Watchdog dog("threads_the_mates_mode_side_by_side_prints_the_same");
+  // NM16's count of mates in one (tools/bench/mates_in_one.hpp, --jobs): each position's verdict depends on nothing examined
+  // before it, so three threads, each with a search of its own, print what one prints, in the same order.
+  std::vector<t5d::GameState> set;
+  for (const char* v : {"Very Small", "Very Small - Open", "Small", "Focused - Just Kings", "Focused - Just Pawns"}) set.push_back(position_of(v).turn_start);
+  set.insert(set.begin() + 2, mate_in_one());
+  const auto one = mates_mode(set, 1);
+  const auto three = mates_mode(set, 3);
+  CHECK_EQ(one.first, 0);
+  CHECK_EQ(three.first, 0);
+  CHECK_EQ(three.second, one.second);
+  CHECK(one.second.find("found at depth one: 1\n") != std::string::npos);
+  // A search that throws, here at a position in the middle of a turn, is an error of the run under either: exit 2.
+  set.push_back(mid_turn_of(position_of("Very Small")).state);
+  CHECK_EQ(mates_mode(set, 1).first, 2);
+  CHECK_EQ(mates_mode(set, 3).first, 2);
+  std::printf("  six positions, one job and three: the same %zu characters; a search that throws ends either with exit 2\n", one.second.size());
 }
