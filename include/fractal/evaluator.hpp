@@ -119,9 +119,12 @@
 // THE FACTS OF THE LAST EVALUATION (Evaluator::last_facts; for quiescence, spec 6.2, which
 // reads the mover's captures and the defences of the exchange test from them). Phase 1 reads
 // the facts afresh at every evaluation, whether its records then come from the cache or not,
-// into memory the evaluator reuses; the accessor shows them as they stand: exactly
-// fractal::relation_facts of the last state evaluated under the evaluator's scope, until the
-// next evaluation overwrites them. An evaluation that throws leaves them unspecified.
+// into memory the evaluator reuses; the accessor shows them as they stand, until the next
+// evaluation overwrites them. From the reference (EvaluatorOptions::scan false, or rules the
+// relation scan does not read for) they are exactly fractal::relation_facts of the last state
+// evaluated under the evaluator's scope. From the scan they are the inputs among those - every
+// attack, and the defences of pieces on heads - in an order of their own; a reader must not
+// depend on the order. An evaluation that throws leaves them unspecified.
 //
 // THE COUNTERS (EvalCounters) depend on a switch, COUNTING, fixed when the evaluator is
 // made (a record keeps its clips only when it is built with counting on):
@@ -153,6 +156,10 @@
 #include "t5d/board.hpp"
 #include "t5d/multiverse.hpp"
 #include "t5d/state.hpp"
+
+namespace t5d {
+struct RelationHit;  // t5d/relation_scan.hpp
+}
 
 namespace fractal {
 
@@ -247,7 +254,7 @@ struct EvaluatorStats {
   std::uint64_t relations_on_a_hit = 0;
   /// Entries replaced while they held a record.
   std::uint64_t evictions = 0;
-  /// What the evaluations' readings of the facts asked of movegen (relations.hpp).
+  /// What the evaluations' readings of the facts asked of movegen (relations.hpp); the relation scan asks nothing.
   MovegenCounts movegen;
 };
 
@@ -268,7 +275,15 @@ struct EvaluatorOptions {
   bool counting = false;
   /// The relations every evaluation reads (header comment, "The relation scope").
   RelationScope scope = RelationScope::AttacksAndDefences;
+  /// Where the relations come from: the rules engine's relation scan (t5d/relation_scan.hpp) under the rules it reads for, or,
+  /// with false and under any other rules, relation_facts(), the reference. The evaluation is the same to the last counter;
+  /// what differs is the time, EvaluatorStats::movegen (the scan asks movegen for nothing) and the order of last_facts().
+  bool scan = true;
 };
+
+/// The fact that a hit of the rules engine's relation scan is (relations.hpp). The scan's facts of a turn start, under the rules
+/// it reads for, are relation_facts()'s inputs (is_input), in another order.
+RelationFact fact_of(const t5d::RelationHit& hit);
 
 /// The evaluator: one per thread, not thread-safe (it keeps its cache and working memory
 /// in itself). It keeps a REFERENCE to its net, not a copy: a net is about 10 MB, every
@@ -355,6 +370,7 @@ class Evaluator {
     std::array<std::array<std::int16_t, kRelationWidth>, 2> relation{};
     std::array<std::int32_t, 2> on_rows{};
     std::array<std::int32_t, 2> on_overflow{};
+    std::array<Placement, 2> placement{};
   };
   struct PastWork {
     PastRole role = PastRole::None;
@@ -362,7 +378,10 @@ class Evaluator {
   };
 
   Entry* lookup(const t5d::Board& board, std::uint64_t key, bool count);
-  Entry& obtain(const t5d::Board& board, const t5d::Board* parent);
+  // parent_of(): the board's lineage parent, or nullptr; asked only where the board has no entry. (src/evaluator.cpp alone)
+  template <class ParentOf>
+  Entry& obtain(const t5d::Board& board, const ParentOf& parent_of);
+  void make_placements() noexcept;
   void add_clips(const PerBoardRecord& r, EvalCounters& counters) const noexcept;
 
   const Net& net_;
@@ -370,6 +389,7 @@ class Evaluator {
   const Kernels* kernels_;
   bool counting_ = false;
   RelationScope scope_ = RelationScope::AttacksAndDefences;
+  bool scan_ = true;
   std::size_t sets_ = 1;
   std::size_t ways_ = 1;
   std::vector<Entry> slots_;
@@ -385,6 +405,13 @@ class Evaluator {
   std::vector<std::uint32_t> fact_order_;    // fact indices grouped by (head, on board or leaving)
   std::vector<std::uint32_t> group_start_;   // 2 x heads + 1 offsets into fact_order_
   std::vector<std::int32_t> rows_;
+  // Every placement's 16 components as they stand in a board's vector, by placement_index(): what the placement table's five
+  // rows, the bias, the shift and the clip give. Made by the first evaluation, and by the first after a clear(): the net may
+  // be edited until then.
+  std::array<std::array<std::uint8_t, kPlacementWidth>, kPlacements> placements_{};
+  bool placed_ = false;
+  // The scan's live rows by head: on the board itself in White's view and in Black's, then those leaving it.
+  std::vector<std::array<std::vector<std::int32_t>, 4>> scanned_rows_;
   std::vector<HeadWork> heads_;
   std::vector<PastWork> pasts_;
 };

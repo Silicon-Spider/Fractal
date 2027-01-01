@@ -11,6 +11,8 @@
 #   fractal_core     static library: Fractal's own engine code (include/fractal, src/)
 #   fractal          the engine: 5DUCI's command loop on standard input and output (src/main.cpp)
 #   fractal-tests    Fractal's tests of the copied code and of its own, on the same runner (tests/)
+#   fractal-blocktests  tests of the programs' operator new and delete (src/small_blocks.cpp);
+#                    fractal-blocktests-checked: the same, with the checks for wrong frees
 #   fractal-bench    Phase 0 baseline speeds (docs/MEASUREMENTS.md)
 #   fractal-legality where the time of legality goes, and its answers by second routes
 #   fractal-relhist  attack-distance and placement histograms over t0database
@@ -314,9 +316,23 @@ endif()
 # `id name` (src/protocol.cpp) names the project's version.
 target_compile_definitions(fractal_core PRIVATE "FRACTAL_VERSION=\"${PROJECT_VERSION}\"")
 
+# The programs' own operator new and delete (fractal/small_blocks.hpp): small blocks from per-thread lists. For programs,
+# never for a library: a program can have one replacement, and some tests and tools bring their own. It changes no
+# answer, only the time a search takes. OFF: the system's allocator everywhere, to compare with. In a sanitised build the
+# file leaves operator new to the sanitiser's runtime.
+option(FRACTAL_SMALL_BLOCKS "Link the programs with their own operator new and delete (src/small_blocks.cpp)" ON)
+function(fractal_small_blocks)
+  if(FRACTAL_SMALL_BLOCKS)
+    foreach(exe ${ARGV})
+      target_sources(${exe} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/small_blocks.cpp)
+    endforeach()
+  endif()
+endfunction()
+
 # The engine (spec 11, NE1): 5DUCI's command loop, reading standard input.
 add_executable(fractal src/main.cpp)
 target_link_libraries(fractal PRIVATE fractal_core t5d_core)
+fractal_small_blocks(fractal)
 
 # ---- Fractal's own tests (new code, not copied; spec 3.6) ----------------------------
 #
@@ -371,6 +387,7 @@ add_executable(fractal-tests
   tests/test_eval.cpp
   tests/test_evalshare.cpp
   tests/test_evaluator.cpp
+  tests/test_evaluator_parts.cpp
   tests/test_features.cpp
   tests/test_inline_vector.cpp
   tests/test_kernels.cpp
@@ -380,6 +397,7 @@ add_executable(fractal-tests
   tests/test_notation.cpp
   tests/test_pool.cpp
   tests/test_protocol.cpp
+  tests/test_relation_scan.cpp
   tests/test_relations.cpp
   tests/test_search_base.cpp
   tests/test_search_driver.cpp
@@ -403,6 +421,21 @@ find_package(Threads REQUIRED)
 target_link_libraries(fractal-tests PRIVATE fractal_evalshare fractal_mates fractal_selfplay fractal_core t5d_core t5d_tools Threads::Threads)
 # test_selfplay reads the repository's split of t0database (data/splits) and its set-up table.
 target_compile_definitions(fractal-tests PRIVATE "FRACTAL_SOURCE_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"")
+
+# The programs' operator new and delete has test programs of its own, one of them the checked build: test_net_file.cpp
+# above brings another operator new. Run them as the others, with --tests-dir tests/blocks and
+# --inventory tools/inventory/fractal-blocktests.tsv. A sanitised build has nothing for them to test.
+if(NOT FRACTAL_SANITIZE)
+  foreach(exe fractal-blocktests fractal-blocktests-checked)
+    add_executable(${exe} engine/tests/test_main.cpp tests/blocks/test_small_blocks.cpp src/small_blocks.cpp)
+    target_include_directories(${exe} PRIVATE ${T5D_ENGINE_DIR}/tests ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(${exe} PRIVATE t5d_options Threads::Threads)
+    if(MINGW)  # as every program, at the end of this file
+      target_link_options(${exe} PRIVATE -static)
+    endif()
+  endforeach()
+  target_compile_definitions(fractal-blocktests-checked PRIVATE FRACTAL_CHECK_BLOCKS)
+endif()
 
 # ---- Fractal's Phase 0 tools (new code, not copied) ---------------------------------
 
@@ -461,6 +494,7 @@ target_include_directories(fractal_selfplay PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/t
 target_link_libraries(fractal_selfplay PUBLIC fractal_core t5d_core)
 add_executable(fractal-selfplay tools/bench/fractal_selfplay.cpp)
 target_link_libraries(fractal-selfplay PRIVATE fractal_selfplay fractal_core t5d_core)
+fractal_small_blocks(fractal-selfplay)
 
 # NM16's first clause (spec 12.1): every mate in one in the start games found at depth one, the
 # mode `fractal-searchcheck --mates`. Its library (tools/bench/mates_in_one.cpp) reads the start

@@ -424,10 +424,7 @@ HeadRole head_role(const GameState& s, int timeline) {
 PastRole past_role(const GameState& s, int timeline, int half_turn) {
   const Timeline& t = timeline_of(s, timeline);
   if (!s.active(timeline) || !t.contains(half_turn)) return PastRole::None;
-  const int behind = t.last_half_turn() - half_turn;
-  if (behind >= 1 && behind <= 2) return PastRole::Near;
-  if (behind >= 3 && behind <= 4) return PastRole::Far;
-  return PastRole::None;
+  return past_role_behind(t.last_half_turn() - half_turn);
 }
 
 CentreDistance centre_distance(int position, bool even) noexcept {
@@ -455,6 +452,26 @@ Placement placement(const GameState& s, int timeline, Colour view) {
   p.state = s.active(timeline) ? TimelineState::Active : TimelineState::Inactive;
   p.delta = present_delta(t.last_half_turn(), s.present());
   return p;
+}
+
+HeadPlace head_place(const GameState& s, int timeline) {
+  const Timeline& t = timeline_of(s, timeline);
+  const bool active = s.active(timeline);
+  const bool playable = s.playable_by_mover(timeline);
+  const bool mandatory = s.mandatory(timeline);
+  HeadPlace h;
+  h.role = !active ? HeadRole::Inactive : mandatory ? HeadRole::Mandatory : playable ? HeadRole::Optional : HeadRole::Opponent;
+  Placement p;
+  p.playable = !playable ? Playable::No : mandatory ? Playable::Mandatory : Playable::Optional;
+  p.distance = centre_distance(timeline, s.multiverse().even());
+  p.state = active ? TimelineState::Active : TimelineState::Inactive;
+  p.delta = present_delta(t.last_half_turn(), s.present());
+  const std::optional<Colour> creator = t.creator();
+  for (const Colour view : {Colour::White, Colour::Black}) {
+    p.owner = !creator ? Owner::Initial : *creator == view ? Owner::Mine : Owner::Theirs;
+    h.placement[static_cast<std::size_t>(t5d::index_of(view))] = p;
+  }
+  return h;
 }
 
 }  // namespace fractal

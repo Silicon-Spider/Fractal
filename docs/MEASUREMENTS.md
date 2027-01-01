@@ -3046,3 +3046,23 @@ findings: 0
 ### What it does not show
 
 Strength with both in. The games with the rule for loops, which is ruled and not in: 135 of the 139 games at the cap stop at the cap of turns.
+
+
+## 42. A search with the relation scan, the quicker evaluation and the programs' own allocator (2027-01-01)
+
+The search of `phase-1c-search` at `9d73e3c` against the same search with the three changes of `docs/gates/G1c-safe-speedups.md`. Every search counted the same nodes and evaluations and gave the same value.
+
+- **Machine:** the desktop, Ryzen 9 9900X (12 cores, 24 threads), 31 GB, Windows 11, the AVX-512 path. **Not quiet:** other sessions' builds and tests ran beside it.
+- **Build:** GNU g++ 16.2.0 (MSYS2 ucrt64), Release, `-O2 -DNDEBUG`, statically linked; the kernel files with their own flags (entry 17).
+- **Commit:** `9d73e3c` with the changes uncommitted.
+- **Method:** 300 nodes a search, one thread, the bootstrap net. The builds search each position in turn, the order moving with each round. A search's cost is the least of its rounds, in the thread's own cycles. Intervals are 95%, from 2,000 draws of whole games. The timing program is a scratch tool (`build/prototypes-2026-12-31/carry-and-speed/tools/nbuilds.py`, git-ignored).
+
+| Sample | Searches | Scan and evaluation | And the allocator | Median search | The old build twice |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Human positions under 50 boards, 3 rounds | 134 | 0.496 [0.479, 0.513] | **0.482 [0.466, 0.498]** | 0.467 | 1.006 |
+| Human positions of 50 to 99 boards, 2 rounds | 24 | 0.593 [0.538, 0.660] | **0.541 [0.490, 0.611]** | 0.524 | 1.024 |
+| 40 self-play games (5 to 965 by 24), least of 2 runs, in seconds | | 0.804 | **0.755** | | |
+
+The self-play games take 110.5 s in all before and 83.4 s after. A few wide games hold most of it, and there the turn generator, which did not change, takes most of the time.
+
+**Evaluation's share** (`fractal-evalshare --records build/t0db --depth 2 --nodes 300 --stride 150 --passes 1 --net bootstrap --heuristics on`): under 50 boards 69.6% before and 39.5% after, over the 26 positions whose searches were not cut short. The checksum is the same, 6249662740059953052. One pass, and only 4 positions of 50 boards or more, so this is no reading of NN12's clause; entry 27's settings are.
