@@ -72,6 +72,7 @@
 #include "t5d/check.hpp"
 #include "t5d/move.hpp"
 #include "t5d/multiverse.hpp"
+#include "t5d/relation_scan.hpp"
 #include "t5d/rules.hpp"
 #include "t5d/search.hpp"
 #include "t5d/state.hpp"
@@ -1492,12 +1493,23 @@ TEST(evaluator_scopes_side_by_side_mix_nothing) {
   }
 }
 
+namespace {
+
+// The same evaluator reading its relations through movegen, the reference, and not from the relation scan, which asks
+// movegen for nothing: what these tests count is the reference's.
+fractal::EvaluatorOptions through_movegen(fractal::EvaluatorOptions o) {
+  o.scan = false;
+  return o;
+}
+
+}  // namespace
+
 TEST(evaluator_with_no_relations_never_calls_movegen) {
   // From the evaluator's own counts, over every turn start of the random games: an
   // evaluator with no relations makes one reading an evaluation and no call of movegen;
   // the full reading's evaluator does call it (so the count is live).
   Evaluator none(net1(), kLarge, scoped(fractal::default_path(), RelationScope::None));
-  Evaluator full(net1(), kLarge, scoped(fractal::default_path(), RelationScope::AttacksAndDefences));
+  Evaluator full(net1(), kLarge, through_movegen(scoped(fractal::default_path(), RelationScope::AttacksAndDefences)));
   std::uint64_t turn_starts = 0;
   for (const Node& n : nodes()) {
     if (n.kind != Node::Kind::TurnStart) continue;
@@ -1514,13 +1526,28 @@ TEST(evaluator_with_no_relations_never_calls_movegen) {
   CHECK(full.stats().movegen.calls > 3000);  // as recorded, 4,125
 }
 
+TEST(evaluator_the_relation_scan_asks_movegen_for_nothing_and_leaves_it_the_rules_it_does_not_read_for) {
+  Evaluator e(net1(), kLarge, scoped(fractal::default_path(), RelationScope::AttacksAndDefences));
+  std::uint64_t left = 0;
+  for (const Node& n : nodes()) {
+    if (n.kind != Node::Kind::TurnStart) continue;
+    const std::uint64_t before = e.stats().movegen.readings;
+    e.evaluate(n.state);
+    const bool covered = t5d::relation_scan_covers(n.state.rules());
+    left += covered ? 0U : 1U;
+    CHECK_EQ(e.stats().movegen.readings - before, std::uint64_t{covered ? 0U : 1U});
+  }
+  CHECK(left > 100);
+  CHECK(e.stats().evaluations > left + 100);
+}
+
 TEST(evaluator_with_attacks_alone_asks_for_no_defence_record) {
   // From the evaluator's own counts, over every turn start of the random games: an
   // evaluator with attacks alone calls movegen as often as the full reading's, builds the
   // same passed multiverses, and asks for no defence record nor gets one; the full
   // reading's asks at every call and gets them.
-  Evaluator alone(net1(), kLarge, scoped(fractal::default_path(), RelationScope::AttacksAlone));
-  Evaluator full(net1(), kLarge, scoped(fractal::default_path(), RelationScope::AttacksAndDefences));
+  Evaluator alone(net1(), kLarge, through_movegen(scoped(fractal::default_path(), RelationScope::AttacksAlone)));
+  Evaluator full(net1(), kLarge, through_movegen(scoped(fractal::default_path(), RelationScope::AttacksAndDefences)));
   for (const Node& n : nodes()) {
     if (n.kind != Node::Kind::TurnStart) continue;
     alone.evaluate(n.state);

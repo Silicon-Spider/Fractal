@@ -172,6 +172,7 @@ Files in directories that hold copied files, written for Fractal and not copied 
 | `engine/include/t5d/pool.hpp` | The per-thread pools behind the handles of boards, timelines and chunk lists, and their allocator (spec §3.3 item 1). Tested by `tests/test_pool.cpp`. |
 | `engine/include/t5d/inline_vector.hpp` | The sequence a `Multiverse` keeps its timeline table in, up to four handles inside the object (spec §3.3 item 1). Tested by `tests/test_inline_vector.cpp`. |
 | `engine/src/pool.cpp` | The pools of `t5d/pool.hpp`. |
+| `engine/include/t5d/relation_scan.hpp` | The relation scan: every capture and every guard of a head's piece at a turn start, read from the boards' bit sets (spec §3.3 item 4). Held equal to `fractal::relation_facts` by `tests/test_relation_scan.cpp`. |
 | `engine/src/small_words.hpp` | The run of words the turn generator keeps its bit sets and boxes in, inside the object up to a fixed size (spec §3.3 item 6b). Tested by `tests/test_small_words.cpp`. |
 | `oracles/oracle_harness/variant_header.py` | Feeds ftxi's online games with their `Variant` header written as `Board` (G1a corpus rulings); used by `corpus.py`. Tested by `oracles/tests/test_variant_header.py`. |
 | `oracles/tests/test_variant_header.py` | The tests of `variant_header.py`, written by hand from the notation specification's "Headers", and of the manifest's pin on the rewritten text, in a sandbox: `verify`, `feed`, `read` and `describe_candidate` on a fake oracle standing in for ftxi. |

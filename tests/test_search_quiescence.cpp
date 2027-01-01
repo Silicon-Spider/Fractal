@@ -123,6 +123,7 @@
 #include "relation_games.hpp"
 #include "sanitiser_sample.hpp"
 #include "search_reference.hpp"
+#include "t5d/relation_scan.hpp"
 #include "t5d/move.hpp"
 #include "t5d/movegen.hpp"
 #include "t5d/multiverse.hpp"
@@ -612,6 +613,7 @@ TEST(quiescence_the_evaluators_last_facts_are_relation_facts_under_each_scope) {
   for (const RelationScope scope : {RelationScope::AttacksAndDefences, RelationScope::AttacksAlone, RelationScope::None}) {
     fractal::EvaluatorOptions eo;
     eo.scope = scope;
+    eo.scan = false;  // the reference's own list, in its order; the relation scan's is held below
     // A large cache (the second evaluation of a state hits) and a cache of one entry (misses).
     for (const std::size_t capacity : {std::size_t{4096}, std::size_t{1}}) {
       fractal::Evaluator ev(net1(), capacity, eo);
@@ -636,6 +638,55 @@ TEST(quiescence_the_evaluators_last_facts_are_relation_facts_under_each_scope) {
               compared, facts, empty_under_none);
   CHECK(facts > 0);
   CHECK_EQ(empty_under_none, 4 * states.size());
+}
+
+TEST(quiescence_the_relation_scans_last_facts_are_the_inputs_of_relation_facts_under_each_scope) {
+  // From the scan (the default), last_facts() lists the same inputs in an order of its own, and leaves out the guards of past
+  // boards, which are no inputs. Under rules the scan does not read for it is the reference's list as it stands. Compared
+  // whole: each fact of one list is struck off the other, so a fact missing, added or given twice fails.
+  std::vector<const GameState*> states;
+  for (const Pos& p : built()) states.push_back(&p.state);
+  for (const Pos& p : positions()) states.push_back(&p.state);
+  for (const fractal_test::Played& g : fractal_test::games()) {
+    for (std::size_t t = 0; t < g.turn_starts.size(); t += 4) states.push_back(&g.turn_starts[t]);
+  }
+  std::size_t scanned = 0;
+  std::size_t facts = 0;
+  std::size_t left_to_the_reference = 0;
+  for (const RelationScope scope : {RelationScope::AttacksAndDefences, RelationScope::AttacksAlone, RelationScope::None}) {
+    fractal::EvaluatorOptions eo;
+    eo.scope = scope;
+    CHECK(eo.scan);
+    fractal::Evaluator ev(net1(), 4096, eo);
+    for (const GameState* s : states) {
+      std::vector<RelationFact> want = ref_facts(*s, scope);
+      (void)ev.evaluate(*s);
+      const std::span<const RelationFact> got = ev.last_facts();
+      if (!t5d::relation_scan_covers(s->rules())) {
+        ++left_to_the_reference;
+        CHECK(std::equal(got.begin(), got.end(), want.begin(), want.end()));
+        continue;
+      }
+      ++scanned;
+      facts += got.size();
+      std::erase_if(want, [](const RelationFact& f) { return !fractal::is_input(f); });
+      bool same = got.size() == want.size();
+      for (const RelationFact& f : got) {
+        const auto at = std::find(want.begin(), want.end(), f);
+        if (at == want.end()) {
+          same = false;
+          break;
+        }
+        want.erase(at);
+      }
+      if (!same || !want.empty()) {
+        t5d_test::record_failure(__FILE__, __LINE__, std::string("the scan's facts differ from relation_facts' inputs under scope ") + fractal::scope_name(scope));
+      }
+    }
+  }
+  std::printf("  %zu scanned evaluations' facts are relation_facts' inputs (%zu facts); %zu evaluations under other rules\n", scanned, facts, left_to_the_reference);
+  CHECK(facts > 10000);
+  CHECK(left_to_the_reference > 0);
 }
 
 // ==== 3. The quiescence scorer ============================================================================

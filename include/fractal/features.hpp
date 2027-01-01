@@ -378,6 +378,11 @@ HeadRole head_role(const t5d::GameState& s, int timeline);
 /// std::invalid_argument for a timeline the multiverse lacks.
 PastRole past_role(const t5d::GameState& s, int timeline, int half_turn);
 
+/// The same for a board an active timeline holds, `behind` half-turns before its head.
+constexpr PastRole past_role_behind(int behind) noexcept {
+  return behind >= 1 && behind <= 2 ? PastRole::Near : behind >= 3 && behind <= 4 ? PastRole::Far : PastRole::None;
+}
+
 enum class Playable : std::uint8_t { No = 0, Mandatory, Optional };
 enum class Owner : std::uint8_t { Initial = 0, Mine, Theirs };
 enum class CentreDistance : std::uint8_t { Zero = 0, One, Two, ThreePlus };
@@ -425,6 +430,21 @@ struct Placement {
 /// The placement of timeline `timeline`'s head at the turn start `s`, in `view`.
 /// Throws std::invalid_argument for a timeline the multiverse lacks.
 Placement placement(const t5d::GameState& s, int timeline, t5d::Colour view);
+
+/// A head's role and its placement in both views, White's first, from one reading of the state: equal to head_role() and
+/// placement(). Throws as they do.
+struct HeadPlace {
+  HeadRole role = HeadRole::Opponent;
+  std::array<Placement, 2> placement{};
+};
+HeadPlace head_place(const t5d::GameState& s, int timeline);
+
+/// How many placements there are, and a placement's number below that.
+inline constexpr int kPlacements = 3 * 3 * 4 * 2 * 6;
+constexpr int placement_index(const Placement& p) noexcept {
+  return (((static_cast<int>(p.playable) * 3 + static_cast<int>(p.owner)) * 4 + static_cast<int>(p.distance)) * 2 +
+          static_cast<int>(p.state)) * 6 + static_cast<int>(p.delta);
+}
 
 }  // namespace fractal
 
