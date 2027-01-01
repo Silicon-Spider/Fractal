@@ -4,7 +4,9 @@ On 31 December 2026 the owner asked for the 1,000 self-play games of 25 December
 
 **Most of this report is about the search of 31 December.** On 1 January 2027 the order that puts new timelines last went in ([G1c-turn-order.md](G1c-turn-order.md)), and this branch was brought up to it. What that changes comes first.
 
-## On the new order (1 January 2027)
+**Later the same day the travel fix went in as well** ([G1c-travel-and-checks.md](G1c-travel-and-checks.md)), and it is in this branch since. It changes one answer below, and the next section is still about the search before it. On the search with the travel fix, ten root retries are not enough and the turn finder is needed: that search leaves games 252 and 604 undecided ([MEASUREMENTS.md](../MEASUREMENTS.md) entry 31), and with ten retries 604 ends in mate and 252 does not end. At 252's end a single move is a legal turn. The finder finds it after 10 moves tried, and the detector stops under 102,400,000 nodes without it. The 1,000 games with the finder asked after the detector, and ten retries, are being played. Rulings 1, 2 and 10 are to be read again with their result.
+
+## On the new order, before the travel fix (1 January 2027)
 
 **With that order and ten root retries in place of four, all 1,000 games end in a verdict or at the cap, and the turn finder is not needed for it.** The five runs so far, from [MEASUREMENTS.md](../MEASUREMENTS.md):
 
@@ -205,22 +207,27 @@ Four existing checks were changed for the new options, and no recorded number mo
 
 ### On the merged tree, 1 January 2027
 
-Run again after the merge, on the same machine.
+Run again after the merge of the travel fix, on the same machine.
 
 | Check | What it printed |
 | --- | --- |
 | `t5d-tests` with its inventory | 29 suites as recorded |
-| `fractal-tests`, the whole suite | 605 passed, 0 failed, in 28 suites. On the scalar path too, in the three parts CI runs |
-| `check_inventory_split.py`, both lines of the workflow | 605 cases, each in exactly one part or named as left out, on both lines |
+| `fractal-tests`, the whole suite | 616 passed, 0 failed, in 29 suites. On the scalar path too, in the three parts CI runs |
+| `check_inventory_split.py`, both lines of the workflow | 616 cases, each in exactly one part or named as left out, on both lines |
 | `check_provenance.py`, `check_docs.py`, `check_search_calls.py` | 221 copied files and 0 failing; 0 problems; 24 search sources and 0 findings |
 | `copy_check.py` | exit 0, the waivers that were there before |
 | `harness.py verify`, `harness.py gate --tier commit` | exit 0 both, with the opened commits that the copy check reads since the order went in. The gate is a smoke test and gates no ruleset |
-| `check_bench.py` | 10568871550704628884, as pinned with the new order |
-| `check_selfplay.py --short` | 4888703055693764955, as pinned with the new order |
-| The slice, `fractal-selfplay --slice --no-recheck` | 16585615163827489940, as pinned with the new order: 33 verdicts, 7 at the cap, none undecided |
+| `check_bench.py` | 8050456387791927434, as pinned with the travel fix |
+| `check_selfplay.py --short` | 15247912593132882981, as pinned with the travel fix |
+| The slice, `fractal-selfplay --slice --no-recheck` | 16925465164101564386, as pinned with the travel fix: 33 verdicts, 7 at the cap, none undecided |
 | The tools' own tests | 233 run, all passed |
+| `test_turn_finder.cpp`, `test_selfplay.cpp` and `test_search_neutral.cpp` under address and undefined behaviour, widest path | all cases pass, with no report |
 
-The six inventories are recorded again by their own command. Against the base, `test_engine.cpp` goes from 24 to 25, `test_selfplay.cpp` from 29 to 47, and `test_turn_finder.cpp` comes in with 40. No case is gone. Two cases took another example, because the new order changed the games they had played: game 76 in place of 56 for a recheck that no search answers, and seeds 121 and 122 in place of 103 and 104 for a driver with killer hits. The searches recorded before the order was built are held with the order off, and their numbers did not move.
+The six inventories are recorded again by their own command. Against the base, `test_engine.cpp` goes from 24 to 25, `test_selfplay.cpp` from 29 to 47, and `test_turn_finder.cpp` comes in with 41. No case is gone. The case of a recheck that no search answers looks for its game now, since the order decides which it is, and a driver with killer hits takes seeds 121 and 122 in place of 103 and 104. The searches recorded before the order was built are held with the order off, and their numbers did not move.
+
+**What the travel fix asked of the finder.** Its first step tried a move by what it scores above leaving its own board. A jump onto another playable board plays that board too, and what it scores there was 0 until the travel fix. It is counted now, so the turns of one move are tried in the order of their sums, as the node's own generator has them. Two cases hold that, and each of two planted faults fails one of them.
+
+**A test of the base is mended here.** A case of `test_search_neutral.cpp` gave a scorer values that were gone when it read them, and CI's two address-sanitiser jobs that run the suite fail on it on `phase-1c-search`. Pull request 19 has the same mend, word for word.
 
 ### The sanitiser jobs
 
@@ -239,14 +246,14 @@ Each job is projected before a push by the rule in [G1c-driver.md](G1c-driver.md
 
 - **The first scalar-path half passed its mark, so it is divided once more** (ruling 46), in a commit of its own that was pushed alone. Its two runs passed every job. The two parts' test steps took 799 and 786 s, and 970 and 879 s. By these the third part is the dearer of the two: its base would be about 1,250 s and its projection about 1,650 s, still under the mark.
 - **The finder's cases are a suite of their own,** `tests/test_turn_finder.cpp`, and neither thread-sanitiser job runs it. Ruling 37 leaves out the single-thread search suites, since they start no thread and there is no race in them to find. The finder in a search of four threads is a case of `tests/test_engine.cpp`, which the first of those jobs runs. All 58 new cases, the finder's among them, were run once under the thread sanitiser here and passed, with no report. Ruling 9.
-- **After the merge** each step is also multiplied by the new order's growth, as [G1c-turn-order.md](G1c-turn-order.md) estimated it without a sanitiser. The one case added since costs 0.24 s beside the finder's suite's 43 s in a plain build, and is not counted. Every job is under its mark, and the second half has 48 s of room. On the base CI has run that half three times with the new order, in 1,253, 1,285 and 2,337 s.
+- **After the merge** each step is also multiplied by the new order's growth, as [G1c-turn-order.md](G1c-turn-order.md) estimated it without a sanitiser. The travel fix's growth is its report's estimate: 1.019 at most for the first half's suites, taken here for the widest path too, and 0.996 for the second's. The two cases added since cost under 1 s beside the finder's suite's 43 s in a plain build, and are not counted. Every job is under its mark, and the second half has 48 s of room. On the base CI has run that half to its end five times since the new order, in 1,253 to 2,337 s.
 
   | Job | Projection after the merge | Mark |
   | --- | ---: | ---: |
-  | Address and undefined behaviour, widest path | 601 + 1,682 x 1.090 x 1.017 = 2,466 s | 2,700 s |
-  | Scalar path, first half | 283 + 1,185 + 46 = 1,514 s; the order's 0.990 is not taken off | 2,700 s |
+  | Address and undefined behaviour, widest path | 601 + 1,682 x 1.090 x 1.017 x 1.019 = 2,501 s | 2,700 s |
+  | Scalar path, first half | 283 + (1,185 + 46) x 1.019 = 1,537 s; the order's 0.990 is not taken off | 2,700 s |
   | Scalar path, third part | about 1,650 s by its own two runs, above | 2,700 s |
-  | Scalar path, second half | 283 + 2,233 x 1.061 = 2,652 s | 2,700 s |
+  | Scalar path, second half | 283 + 2,233 x 1.061 = 2,652 s; the travel fix's 0.996 is not taken off | 2,700 s |
   | Thread, the suites that start threads | 171 + 1,129 x 1.499 = 1,864 s; the order's 0.94 is not taken off | 2,400 s |
   | Thread, the other suites | 181 + 1,765 = 1,946 s; the order's 0.994 is not taken off | 2,400 s |
 
