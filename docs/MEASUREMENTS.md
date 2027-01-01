@@ -2417,3 +2417,473 @@ NM16's first clause was counted without running the tool's own count whole. That
 | Nodes searched, all positions | 44,576,138 | 44,307,231 |
 
 **The claim is the same at every one of the 15,371 positions,** so the clause is still not met: 12 of 475 are missed, the same twelve. At all twelve the root's generator stops at its budget before it comes to the mating turn. The checksum of the tool's own count on this search was not taken.
+
+## 32. An evaluation inside a search and alone, on one machine and the same positions (2026-12-31)
+
+Entry 18 times the evaluator alone, on the desktop, at the games' own turn starts. Entry 27's figures come to 149 to 157 µs an evaluation inside a search at depth 1 and 100 to 109 at depth 2, on a laptop. The two differ in machine and in positions, so they could not say whether a search makes an evaluation dearer. The owner asked for both on one machine. This entry sets no target, gives no verdict on NN12 and compares its times with no other entry's.
+
+- **Machine:** a shared cloud machine, Intel Xeon at 2.80 GHz, 4 cores, Linux, g++ 13.3.0, Release, `-O2 -DNDEBUG`, the AVX-512 path. Quiet: load average 0.98 to 0.99, which is the run itself. One thread, pinned.
+- **Commit:** the evaluator and the search of `f688099`.
+- **Net:** test net 1. The search's own evaluator cache, 4,096 entries.
+- **The program for the table** is a scratch program outside the tree, linked against that build. It holds a copy of `src/evaluator.cpp` with one call added that records each position evaluated. It searches every 400th turn start of t0database to depth 1 under a limit of 1,500 nodes (59 roots, 10 stopped by the limit), then evaluates the recorded positions again in the same order with no search around them. Search and evaluator take turns, three passes, and each evaluation's figure is its median.
+- **Commands** of the project's own tools beside it:
+
+  ```
+  build/engine/fractal-evalcost --records build/t0db --passes 5
+  build/engine/fractal-evalshare --records build/t0db --depth 1 --nodes 1500 --stride 400 --passes 1 --net test:1
+  ```
+
+| Positions | Evaluations | Timelines, mean | Boards, mean | µs an evaluation | of it, facts | records | leaving rows | pooling and head |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Turn starts of the games, under 50 boards | 19,927 | 1.41 | 25.0 | 37.6 | 20.8 | 7.6 | 6.4 | 3.2 |
+| Turn starts, 50 to 99 boards | 3,192 | 2.83 | 63.5 | 73.7 | 41.8 | 11.0 | 15.7 | 5.3 |
+| Turn starts, 100 to 199 boards | 189 | 5.37 | 123.7 | 117.9 | 73.3 | 14.2 | 26.4 | 7.8 |
+| **Inside the search,** roots under 50 boards | 23,682 | 3.32 | 36.0 | 88.3 | 57.8 | 4.9 | 23.4 | 5.7 |
+| **The same positions alone** | 23,682 | 3.32 | 36.0 | 84.7 | 55.8 | 4.5 | 22.7 | 5.3 |
+| Inside the search, every root | 29,359 | 3.44 | 44.5 | 84.1 | 55.6 | 4.5 | 21.6 | 5.8 |
+| The same positions alone | 29,359 | 3.44 | 44.5 | 80.6 | 53.6 | 4.1 | 20.9 | 5.4 |
+
+| Timelines | Turn starts, µs | Inside the search, µs | Alone, the search's positions, µs |
+| --- | ---: | ---: | ---: |
+| 1 | 23.5 | 24.2 | 23.3 |
+| 2 | 53.4 | 49.4 | 46.8 |
+| 3 to 4 | 96.0 | 76.3 | 72.4 |
+| 5 to 8 | 167.6 | 143.6 | 138.7 |
+| 9 to 16 | 319.9 | 361.7 | 351.9 |
+
+- **A search does not make an evaluation dearer.** The same positions in the same order cost 4% less with no search around them. The phases do not add up to the whole exactly: they are timed apart.
+- **It evaluates wider positions.** From roots of the same bucket the positions a search evaluates have 3.32 timelines where the turn starts have 1.41, and the cost follows the timelines.
+- **`fractal-evalcost` gives the same figure for the turn starts:** 37.4 µs as met, under 50 boards, attacks and defences.
+- **The share:** 69.8% of the scratch program's search time, and 72.9% by `fractal-evalshare` over the 49 positions the limit did not stop. Neither is NN12's reading: the node limit and the machine are this entry's.
+- **What is repeated.** 96.2% of the board records a search asks for are in the cache, and the relation facts are read anew at every evaluation, 6.88 move-generator calls each. Facts and the rows leaving boards take are 88% of an evaluation inside the search.
+- **What it does not show.** The desktop's figures, a search without a node limit (one was begun and stopped after five minutes: a few wide positions decide its length), or any position past 199 boards at the root.
+
+## 33. The undecided ends of entry 29 have legal turns, and what the turn finder does at them (2026-12-31)
+
+Entry 29 leaves open why the root's detector stops at 18 of the 1,000 games' ends. The owner asked for those games to be checked. This entry gives what stands at the ends, what a new search for one legal turn (`include/fractal/turn_finder.hpp`, off by default) does there, and how that search was held against the detector. The finding and the design are in `docs/gates/G1c-selfplay-review.md`.
+
+- **Machine:** a shared cloud machine, Intel Xeon at 2.80 GHz, 4 cores, Linux, g++ 13.3.0, Release, `-O2 -DNDEBUG`. **Not quiet:** builds, tests and self-play games ran beside it, so the times are for scale only. The counts depend on no clock.
+- **Commit:** the finder of `72aa8d9`, unless a line says otherwise.
+- **The positions:** each game was played again with the default search to its last position, some on a scratch build that is faster and searches the same nodes, and its record was read back by the engine's own notation reader. Boards and timelines match entry 29's table at all 18.
+- **The programs** are scratch programs outside the tree, linked against that build. A turn counts only when it was replayed move by move from the turn start and passed the submission test.
+
+### At the 18 ends
+
+A single move is a legal turn at 17 of the 18. Game 46's end needs more than one.
+
+| Game | Timelines | Mandatory boards | In check | Pseudo-legal moves | Single moves that are a legal turn | Found by | ms, best of 5 |
+| ---: | ---: | ---: | --- | ---: | ---: | --- | ---: |
+| 12 | 56 | 30 | yes | 1,798 | 257 | one move | 0.2 |
+| 46 | 20 | 12 | no | 361 | 0 | clauses, a turn of 10 moves | 0.9 |
+| 52 | 83 | 24 | no | 3,648 | 667 | one move | 1.1 |
+| 130 | 72 | 3 | yes | 1,588 | 16 | one move | 1.2 |
+| 131 | 76 | 2 | yes | 3,050 | 44 | one move | 1.2 |
+| 284 | 64 | 3 | yes | 1,206 | 3 | one move | 1.1 |
+| 340 | 68 | 39 | yes | 2,723 | 202 | one move | 0.6 |
+| 384 | 87 | 35 | yes | 3,211 | 314 | one move | 0.9 |
+| 536 and 632 | 106 | 1 | no | 1,982 | 11 | one move | 0.5 |
+| 584 | 62 | 2 | yes | 902 | 1 | one move | 0.2 |
+| 600 | 71 | 9 | no | 1,468 | 58 | one move | 0.2 |
+| 771 | 43 | 15 | yes | 1,876 | 199 | one move | 0.5 |
+| 815 | 61 | 29 | yes | 4,624 | 41 | one move | 1.6 |
+| 820 | 63 | 1 | no | 3,122 | 48 | one move | 0.4 |
+| 890 | 14 | 1 | no | 984 | 33 | one move | 0.1 |
+| 920 | 51 | 5 | no | 2,151 | 50 | one move | 0.7 |
+| 972 | 34 | 22 | yes | 2,939 | 144 | one move | 0.4 |
+
+- **What it says of entry 29.** Its recheck gave the detector 102,400,000 nodes. It found a turn at 3 of the 18 and stopped at 9, and 6 games were stopped at two hours of play and recheck together. That measured the detector and not the positions. Games 536 and 632 are the same game turn for turn, so the 18 ends are 17 positions.
+- **One more end.** An earlier form of the finder, without the clause search, played game 920 on to a later turn and stopped there. That position has 66 timelines, 11 mandatory boards, 2,794 moves and no single move that is a turn. The clause search answers it with a turn of two moves in 17 ms.
+
+### At 1,483 positions from inside the searches
+
+The positions are distinct. 1,084 of them are where a search needed one turn and no single move was one, saved while 12 of these games were played on; they come from 7 of the 12. The other 399 are where the detector had been asked in games 340, 771 and 820, 380 of them in 771.
+
+A dead end is a contradiction met (a conflict) or a full turn played that failed.
+
+| Answered by | Positions |
+| --- | ---: |
+| One move | 399 |
+| Clauses, at most 2,000 dead ends (411 at most used, half within 13 conflicts) | 863 |
+| Its generator exhausted: no legal turn | 118 |
+| New timelines, one after another | 19 |
+| Nothing: the detector is asked next | 84 |
+
+The detector proves that all 84 have no legal turn. At the 19 its own turns make two to four new timelines, and the clause search tries one at most. No turn was illegal. The clause search took 0.09 s at most. In every order of the moves tried (none given, the search's two, three at random) the same step answers and the clause search gives the same turn. Which single move the first step finds depends on the order. At all 118 proofs the detector too finds no legal turn.
+
+### At game 584's next end
+
+Played again with the finder's first three steps and a q-node generator budget of 10,000, game 584 took another line from its 21st turn and stopped undecided at turn 26, two turns later than in December: 251 boards, 61 timelines, 2 mandatory boards, in check, 1,069 moves. It looks like a mate, since one of the two boards has no safe move and a scratch solver found no legal turn with one, two, three, four or six new timelines. It is not one. The fourth step finds a turn of seven new timelines and one move more, in 0.04 s, after 6 dead ends (2 conflicts and 4 turns played).
+
+### On positions reached by playing on, and on drawn ones
+
+These were asked with the fourth step as first built. It was then changed in three ways: it asks for at most 16 clause searches, no two of its attempts begin with the same move, and it asks once more after its first new timeline.
+
+| | The positions above and what was reached by playing on | Drawn at random, wide |
+| --- | ---: | ---: |
+| Turn starts | 46,886 | 14,073 |
+| One move | 37,371 | 11,591 |
+| Clauses | 2,943 | 646 |
+| Its generator: a turn | 14 | 105 |
+| Its generator: none, proven | 2,164 | 518 |
+| New timelines, one after another | 61 | 207 |
+| Nothing | 4,333 | 1,006 |
+| of them with a legal turn all the same | 3 | 98 |
+| of them never settled | 0 | 288 |
+
+- **No turn was illegal.** The proofs were not checked in this run. The detector agrees at the 424 of the drawn ones put to it since, as at the 118 of the table before.
+- **One of the 3** was put in and not reached: it was known from an earlier random game.
+- **As it stands now** it answers one of the 3, and 25 of 101 drawn positions it had missed (the 98, and three of an earlier trial set).
+- **What it still misses** are mostly turns in which a piece jumps onto a board that was already played in the same turn, which makes a timeline too (J3, J6). The detector answers the 2 that are left, in under 1,000 nodes each.
+- **What the fourth step costs.** Its slowest played-on position took 0.72 s as first built and takes 0.19 s now. A built position of 122 playable boards and 30,508 moves went from 12.4 s to 1.8 s. The worst of the positions built for it, 222 playable boards and 93,733 moves, takes 9.6 s. The time grows with the number of moves.
+
+### Against the detector on t0database
+
+| | Turn starts |
+| --- | ---: |
+| All | 30,512 |
+| The detector finds a turn | 29,883 |
+| The clause search alone finds a turn | 29,882 |
+| The detector proves there is none | 629 |
+| The two disagree | 0 |
+| The clause search's turn is illegal | 0 |
+
+The one it misses is `t0db-0070` at turn start 28. The clause search took 2.5 s over all of them and the detector 0.7 s, so on ordinary positions the detector is the faster of the two.
+
+### What it does not show
+
+How strong play is with the finder on. How the 1,000 games end with it: entry 35 has that. Timed play.
+
+## 34. The checks and trials behind the self-play review: the finder against brute force and a solver, the q-node budget, the speed changes (2026-12-31)
+
+What `docs/gates/G1c-selfplay-review.md` cites and no other entry holds. All of it was taken on 31 December 2026 on entry 33's machine, which was not quiet: read the counts, and take the times for scale only. The programs are scratch programs outside the tree.
+
+### The turn finder
+
+| Check | Made on | What was found |
+| --- | --- | --- |
+| Every turn within the clause search's reach, listed by brute force, at 249,123 drawn positions | the clause search as first built | It finds a turn at the 184,756 that have one and none at the 64,367 that do not |
+| The same after its last change (it asks the rules engine what each move leaves due) | the clause search as it stands | No difference at 5,021 positions |
+| The search with the finder on, against an exhaustive solver: drawn positions, budgets, stops, generators made to throw, heuristics on and off | the finder and the search as they stand | 9,348 searches, 17,716 turns of the finder's (1,662 by its clause search, 23 by new timelines). The solver settled 33,413 of 37,749 claims of a proven mate and 27,430 of 27,495 verdicts, none false; no illegal turn. The rest were too large for it and were not checked |
+| The search with the finder off: 3,999 random settings, each run twice | before the clause search and step 4 | The same results, node reports, polls and counters as the commit before the finder. On the final code the bench's signature and the short self-play pin hold |
+
+### A generator budget for the quiescence nodes
+
+The slice (the 40 games with g mod 25 = 0) by `fractal-selfplay` on a scratch build with the four speed changes below, one process, one run each.
+
+| Q-nodes' generator budget | Seconds | Mate or stalemate | Cap | Undecided |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000, as it stands (the slice's pinned checksum) | 1,230 | 29 | 10 | 1 |
+| 10,000 | 344 | 30 | 10 | 0 |
+
+- **Ten of the forty games change:** 50, 100, 275, 300, 600, 625, 700, 850, 900 and 925. Whether play is weaker was not measured.
+- **At 100,000** q-nodes spend 277 of the slice's 287 million generator nodes, 104 million of them at q-nodes not in check. 42 of its 859 searches spend over a million generator and detector nodes each.
+- **The evaluation** takes about 81 s of the 344 s: 239,000 nodes at 0.34 ms. That is about 7% of the 1,230 s. Scaled to the 1,000 games it is about 1% of entry 29's 207,852 s, which another machine took on a build without the speed changes.
+
+### Four speed changes to the copied engine, in a scratch copy only
+
+The set scan before the line scan when captures are listed; one list of captures for the two readers of it; a flat table for the abstract check's memory; the last branch of an order played in place. Every checksum and every count for each search compared was the same.
+
+| Game | Before, s | After, s |
+| --- | ---: | ---: |
+| 890 | 289 | 46 |
+| 300, its first four searches | 226 | 57 |
+| 46 | 24 | 8 |
+| 100 | 16 | 12 |
+
+### The second check of a verdict
+
+The naive detector on the 153 verdicts of every third game of the default seed to a cap of 60 boards, under 1,000,000 nodes. It contradicted none at any size.
+
+| Positions held, at most | Agreed | Seconds |
+| --- | ---: | ---: |
+| 5,000 (what the tool uses) | 99 | 1.5 |
+| 20,000 | 106 | 6.2 |
+| No limit (the memory ceiling stopped 9) | 120 | 92 |
+
+At six mates of games to larger caps, 62 to 183 boards, it ran out every time.
+
+### What it does not show
+
+Strength, with any of these settings. The speed changes on the desktop, or on the whole of the 1,000 games.
+
+## 35. The 1,000 games with the turn finder on and a q-node generator budget of 10,000: 2 end undecided (2026-12-31)
+
+The run that `docs/gates/G1c-selfplay-review.md` waited for: NM16's 1,000 games again, with the two options that report proposes. **NM16's clause is not met with them: 2 games end undecided, where entry 29 has 18.** Both options are off by default, so this is not the search as it stands.
+
+- **Machine:** entry 33's, not quiet: test suites and sanitiser builds ran beside most of it.
+- **The tool:** `fractal-selfplay` on a scratch build, the pull request's code with entry 34's four speed changes to the copied engine, which are in no branch. Its commit line reads `d945ec3 and the four speed changes`. That commit was rewritten before it was pushed. `d777de4` holds the same search: what differs from the run's source, besides the speed changes, is comments, the engine's author line, the new test file and what the journal does on a full disk. 37 of the quicker games, 29 of them with turns of the finder's, were played again on an unchanged build of the pull request and gave the same lines but for the seconds.
+- **Settings:** entry 29's, but for `--turn-finder before` and `--quiescence-generator-nodes 10000`.
+
+  ```
+  COST_FAST=1 fractal-selfplay --records build/t0db --no-recheck --turn-finder before --quiescence-generator-nodes 10000 --jobs 4 --journal run.journal --progress --commit ... > run.txt
+  ```
+
+  `COST_FAST=1` switches the scratch build's speed changes on.
+
+- **It was stopped and gone on with from its journal** at the machine's limit of two hours a command, with three threads and then four, and paused once while tests ran. A game that was being played at a stop was played again from its start. By `G1c-selfplay.md`'s ruling 17 the games around a stopped one are played again too, which was not done (ruling 8 of the review).
+- **`fractal-selfplay --combine`, built from the pull request, took the file:** every record was played again and agrees with its line.
+
+```
+checksum 17194063020375921549 over 1000 games (0 to 999)
+slice checksum 16940687005374611871 over 40 games (every 25th)
+second check: 304 verdicts agreed by the naive detector, 475 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 735 verdicts, 263 at the cap, 2 undecided, 0 faults: the whole run; NOT MET
+undecided: game 102 (game 102 nodes 315 | source set-up Very Small - Open); the root's detector stopped by nodes after 5 calls, its generator by nodes
+undecided: game 668 (game 668 nodes 267 | source set-up Misc - Timeline Battleground); the root's detector stopped by nodes after 5 calls, its generator by nodes
+```
+
+### The ends, beside entry 29's
+
+| Start | Games | Mate or stalemate | in entry 29 | At the cap | in entry 29 | Undecided | in entry 29 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 50 | 23 | 19 | 27 | 30 | 0 | 1 |
+| Standard - Turn Zero | 50 | 23 | 19 | 27 | 31 | 0 | 0 |
+| Standard - Two Timelines | 50 | 13 | 9 | 37 | 40 | 0 | 1 |
+| Standard - Half Reflected | 50 | 22 | 13 | 28 | 35 | 0 | 2 |
+| Standard - Defended Pawn | 50 | 26 | 23 | 24 | 25 | 0 | 2 |
+| Standard - Reversed Royalty | 50 | 38 | 31 | 12 | 19 | 0 | 0 |
+| Very Small - Open | 50 | 49 | 50 | 0 | 0 | 1 | 0 |
+| Very Small | 50 | 49 | 49 | 1 | 1 | 0 | 0 |
+| Small | 50 | 45 | 41 | 5 | 5 | 0 | 4 |
+| Focused - Just Kings | 50 | 30 | 30 | 20 | 20 | 0 | 0 |
+| Focused - Just Pawns | 50 | 47 | 48 | 3 | 2 | 0 | 0 |
+| Focused - Just Brawns | 50 | 49 | 49 | 1 | 1 | 0 | 0 |
+| Misc - Timeline Battleground | 50 | 42 | 43 | 7 | 5 | 1 | 2 |
+| Misc - Timeline Tactician | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Strategos | 50 | 50 | 49 | 0 | 0 | 0 | 1 |
+| Misc - Timeline Formations | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| t0database starts | 200 | 129 | 108 | 71 | 87 | 0 | 5 |
+| **All** | 1,000 | 735 | 681 | 263 | 301 | 2 | 18 |
+
+- **None of the 18 games of entry 29 ends undecided here.** The two that do ended otherwise there.
+- **38 fewer games reach the cap,** 16 of them t0database starts. On gen 1's four set-ups (Standard, Turn Zero, Half Reflected and Defended Pawn) it is 106 of 200, where entry 29 has 121. The whole rate is 26%, and NQ9 predicts under 20%.
+- **Which of the two options did what is not known:** they were on together.
+
+### The two undecided ends
+
+| Game | Start | Turn | Boards | Timelines | Engine turns |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 102 | Very Small - Open | 17 | 128 | 40 | 10 |
+| 668 | Misc - Timeline Battleground | 38 | 206 | 62 | 31 |
+
+At both the finder's four steps find nothing, and the detector stops again under 102,400,000 nodes. Eight forms of a wider finder, prototypes outside the tree, find no turn either. So it is open whether these positions have a legal turn that nothing here finds, or are a mate or stalemate that nothing here proves.
+
+### What else the tables show
+
+- **The turn finder answered 1,042 roots.** 1,020 of the engine's 29,348 turns (3%) were forced: the one turn found was the only one the root had.
+- **The detector** was asked at 56 of 30,085 searches' roots. In entry 29 it was 733 of 23,527.
+- **Turns that make a new timeline,** by the active timelines at the turn's start: 7% at one, 12% at two, 64% at three or four, 73% at five to eight and 76% (9,562 of 12,538) at nine or more.
+- **The second check** agreed with 304 verdicts of the games and their starts, contradicted none and ran out at 475.
+- **Seconds, for scale only:** the games' own sum to 70,612. 21 games took more than ten minutes, 20 without the pause. The longest three, 81 (5,257 s), 193 and 241, were being played at the pause and hold about 43 minutes of it each.
+
+### What it does not show
+
+Strength. The same run on an unchanged engine, on another machine or by another compiler. Whether either undecided end has a legal turn.
+
+## 36. The 1,000 games with the turn finder on top of the order that puts new timelines last: 1 ends undecided, a mate not proven in time (2027-01-01)
+
+Entry 35's run again on the merged tree, where moves that make a new timeline go last by default (entry 30). **NM16's self-play clause is still not met: 1 of 1,000 games ends undecided.** Entry 30, the same search with the finder off, has 2. The finder and the q-node budget are off by default, so this is not the search as it stands.
+
+- **Machine:** entry 33's, not quiet: four test runs shared it for most of the time.
+- **The tool:** `fractal-selfplay` at `af86edd`, the merge of the order into this branch, by g++ 13.3.0 in Release. **An unchanged build:** the scratch speed changes of entry 34 are not in it.
+- **Settings:** entry 29's and 30's, but for `--turn-finder before` and `--quiescence-generator-nodes 10000`. The starts are theirs too.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --turn-finder before --quiescence-generator-nodes 10000 --jobs 3 --journal run.journal --progress --commit af86edd --machine "..." > run.txt
+  ```
+
+- **One run, never stopped.** `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 10753031652631212002 over 1000 games (0 to 999)
+slice checksum 18430236803917837873 over 40 games (every 25th)
+second check: 334 verdicts agreed by the naive detector, 566 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 856 verdicts, 143 at the cap, 1 undecided, 0 faults: NOT MET
+undecided: game 236 (game 236 nodes 306 | source set-up Misc - Timeline Battleground); the root's detector stopped by nodes after 5 calls, its generator by nodes
+```
+
+### The ends, beside entry 30's
+
+| Start | Games | Mate or stalemate | in entry 30 | At the cap | in entry 30 | Undecided | in entry 30 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 50 | 38 | 36 | 12 | 14 | 0 | 0 |
+| Standard - Turn Zero | 50 | 36 | 36 | 14 | 14 | 0 | 0 |
+| Standard - Two Timelines | 50 | 46 | 47 | 4 | 3 | 0 | 0 |
+| Standard - Half Reflected | 50 | 37 | 39 | 13 | 11 | 0 | 0 |
+| Standard - Defended Pawn | 50 | 45 | 45 | 5 | 4 | 0 | 1 |
+| Standard - Reversed Royalty | 50 | 42 | 42 | 8 | 8 | 0 | 0 |
+| Very Small - Open | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Very Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Focused - Just Kings | 50 | 28 | 28 | 22 | 22 | 0 | 0 |
+| Focused - Just Pawns | 50 | 36 | 36 | 14 | 14 | 0 | 0 |
+| Focused - Just Brawns | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Misc - Timeline Battleground | 50 | 49 | 49 | 0 | 0 | 1 | 1 |
+| Misc - Timeline Tactician | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Strategos | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Formations | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| t0database starts | 200 | 162 | 162 | 38 | 38 | 0 | 0 |
+| **All** | 1,000 | 856 | 857 | 143 | 141 | 1 | 2 |
+
+- **Both of entry 30's undecided games end otherwise here:** 484 at the cap and 556 in mate. The finder answered no root in either, so a turn below the root or the q-node budget changed them earlier.
+- **The finder has far less to do on this order.** It answered 6 of the 42,327 searches' roots, where it answered 1,042 of 30,085 in entry 35. 3 of the engine's 41,470 turns were forced, where 1,020 of 29,348 were.
+- **134 of the 143 games at the cap stop at the cap of turns,** as 134 of 141 do in entry 30. Entry 30 puts nearly all of its own down to loops, for which a rule was given on 1 January 2027 (`docs/gates/search-changes-2026-12-31-rulings.md`, ruling 3).
+
+### The undecided end
+
+Game 236, Misc - Timeline Battleground, at turn 32: 250 boards, 30 timelines, White to move with two mandatory boards, 201 pseudo-legal moves. One of the two boards has no single move that is safe. The finder's four steps find nothing, with 6 dead ends.
+
+**It is checkmate.** The detector proves it after 49,344,097 nodes, in 60 s. The largest of the root's five calls gives it 1,600,000. So what this run leaves undecided is a mate that the root's calls are too small to prove, and no legal turn was missed at a game's end.
+
+**With nine retries in place of four the game ends in mate.** It was played again alone with `--retries 9` and the run's other settings. It is the same turn for turn up to its end, and took 199 s. The tool sets 4 where the engine's own default is 40 (`docs/gates/G1c-selfplay.md`, ruling 3).
+
+### Games 102 and 668 of entry 35
+
+The detector was given 2,000,000,000 nodes at the end of game 668, for 32 minutes, and stopped again. Both games play otherwise on the new order and end in mate.
+
+### What it does not show
+
+Strength with either option on, or what each of the two options does alone. The seconds of the games sum to 5,743, for scale only: entry 35's sum is 70,612 on the same machine, with the speed changes.
+
+## 37. The 1,000 games on the default search with ten root retries: none ends undecided (2027-01-01)
+
+The 1,000 games of entry 30 again, with one setting of the self-play tool changed: a root whose detector stops asks it again up to ten times, each time with double the nodes, and not up to four. The search is the default one, with the turn finder off. **858 games end in a verdict, 142 at the cap, none undecided and none with a fault.** That is what NM16's self-play clause asks for. The number of retries was set by a ruling (`docs/gates/G1c-selfplay.md`, ruling 3), so whether this run counts is the owner's to say (`docs/gates/G1c-selfplay-review.md`, ruling 10).
+
+- **Ten was chosen after entry 36,** when it was known which games run out of four. It is not a lucky value: no root runs out of ten, so any number from 10 to the engine's own default of 40 gives these same 1,000 games. Games 484 and 556 were also played at 40, and their records are equal.
+- **Machine and tool:** entry 36's, the same binary, from `af86edd`. Short checks ran beside it now and then.
+- **Settings:** entry 30's but for `--retries 10`.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --retries 10 --jobs 4 --journal r10.journal --progress --commit af86edd --machine "..." > r10.txt
+  ```
+
+- **One run, never stopped,** in 2,142 s on four cores. `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 57345856859168139 over 1000 games (0 to 999)
+slice checksum 16585615163827489940 over 40 games (every 25th)
+second check: 334 verdicts agreed by the naive detector, 568 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 858 verdicts, 142 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap
+```
+
+The slice's checksum is the pin's, at four retries: no game of the slice runs out of them, so raising the number moves neither self-play pin's checksum.
+
+### What the retries change
+
+| Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ten retries | 817 | 41 | 8 | 134 | 0 | 1,000 |
+| Four (entry 30) | 816 | 41 | 7 | 134 | 2 | 1,000 |
+
+**Two games change, and they are the two that were undecided.** Of 42,256 searches, 17 asked the root's detector and two of those asked it again:
+
+| Game | The call that found a turn | Its nodes at most | The game's seconds | Goes on to | With four retries, the turn finder at the same end |
+| ---: | ---: | ---: | ---: | --- | --- |
+| 484 | 11, the last that ten retries allow | 102,400,000 | 366 | the board cap, 8 turns later | a single move is a legal turn, found after 22 single moves were tried |
+| 556 | 7 | 6,400,000 | 106 | mate, 3 turns later | its clause search, after 1 dead end |
+
+- **Game 484 uses every retry.** So ten has no room to spare on these games, and another search or net may need more.
+- **The finder's column is the tool's recheck** (`--games 484` and `--games 556` at four retries). Game 484 took 35 s in that form, recheck included, and 282 s alone with ten retries: the detector's last six calls are about four minutes.
+
+### The same games on two machines
+
+With these two games played again at four retries and the other 998 kept, the tool prints **17531166604598955285**, entry 30's checksum. That run was made on Windows by g++ 16.2.0, and this one on Linux by g++ 13.3.0. So the 1,000 games are the same turn for turn on both, and the merge of the order with this branch moved none of them.
+
+### What it does not show
+
+- **NM16 is not met as a whole.** Its first clause is not: 463 of 475 mates in one are found (entry 30).
+- **The search is not finished.** The mate check and the rule for loops, both ruled on 1 January 2027, change games, so the 1,000 are played again once they are in.
+
+## 38. The 1,000 games on the search with the travel fix, the turn finder asked after the detector: none ends undecided (2027-01-01)
+
+The 1,000 games of entry 31 again, with the turn finder on: a node whose generator yields nothing asks the detector first, as it does now, and the finder only once the detector's first call has stopped (`--turn-finder after`). **856 games end in a verdict, 144 at the cap, none undecided and none with a fault.** That is what NM16's self-play clause asks for. The finder is off by default, so this is not the search as it stands, which leaves 2 undecided (entry 31). Whether it goes on is `docs/gates/G1c-selfplay-review.md`, ruling 1.
+
+- **Machine:** entry 33's, not quiet: the whole test suite and sanitiser builds ran beside the first third.
+- **The tool:** `fractal-selfplay` at `0a4fe1a`, the merge of the travel fix into this branch, by g++ 13.3.0 in Release. An unchanged build.
+- **Settings:** entry 31's, but for `--turn-finder after` and `--retries 10`. The q-nodes keep the generator budget of every other node.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --turn-finder after --retries 10 --jobs 4 --journal after.journal --progress --commit 0a4fe1a --machine "..." > after.txt
+  ```
+
+- **The ten retries do nothing here.** No root asks its detector a second time, so any number of retries gives these games. Games 252 and 604 and the slice were also played at the tool's own four: their records are equal.
+- **Stopped once, at game 367,** and gone on with from its journal with four threads in place of two. `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 6669196576172761570 over 1000 games (0 to 999)
+slice checksum 16925465164101564386 over 40 games (every 25th)
+second check: 361 verdicts agreed by the naive detector, 539 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 856 verdicts, 144 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap
+```
+
+**The slice's checksum is the pin's:** the finder changes none of its forty games.
+
+### The ends, beside entry 31's
+
+| Start | Games | Mate or stalemate | in entry 31 | At the cap | in entry 31 | Undecided | in entry 31 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Standard - Turn Zero | 50 | 36 | 36 | 14 | 14 | 0 | 0 |
+| Standard - Two Timelines | 50 | 48 | 48 | 2 | 2 | 0 | 0 |
+| Standard - Half Reflected | 50 | 39 | 39 | 11 | 11 | 0 | 0 |
+| Standard - Defended Pawn | 50 | 44 | 44 | 6 | 6 | 0 | 0 |
+| Standard - Reversed Royalty | 50 | 42 | 42 | 8 | 8 | 0 | 0 |
+| Very Small - Open | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Very Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Focused - Just Kings | 50 | 27 | 27 | 23 | 23 | 0 | 0 |
+| Focused - Just Pawns | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Focused - Just Brawns | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Misc - Timeline Battleground | 50 | 50 | 48 | 0 | 0 | 0 | 2 |
+| Misc - Timeline Tactician | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Strategos | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Formations | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| t0database starts | 200 | 159 | 159 | 41 | 41 | 0 | 0 |
+| **All** | 1,000 | 856 | 854 | 144 | 144 | 0 | 2 |
+
+801 mates, 55 stalemates, 135 at the cap of turns and 9 at the cap of boards, where entry 31 has 799, 55, 135 and 9.
+
+### The two games that entry 31 leaves undecided
+
+| Game | At its end in entry 31 | The finder there | The detector there | In this run |
+| ---: | --- | --- | --- | --- |
+| 252 | 134 boards, 35 timelines | a single move is a legal turn, after 10 moves tried | stops under 102,400,000 nodes | the same game to that position, then mate 2 turns later |
+| 604 | 166 boards, 18 timelines | its clause search finds one, after 17 dead ends | finds one under 102,400,000 nodes (entry 31) | another game from an earlier turn on, and mate |
+
+- **Entry 31 leaves open whether game 252's end has a legal turn. It has one.**
+- **Ten retries without the finder are not enough on this search.** Played so, 604 ends in mate and 252 is undecided after 11 calls and 18 minutes. So of entry 31's 1,000 games 1 would end undecided, and entry 37's finding, that ten retries are enough, does not hold since the travel fix.
+- **The finder works below the root.** 33 of the 42,571 searches asked the root's detector, and its first call answered every one. In game 252 the turn comes from a node of the search before, which the next root finds in the table.
+
+### What it does not show
+
+Strength with the finder on. The finder asked before the detector, on this search. The games once the mate check and the rule for loops are in. The seconds of the games sum to 11,445, for scale only.
+
+## 39. The 1,000 games on the search as it stands, the turn finder on by default: none ends undecided (2027-01-01)
+
+Entry 38's games again by the self-play tool's own settings, after the owner had the turn finder turned on (`docs/gates/G1c-selfplay-review.md`, ruling 1): the finder asked once a detector has stopped, and four root retries. **856 games end in a verdict, 144 at the cap, none undecided and none with a fault. So NM16's self-play clause is met by the search as it stands.** NM16 as a whole is not: its first clause finds 463 of 475 mates in one (entry 31).
+
+- **Machine:** entry 33's, not quiet: test suites and the check list ran beside the first third.
+- **The tool:** `fractal-selfplay` by g++ 13.3.0 in Release, from `f5c0339` with the change uncommitted. The change is the commit `e931bbc`: `include/fractal/search.hpp` and `src/search.cpp` have the same git blobs there as in the build that played.
+- **Settings:** the tool's defaults.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --jobs 4 --journal run.journal --progress --commit "..." --machine "..." > run.txt
+  ```
+
+- **One run, never stopped,** in 3,156 s on four cores. `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 6669196576172761570 over 1000 games (0 to 999)
+slice checksum 16925465164101564386 over 40 games (every 25th)
+second check: 361 verdicts agreed by the naive detector, 539 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 856 verdicts, 144 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap
+```
+
+**All 1,000 records are entry 38's,** which were played at ten retries, and the slice's checksum is the pin's. So entry 38's tables are this run's too.
+
+**What it does not show.** Strength with the finder on. The games once the mate check and the rule for loops are in: those change games, so the 1,000 are played again on the finished search.

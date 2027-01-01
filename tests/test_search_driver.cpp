@@ -121,6 +121,7 @@ SearchOptions driver_options(bool limit) {
   // Every heuristic of G1c's fourth piece off, as quiescence is: they are tests/test_search_heuristics.cpp's, and this suite
   // holds the driver whatever the search's defaults are (the heuristics piece's last reviews).
   o.set_heuristics(false);
+  o.turn_finder = fractal::TurnFinderUse::Off;  // and the turn finder, tests/test_turn_finder.cpp's
   o.candidate_limit = limit;
   o.eval_cache = 256;
   o.table_entries = kSmallTable;

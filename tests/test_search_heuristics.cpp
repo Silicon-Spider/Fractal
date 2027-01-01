@@ -2618,10 +2618,16 @@ SearchOptions with_history(int turns, bool limit, bool history) {
   return o;
 }
 
-// Every counter of an outcome by name and value, with the outcome as digest() takes it.
+// Every counter of an outcome by name and value, with the outcome as digest() takes it - every counter the
+// search had when the digests were recorded. The turn finder's (finder_...) came after them: it is off in
+// every search digested here, so they are held to zero and left out.
 std::uint64_t digest_all(const SearchOutcome& out, bool even) {
   std::uint64_t h = digest(out, even);
   for (const auto& [name, value] : fractal::named_counters(out.counters)) {
+    if (std::string(name).starts_with("finder_")) {
+      if (value != 0) t5d_test::record_failure(__FILE__, __LINE__, std::string(name) + " counted with the turn finder off");
+      continue;
+    }
     h = fnv(h, std::string(name));
     h = fnv(h, value);
   }
@@ -4505,6 +4511,7 @@ TEST(heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_ret
     o.deepen = false;
     o.iir = true;
     o.iir_min_depth = 2;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or each of them would have its turn
     const Run run = run_search(net1(), root, 3, o, unproven_at(std::make_shared<const std::vector<GameState>>(successors_with_a_turn(root))));
     const std::string where = "Very Small, start, the unproven fallback at IIR nodes, quiescence " + std::to_string(turns);
     fallback_runs.add(check_h_nodes(run.nodes, 1, o, where));

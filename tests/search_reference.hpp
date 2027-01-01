@@ -11,7 +11,9 @@
 // it is"): small_options starts from SearchOptions::plain(); check_nodes holds a claim at the
 // depth it is of (claim_depth) and allows a turn searched with none yielded when it was the
 // replayed hint; same() also compares the depth, the interrupted flag, where the turn came
-// from and the iteration reports, their lines included. It reads the copied engine through its public headers, the
+// from and the iteration reports, their lines included. One more with the turn finder: check_nodes
+// allows a turn searched with none yielded when it was the finder's (NodeReport::finder_turn), as it
+// allows the detector's witness. It reads the copied engine through its public headers, the
 // random-game helpers of tests/relation_games.hpp and the hand-built checkmate and stalemate
 // of tests/mate_positions.hpp; it implements no rule, and takes no position or test from any
 // other implementation or engine.
@@ -470,7 +472,7 @@ inline std::size_t check_nodes(const std::vector<NodeLog>& nodes, int net, const
     if (r.skipped && fractal::proves_loss(res)) fail("a proven loss after a skipped turn");
     if (r.end == NodeEnd::CandidateLimit && fractal::is_mated_score(r.best)) fail("the candidate limit ended a node whose best is mated");
     if (r.unproven_evaluation && (res.proven || res.bound != Bound::None)) fail("the fallback evaluation claimed something");
-    if (r.searched > 0 && r.yielded == 0 && !r.witness && r.hint != fractal::HintUse::Replayed) {
+    if (r.searched > 0 && r.yielded == 0 && !r.witness && !r.finder_turn && r.hint != fractal::HintUse::Replayed) {
       fail("turns searched that no generator yielded");
     }
     if (res.proven && r.ply >= claims_from) {

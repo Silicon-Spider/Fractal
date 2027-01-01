@@ -558,6 +558,10 @@ std::string search_line(const fractal::SearchOptions& h) {
   put("detector_nodes", std::to_string(h.detector_nodes));
   put("detector_stored", std::to_string(h.detector_stored));
   put("root_detector_retries", std::to_string(h.root_detector_retries));
+  put("turn_finder", fractal::turn_finder_use_name(h.turn_finder));
+  put("turn_finder_nodes", std::to_string(h.turn_finder_nodes));
+  put("turn_finder_conflicts", std::to_string(h.turn_finder_conflicts));
+  put("quiescence_generator_nodes", std::to_string(h.quiescence_generator_nodes));
   put("node_limit", h.node_limit ? std::to_string(*h.node_limit) : std::string("none"));
   put("table_entries", std::to_string(h.table_entries));
   put("hint_replay", on_off(h.hint_replay));

@@ -76,6 +76,12 @@
 // 23. The depth a go searches to (go_depth, pure), at its edges: no depth asked, the protocol's
 //     low end (0) and below, 1, the greatest depth less one, the greatest, one above, kMaxPly and
 //     1,000, for the greatest depths of quiescence 0, 2 and 8.
+// 24. The turn finder's use and the q-nodes' generator budget (Engine::set_turn_finder and
+//     set_quiescence_generator_nodes): each changes its own field of search_options() and no other;
+//     refused for a use there is none of, while a search runs and from a sink; reached by no name
+//     of set_option's; in force at the next go, and at their defaults again the first go's record;
+//     and with four threads over one table, stopped or not, a legal turn where there is one and the
+//     verdict where there is none.
 //
 // Every wait is bounded and every case holds a watchdog (tests/engine_helpers.hpp).
 
@@ -1191,6 +1197,7 @@ TEST(engine_no_turn_when_stopped_in_the_roots_retries) {
   s.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
     o.detector_nodes = 1;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
   };
   s.on_thread = [&self, &stop_at_start](int i) {
     if (i == 0 && stop_at_start.load()) self.load()->stop();
@@ -1330,6 +1337,7 @@ TEST(engine_root_detector_retries) {
   s.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
     o.detector_nodes = 1;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
   };
   Engine e(s);
   small(e);
@@ -1479,6 +1487,7 @@ TEST(engine_root_detector_record) {
     auto e = engine_with([](fractal::SearchOptions& o) {
       o.generator_nodes = 1;
       o.detector_nodes = 1;
+      o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
     });
     const EndRecord one = go(*e, depth_limit(1));
     c = one.root_detector.last_calls;
@@ -1507,6 +1516,7 @@ TEST(engine_root_detector_record) {
     auto e = engine_with([](fractal::SearchOptions& o) {
       o.generator_nodes = 1;
       o.detector_nodes = 1;
+      o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
       o.hint_replay = false;
       o.table_entries = 0;
     });
@@ -1572,4 +1582,183 @@ TEST(engine_root_detector_record) {
   std::printf("  a root asking once (roots_again 0); depth 2 whose second root search asks nothing while nodes below ask; two "
               "root searches asking %llu times each; the record's arithmetic; the setter refused from a sink: %d of 5\n",
               static_cast<unsigned long long>(c), held);
+}
+
+TEST(engine_turn_finder_and_quiescence_generator_nodes) {
+  const Watchdog dog("engine_turn_finder_and_quiescence_generator_nodes");
+  using fractal::TurnFinderUse;
+  // The two settings (engine.hpp, "Two settings no command reaches"): after the detector and 0 by default, changing what
+  // search_options() returns and nothing else of it, refused as the retries are, reached by no name of
+  // set_option's. Then what they do to a go. The clock never moves (the records are compared as text).
+  const auto engine_with = [](const std::function<void(fractal::SearchOptions&)>& options, const GamePosition& position) {
+    fractal::EngineSeams s;
+    s.clock_us = []() -> std::int64_t { return 0; };
+    s.search_options = options;
+    auto e = std::make_unique<Engine>(s);
+    small(*e);
+    if (auto err = e->set_position(position)) throw std::runtime_error(*err);
+    return e;
+  };
+  const auto go = [](Engine& e, const GoLimits& limits) {
+    Collector c;
+    if (run_go(e, c, limits) != 1) throw std::runtime_error("no end record");
+    return c.ends.back();
+  };
+  const auto held = [](const Engine& e, TurnFinderUse use, std::uint64_t nodes) {
+    const fractal::SearchOptions o = e.search_options();
+    const fractal::SearchOptions d;
+    CHECK(o.turn_finder == use);
+    CHECK_EQ(o.quiescence_generator_nodes, nodes);
+    CHECK_EQ(o.turn_finder_nodes, d.turn_finder_nodes);
+    CHECK_EQ(o.turn_finder_conflicts, d.turn_finder_conflicts);
+    CHECK_EQ(o.generator_nodes, d.generator_nodes);
+    CHECK_EQ(o.detector_nodes, d.detector_nodes);
+    CHECK_EQ(o.root_detector_retries, d.root_detector_retries);
+  };
+  {
+    auto e = engine_with({}, position_of("Very Small"));
+    held(*e, TurnFinderUse::AfterDetector, 0);
+    CHECK(fractal::SearchOptions{}.turn_finder == TurnFinderUse::AfterDetector);
+    CHECK(!e->set_turn_finder(TurnFinderUse::BeforeDetector));
+    held(*e, TurnFinderUse::BeforeDetector, 0);
+    CHECK(!e->set_quiescence_generator_nodes(5000));
+    held(*e, TurnFinderUse::BeforeDetector, 5000);
+    CHECK(!e->set_turn_finder(TurnFinderUse::AfterDetector));
+    held(*e, TurnFinderUse::AfterDetector, 5000);
+    // A use there is none of.
+    for (const int bad : {3, 255}) {
+      const auto err = e->set_turn_finder(static_cast<TurnFinderUse>(bad));
+      CHECK(err.has_value() && err->find("is none of its uses") != std::string::npos);
+    }
+    held(*e, TurnFinderUse::AfterDetector, 5000);
+    // No option of set_option's reaches either, under any spelling.
+    int unknown = 0;
+    for (const char* name : {"TurnFinder", "turn_finder", "Turn Finder", "TurnFinderNodes", "QuiescenceGeneratorNodes",
+                             "quiescence_generator_nodes", "Quiescence Generator Nodes"}) {
+      const auto err = e->set_option(name, "1");
+      if (err && err->find("no option named") != std::string::npos) ++unknown;
+    }
+    CHECK_EQ(unknown, 7);
+    held(*e, TurnFinderUse::AfterDetector, 5000);
+    // Refused while a search runs, and from a sink (it would wait for the thread it runs on).
+    Collector busy;
+    REQUIRE(!e->go(infinite(), busy.sink()));
+    const auto finder_busy = e->set_turn_finder(TurnFinderUse::Off);
+    const auto nodes_busy = e->set_quiescence_generator_nodes(7);
+    CHECK(finder_busy.has_value() && finder_busy->find("turn finder") != std::string::npos &&
+          finder_busy->find("refused while a search runs") != std::string::npos);
+    CHECK(nodes_busy.has_value() && nodes_busy->find("quiescence generator nodes") != std::string::npos &&
+          nodes_busy->find("refused while a search runs") != std::string::npos);
+    e->stop();
+    CHECK(!e->wait());
+    held(*e, TurnFinderUse::AfterDetector, 5000);
+    std::optional<std::string> finder_sink;
+    std::optional<std::string> nodes_sink;
+    Collector col;
+    EngineSink sink = col.sink();
+    auto end = sink.end;
+    sink.end = [&e, &finder_sink, &nodes_sink, end](const EndRecord& r) {
+      finder_sink = e->set_turn_finder(TurnFinderUse::Off);
+      nodes_sink = e->set_quiescence_generator_nodes(7);
+      end(r);
+    };
+    REQUIRE(!e->go(depth_limit(1), sink));
+    REQUIRE(col.wait_ends(1));
+    CHECK(!e->wait());
+    CHECK(finder_sink.has_value() && finder_sink->find("own search thread") != std::string::npos);
+    CHECK(nodes_sink.has_value() && nodes_sink->find("own search thread") != std::string::npos);
+    held(*e, TurnFinderUse::AfterDetector, 5000);
+  }
+  // The turn finder at a root whose generator and detector have one node each and no retry: off, no turn;
+  // after the detector, one call of it and a legal turn; before it, no call; off again, the first record.
+  {
+    auto e = engine_with(
+        [](fractal::SearchOptions& o) {
+          o.generator_nodes = 1;
+          o.detector_nodes = 1;
+        },
+        position_of("Very Small"));
+    REQUIRE(!e->set_root_detector_retries(0));
+    // As the engine starts, the root has the finder's turn.
+    const EndRecord first = go(*e, depth_limit(1));
+    CHECK_EQ(first.kind, EndKind::Turn);
+    CHECK_EQ(first.counters.finder_root_turns, std::uint64_t{1});
+    REQUIRE(!e->set_turn_finder(TurnFinderUse::Off));
+    const EndRecord off = go(*e, depth_limit(1));
+    CHECK_EQ(off.kind, EndKind::NoTurn);
+    CHECK_EQ(off.counters.finder_calls, std::uint64_t{0});
+    for (const TurnFinderUse use : {TurnFinderUse::AfterDetector, TurnFinderUse::BeforeDetector}) {
+      REQUIRE(!e->set_turn_finder(use));
+      const EndRecord on = go(*e, depth_limit(1));
+      REQUIRE_EQ(on.kind, EndKind::Turn);
+      REQUIRE(on.turn.has_value());
+      CHECK(legal_turn(e->position().turn_start, *on.turn));
+      CHECK(on.turn_from == fractal::RootTurn::Witness);
+      CHECK_EQ(on.counters.finder_root_turns, std::uint64_t{1});
+      CHECK_EQ(on.root_detector.roots, std::uint64_t{use == TurnFinderUse::AfterDetector ? 1u : 0u});
+      CHECK_EQ(on.root_detector.last_calls, std::uint64_t{use == TurnFinderUse::AfterDetector ? 1u : 0u});
+      CHECK_EQ(on.root_detector.roots_again, std::uint64_t{0});
+    }
+    REQUIRE(!e->set_turn_finder(TurnFinderUse::Off));
+    CHECK_EQ(text_of(go(*e, depth_limit(1))), text_of(off));
+  }
+  // The q-nodes' budget: at the default no generator stops; at one node some do, the root's not among them
+  // (its turn is the best it searched); back at 0, the first record.
+  {
+    auto e = engine_with({}, position_of_state(fractal_test::standard_after({{"e2", "e4"}, {"d7", "d5"}})));
+    const EndRecord whole = go(*e, depth_limit(1));
+    CHECK_EQ(whole.counters.generators_stopped, std::uint64_t{0});
+    REQUIRE(!e->set_quiescence_generator_nodes(1));
+    const EndRecord bounded = go(*e, depth_limit(1));
+    CHECK(bounded.counters.generators_stopped > 0);
+    CHECK(bounded.turn_from == fractal::RootTurn::Best);
+    REQUIRE(!e->set_quiescence_generator_nodes(0));
+    const EndRecord back = go(*e, depth_limit(1));
+    CHECK_EQ(text_of(back), text_of(whole));
+    CHECK(back.counters == whole.counters);
+    std::printf("  the turn finder and the q-nodes' budget: set, refused (2 values, 7 option names, while searching, from a sink), and in "
+                "force: NoTurn off, a turn after 1 and 0 detector calls; %llu generators stopped at 1 node, none at 0\n",
+                static_cast<unsigned long long>(bounded.counters.generators_stopped));
+  }
+  // Four threads over one table, every generator and detector at one node: each thread's root, and each of
+  // its nodes that needs a turn, has the finder's alone. The main thread's first root is always searched, so
+  // whatever stops the go, and whenever, the finder's answer at it stands: a legal turn, or the proof of none.
+  {
+    auto e = engine_with(
+        [](fractal::SearchOptions& o) {
+          o.generator_nodes = 1;
+          o.detector_nodes = 1;
+        },
+        position_of("Very Small"));
+    REQUIRE(!e->set_option("Threads", "4"));
+    struct Case {
+      GamePosition position;
+      EndKind kind;
+    };
+    const Case cases[] = {{position_of("Very Small"), EndKind::Turn},
+                          {position_of_state(fractal_engine_test::mate_in_one()), EndKind::Turn},
+                          {position_of_state(fractal_test::hand_built_checkmate()), EndKind::Mated},
+                          {position_of_state(fractal_test::hand_built_stalemate()), EndKind::Stalemated}};
+    int ends = 0;
+    for (const TurnFinderUse use : {TurnFinderUse::AfterDetector, TurnFinderUse::BeforeDetector}) {
+      REQUIRE(!e->set_turn_finder(use));
+      for (const Case& k : cases) {
+        REQUIRE(!e->set_position(k.position));
+        const std::pair<GoLimits, bool> gos[] = {
+            {depth_limit(4), false}, {nodes_limit(40), false}, {depth_limit(4), true}, {infinite(), true}};
+        for (const auto& [limits, stop_now] : gos) {
+          Collector c;
+          REQUIRE_EQ(run_go(*e, c, limits, stop_now), std::size_t{1});
+          const EndRecord& r = c.ends.back();
+          CHECK_EQ(r.kind, k.kind);
+          CHECK_EQ(r.helper_failures, 0);
+          CHECK_EQ(r.counters.witnesses_rejected, std::uint64_t{0});
+          CHECK_EQ(r.turn.has_value(), k.kind == EndKind::Turn);
+          if (r.turn) CHECK(legal_turn(k.position.turn_start, *r.turn));
+          ++ends;
+        }
+      }
+    }
+    std::printf("  the turn finder with 4 threads: %d gos ended with a legal turn or the verdict\n", ends);
+  }
 }

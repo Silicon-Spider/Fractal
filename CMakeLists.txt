@@ -301,7 +301,9 @@ add_library(fractal_core STATIC
   src/relations.cpp
   src/search.cpp
   src/timeman.cpp
-  src/tt.cpp)
+  src/tt.cpp
+  src/turn_clauses.cpp
+  src/turn_finder.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The engine object (src/engine.cpp) runs its searches on threads of their own (Lazy SMP, NA8).
 find_package(Threads REQUIRED)
@@ -338,6 +340,8 @@ target_link_libraries(fractal PRIVATE fractal_core t5d_core)
 # 5.3, 6.1 steps 3, 4, 6 and 8; NT4, NA3, NA4): their options and tag, the typing of a result of
 # less depth than needed, every switch off as the quiescence piece's search node for node, and
 # every node's claims and stores to the same reference at the depth each is of (NM15 again).
+# test_turn_finder holds the turn finder, its clause search and the q-nodes' own generator budget
+# (docs/gates/G1c-selfplay-review.md) to the rules engine, the detector and every legal turn listed.
 # test_search_order holds the order of moves that make a timeline (spec 5.3, 5.5; NT3, NT6): every
 # option's score and every node's turns to the rule stated again in the test, and NM15 again.
 # test_search_neutral holds the score of the boards that no piece moves from (spec 5.3, NT3): every option's
@@ -387,6 +391,7 @@ add_executable(fractal-tests
   tests/test_threads.cpp
   tests/test_timeman.cpp
   tests/test_tt.cpp
+  tests/test_turn_finder.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)

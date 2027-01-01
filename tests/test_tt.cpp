@@ -798,7 +798,7 @@ TEST(tt_a_table_is_shared_only_by_searches_of_one_net_and_one_set_of_value_shapi
   std::vector<TableTag> others;
   others.push_back(tag_of(net1));
   // Every field of the tag but the net, each in turn (the net is the first of `others`).
-  for (int f = 0; f < 11; ++f) {
+  for (int f = 0; f < 15; ++f) {
     TableTag o = a;
     switch (f) {
       case 0: o.candidate_limit = false; break;
@@ -811,12 +811,16 @@ TEST(tt_a_table_is_shared_only_by_searches_of_one_net_and_one_set_of_value_shapi
       case 7: o.quiescence_turns += 1; break;
       case 8: o.quiescence_captures += 1; break;
       case 9: o.quiescence_evasions += 1; break;
+      case 10: o.turn_finder = 1; break;
+      case 11: o.turn_finder_nodes += 1; break;
+      case 12: o.quiescence_generator_nodes += 1; break;
+      case 13: o.turn_finder_conflicts += 1; break;
       default: o.exchange_test = !o.exchange_test; break;
     }
     CHECK(!(o == a));
     others.push_back(o);
   }
-  CHECK_EQ(others.size(), std::size_t{12});
+  CHECK_EQ(others.size(), std::size_t{16});
   for (const TableTag& o : others) CHECK_THROWS_AS(t.bind(o), std::invalid_argument);
   CHECK(t.tag() == std::optional<TableTag>(a));
   t.store(3, entry(1, Bound::Lower, false, 1));

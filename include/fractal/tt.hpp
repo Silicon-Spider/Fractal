@@ -79,8 +79,9 @@
 //
 // WHO MAY SHARE A TABLE (6, NA2). A proven claim that is not a mate depends on the net and on
 // the options that shape the full-width tree, its evaluation and its horizon: the net, the
-// candidate limit, the generator's and the detector's budgets, the relation scope,
-// quiescence's turns, capture cap, evasion cap and exchange test, and every switch and number of
+// candidate limit, the generator's and the detector's budgets, the turn finder's use and its two
+// limits, the relation scope, quiescence's turns, capture cap, evasion cap, exchange test and own
+// generator budget, and every switch and number of
 // the heuristics (TableTag lists them, the heuristics' in TableTag::HeuristicsTag; the node
 // limit, the windows and the cache shape no value and are not in it). A table carries a TAG: the
 // first search given the table binds it, and a table bound to another tag refuses the bind
@@ -199,9 +200,11 @@ enum class StoreResult : std::uint8_t {
 /// The identity of the searches that may share a table (header comment, "Who may share a
 /// table"): the net's, and the options that change a value - the candidate limit, the four
 /// budgets of the generator and the detector, how often the root asks its detector again (it
-/// changes what a root stores), the evaluator's relation scope, and the four options of
-/// quiescence (the turns, the capture cap and the exchange test define the horizon's value;
-/// the evasion cap decides where a q-node skips, as the candidate limit does), and every switch
+/// changes what a root stores), whether and when the turn finder is asked and its two limits (they
+/// decide what a node whose generator yielded nothing stores), the evaluator's relation scope, and
+/// the five options of quiescence (the turns, the capture cap and the exchange test define the
+/// horizon's value; the evasion cap decides where a q-node skips, as the candidate limit does, and
+/// so does its generators' own budget), and every switch
 /// and number of the heuristics (HeuristicsTag: they decide where a node skips, reduces, cuts
 /// without searching or orders its turns, and so which claims it stores), the order's four switches
 /// (search.hpp, BRANCHES LAST and NEUTRAL BOARDS) among them. The search fills it from its own net and options.
@@ -253,6 +256,10 @@ struct TableTag {
   std::uint64_t detector_nodes = 0;
   std::uint64_t detector_stored = 0;
   std::uint8_t root_detector_retries = 0;
+  std::uint8_t turn_finder = 0;  // TurnFinderUse, as its integer
+  std::uint64_t turn_finder_conflicts = 0;
+  std::uint64_t turn_finder_nodes = 0;
+  std::uint64_t quiescence_generator_nodes = 0;
   std::uint8_t relation_scope = 0;  // RelationScope, as its integer
   std::int32_t quiescence_turns = 0;
   std::int32_t quiescence_captures = 0;
