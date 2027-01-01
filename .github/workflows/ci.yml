@@ -107,9 +107,10 @@ jobs:
         # a timeline were put last in the order (docs/gates/G1c-turn-order.md), and when the root's
         # mate check went on (docs/gates/G1c-mate-check.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 6994372316480493989
-      # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
-      # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
-      # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
+      - name: NM16's mates in one at depth one, every 150th start position
+        # A sample of 103 positions, fixed before any result (docs/gates/G1c-mates.md, ruling 6). It went
+        # in when it first passed (docs/gates/G1c-mate-check.md); the full set is run by hand.
+        run: build/engine/fractal-searchcheck --mates start --records build/t0db --stride 150 --expect 9202268563021181403
       - name: The search check's --expect, held by its unit test against the built tool
         run: $PY -m unittest tools/tests/test_searchcheck_expect.py
       - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
@@ -242,9 +243,10 @@ jobs:
         # a timeline were put last in the order (docs/gates/G1c-turn-order.md), and when the root's
         # mate check went on (docs/gates/G1c-mate-check.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 6994372316480493989
-      # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
-      # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
-      # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
+      - name: NM16's mates in one at depth one, every 150th start position
+        # A sample of 103 positions, fixed before any result (docs/gates/G1c-mates.md, ruling 6). It went
+        # in when it first passed (docs/gates/G1c-mate-check.md); the full set is run by hand.
+        run: build/engine/fractal-searchcheck --mates start --records build/t0db --stride 150 --expect 9202268563021181403
       - name: The search check's --expect, held by its unit test against the built tool
         run: $PY -m unittest tools/tests/test_searchcheck_expect.py
       - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
@@ -354,9 +356,10 @@ jobs:
         # a timeline were put last in the order (docs/gates/G1c-turn-order.md), and when the root's
         # mate check went on (docs/gates/G1c-mate-check.md).
         run: build/engine/fractal-searchcheck --records build/t0db --depth 2 --nodes 1000 --stride 50 --net test:1 --expect 6994372316480493989
-      # Owed here: NM16's mates in one, `fractal-searchcheck --mates start --records build/t0db --stride 150`
-      # with its --expect, a sample of 103 positions that goes in when it passes; until then it and
-      # the full set are run by hand (docs/gates/G1c-mates.md, ruling 6).
+      - name: NM16's mates in one at depth one, every 150th start position
+        # A sample of 103 positions, fixed before any result (docs/gates/G1c-mates.md, ruling 6). It went
+        # in when it first passed (docs/gates/G1c-mate-check.md); the full set is run by hand.
+        run: build/engine/fractal-searchcheck --mates start --records build/t0db --stride 150 --expect 9202268563021181403
       - name: The search check's --expect, held by its unit test against the built tool
         run: $PY -m unittest tools/tests/test_searchcheck_expect.py
       - name: 5DUCI's text held to the rules engine, every t0database game written as `position` and read back (733 games)
