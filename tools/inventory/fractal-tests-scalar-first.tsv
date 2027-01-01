@@ -25,5 +25,5 @@ test_symmetry.cpp	14	0
 test_threads.cpp	0	16
 test_timeman.cpp	9	0
 test_tt.cpp	15	0
-test_turn_finder.cpp	0	40
+test_turn_finder.cpp	0	41
 test_turn_state.cpp	2	0
