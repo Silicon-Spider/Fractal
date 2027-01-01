@@ -43,8 +43,10 @@ std::vector<std::size_t> trial_order(const t5d::MoveList& moves, const t5d::Turn
   if (order == nullptr) return at;
   std::vector<double> gain(moves.size());
   for (std::size_t i = 0; i < moves.size(); ++i) {
-    const int board = moves[i].from_timeline;
-    gain[i] = order->move(moves[i], board) - order->leave(board);
+    const Move& m = moves[i];
+    gain[i] = order->move(m, m.from_timeline) - order->leave(m.from_timeline);
+    // A jump onto another playable board plays that board as well (J4), and is an option of both.
+    if (!m.branching() && m.to_timeline != m.from_timeline) gain[i] += order->move(m, m.to_timeline) - order->leave(m.to_timeline);
   }
   std::stable_sort(at.begin(), at.end(), [&gain](std::size_t a, std::size_t b) { return gain[a] > gain[b]; });
   return at;

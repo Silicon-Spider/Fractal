@@ -3289,9 +3289,10 @@ TEST(selfplay_recheck_of_a_position) {
            std::to_string(told.tried) + " single moves): " + fractal::write_turn(*one.turn));
     CHECK(r.text.find(counts(told)) != std::string::npos);
   }
-  // 16. Neither answers: game 76 played on the finder's turns alone (every other search of one node) to where it finds
-  // none. The finder's generator spends its own budget to the last node, the position's moves on top of it, and the text
-  // names the four steps, since the generator's was not the last of them.
+  // 16. Neither answers: a game played on the finder's turns alone (every other search of one node) to where it finds
+  // none. Which games end so moves with the search's order, so the first that does is looked for. The finder's generator
+  // stops past its own budget and within the position's moves on top of it, and the text names the four steps, since the
+  // generator's was not the last of them.
   {
     sp::Settings st = no_retries();
     st.turn_finder = fractal::TurnFinderUse::BeforeDetector;
@@ -3303,15 +3304,25 @@ TEST(selfplay_recheck_of_a_position) {
       o.history = false;
       o.killers = false;
     };
-    const sp::GameSummary g = played(76, st, starved);
-    REQUIRE(g.end == sp::EndKind::Undecided && g.engine_turns > 0);
-    const t5d::GameState last = sp::replay_record(g, setups()).last;
+    std::optional<t5d::GameState> end;
+    fractal::FoundTurn f;
+    for (std::uint64_t game = 16; game < 800 && !end; game += 4) {
+      const sp::GameSummary g = played(game, st, starved);
+      if (g.end != sp::EndKind::Undecided || g.engine_turns == 0) continue;
+      const t5d::GameState at = sp::replay_record(g, setups()).last;
+      f = found_here(at);
+      if (!f.turn && !f.none && f.conflicts + f.played > 0 && f.asked > 0) {
+        std::printf("  the recheck where neither answers: the end of game %llu\n", static_cast<unsigned long long>(game));
+        end.emplace(at);
+      }
+    }
+    REQUIRE(end.has_value());
+    const t5d::GameState& last = *end;
     const std::uint64_t moves = t5d::count_moves(last, scratch);
-    const fractal::FoundTurn f = found_here(last);
-    REQUIRE(!f.turn && !f.none && f.conflicts + f.played > 0 && f.asked > 0);
+    CHECK(f.nodes > sp::kRecheckFinderNodes && f.nodes <= sp::kRecheckFinderNodes + moves);
     is(sp::recheck_position(last, 1), sp::RecheckAnswer::Stopped,
        "stopped too, by its budget of nodes: the detector (1 nodes); the turn finder (its four steps, " +
-           std::to_string(sp::kRecheckFinderNodes + moves) + " nodes and " + std::to_string(f.conflicts + f.played) +
+           std::to_string(f.nodes) + " nodes and " + std::to_string(f.conflicts + f.played) +
            " dead ends after " + std::to_string(moves) + " single moves) found none");
   }
   CHECK_EQ(held, 16);
@@ -3972,6 +3983,8 @@ TEST(selfplay_search_settings) {
       {"exchange_test", [](O& o) { o.exchange_test = false; }},
       {"branches_last_root", [](O& o) { o.branches_last_root = false; }},
       {"branches_last_below", [](O& o) { o.branches_last_below = false; }},
+      {"neutral_landing", [](O& o) { o.neutral_landing = false; }},
+      {"neutral_optional", [](O& o) { o.neutral_optional = false; }},
       {"history", [](O& o) { o.history = false; }},
       {"killers", [](O& o) { o.killers = false; }},
       {"reverse_futility", [](O& o) { o.reverse_futility = false; }},

@@ -15,7 +15,8 @@ test_protocol.cpp	38	0
 test_relations.cpp	18	0
 test_search_base.cpp	27	0
 test_search_driver.cpp	37	0
-test_search_heuristics.cpp	40	0
+test_search_heuristics.cpp	41	0
+test_search_neutral.cpp	9	0
 test_search_order.cpp	9	0
 test_search_quiescence.cpp	33	0
 test_selfplay.cpp	47	0

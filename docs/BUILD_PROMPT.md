@@ -75,9 +75,9 @@ Three parts, each with its own branch, gate report and pull request. §14.2 is t
 
 1. The batch featuriser through the C API [NL1]. The PyTorch trainer with an exact integer reference [NL2], factorised features [NL3], quantisation-aware training [NL7], auxiliary targets [NL8] and the file mirror [NL9]. It must train on a desktop CPU [NL4]; record its positions per second.
 2. The opening generator and t0database starts [ND4]. Self-play with the bootstrap net on the node clock, with the game cap [ND13] and depth caps [ND10], recording every searched position with its flags [ND1, ND7]. Measure the datagen rate first and set the node budgets from it. Stay on the desktop unless the rate needs the Actions shards of §11 [ND12].
-3. The data report of §9.2: results, lengths, the cap rate [NQ9], positions per stack and per variant.
+3. The data report of §9.2: results, lengths, the cap rate [NQ9], positions per stack and per variant, before and after the quiet filter.
 4. Labels and loss as §9.3 defines them [ND5], uniform weights [ND11], the quiet filter at load [ND6], a shuffled window [ND14].
-5. Parity [NM3], the learning curve, the family check [NM12], the first four screens of §15.1, and the offline gate [NM9]. Apply what the family check and the screens show, and say so in the G2 report.
+5. Parity [NM3], the learning curve, the family check [NM12], the first five screens of §15.1, with NX5 before the others on the first quarter of the games, and the offline gate [NM9]. Apply what the family check and the screens show, and say so in the G2 report.
 
 ### Phase 3: Integrate (§6, §12), ending at G3
 

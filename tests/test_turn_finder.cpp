@@ -25,7 +25,8 @@
 //     in check whose generator and detector stop - who is asked, in which order and how often,
 //     and what one turn may claim; a finder that answers nothing; its proof of no turn; a step of it
 //     that throws; the whole driver with it; its moves tried in the order of the search's killers
-//     and history; and moves that make a timeline tried last where the search's order has them last.
+//     and history; and moves that make a timeline tried last where the search's order has them last,
+//     and the boards that no piece moves from scored as that order scores them.
 //  3. A generator budget for the q-nodes (SearchOptions::quiescence_generator_nodes): 0 is
 //     generator_nodes, node for node; a value of its own bounds the q-nodes' generators and no
 //     other.
@@ -125,22 +126,24 @@ using fractal::TurnFinderUse;
 // find_turn's last argument that leaves out the two steps that ask the clause search, 2 and 4: steps 1 and 3 alone.
 constexpr std::uint64_t kNoClauses = 0;
 
-// A scorer given as two functions: what leaving a board scores, and what a move scores.
+// A scorer given as two functions: what leaving a board scores, and what a move scores on the board it leaves. The
+// board a jump lands on scores what leaving it would.
 class GivenScorer final : public TurnScorer {
  public:
   GivenScorer(std::function<double(int)> leave, std::function<double(const Move&)> move)
       : leave_(std::move(leave)), move_(std::move(move)) {}
   double leave(int timeline) const override { return leave_(timeline); }
-  double move(const Move& m, int) const override { return move_(m); }
+  double move(const Move& m, int timeline) const override { return timeline == m.from_timeline ? move_(m) : leave_(timeline); }
 
  private:
   std::function<double(int)> leave_;
   std::function<double(const Move&)> move_;
 };
 
-// Step 1 as turn_finder.hpp words it, apart from its code: of the moves not yet tried, the one that scores
-// most above leaving its board (the first in generate_moves' order among equals; that order alone with no
-// scorer) is played, until one leaves no mandatory board and passes the submission test.
+// Step 1 as turn_finder.hpp words it, apart from its code: of the moves not yet tried, the one whose turn has the
+// highest sum (a turn's sum is what each playable board's option scores: the move on the boards it plays, leaving on
+// the rest; the first in generate_moves' order among equals; that order alone with no scorer) is played, until one
+// leaves no mandatory board and passes the submission test.
 struct OneMove {
   std::optional<Move> turn;
   std::uint64_t tried = 0;
@@ -151,13 +154,21 @@ OneMove one_move_by_hand(const GameState& s, const TurnScorer* order) {
   MoveList moves;
   generate_moves(s, moves);
   std::vector<bool> done(moves.size(), false);
+  const auto sum = [&](const Move& m) {
+    double of_all = 0;
+    for (const int board : s.playable_timelines()) {
+      const bool plays = board == m.from_timeline || (!m.branching() && board == m.to_timeline);
+      of_all += plays ? order->move(m, board) : order->leave(board);
+    }
+    return of_all;
+  };
   OneMove out;
   while (out.tried < moves.size()) {
     std::optional<std::size_t> pick;
     double most = 0;
     for (std::size_t i = 0; i < moves.size(); ++i) {
       if (done[i]) continue;
-      const double gain = order == nullptr ? 0 : order->move(moves[i], moves[i].from_timeline) - order->leave(moves[i].from_timeline);
+      const double gain = order == nullptr ? 0 : sum(moves[i]);
       if (!pick || gain > most) {
         pick = i;
         most = gain;
@@ -983,11 +994,23 @@ struct OrderWatch {
   std::map<int, Want> at;  // by ply
 };
 OrderWatch* g_order_watch = nullptr;
+// The order a node's scores have under `o` while no quiet move has a history and none is a killer's: one rank for
+// every quiet move, and the boards that score the neutral score (search.hpp, NEUTRAL BOARDS).
+std::optional<fractal::QuietOrder> bare_order(const SearchOptions& o) {
+  const fractal::NeutralBoards neutral{o.neutral_landing, o.neutral_optional};
+  const bool ranked = o.history || o.killers;
+  if (!ranked && neutral == fractal::NeutralBoards{}) return std::nullopt;
+  fractal::QuietOrder q;
+  q.neutral = neutral;
+  if (!ranked) return q;
+  q.history_max = o.history_max;
+  q.levels = fractal::quiet_levels(true, o.history_max);
+  return q;
+}
 MateResult order_watching_detector(const GameState& s, Detector d, const SearchBudget& b) {
   OrderWatch& w = *g_order_watch;
-  fractal::QuietOrder q;
-  q.history_max = w.search->options().history_max;
-  q.levels = fractal::quiet_levels(true, q.history_max);
+  const std::optional<fractal::QuietOrder> bare = bare_order(w.search->options());
+  fractal::QuietOrder q = *bare;
   if (w.search->options().history) q.history = &w.search->history();
   q.killers = &w.search->killers(w.open);
   MoveList scratch;
@@ -996,7 +1019,7 @@ MateResult order_watching_detector(const GameState& s, Detector d, const SearchB
     return find_turn(s, &scorer, SearchBudget::nodes(1), scratch).turn;
   };
   const std::optional<std::vector<Move>> want = answer(q);
-  w.at.insert_or_assign(w.open, OrderWatch::Want{s, want, want != answer(std::nullopt)});
+  w.at.insert_or_assign(w.open, OrderWatch::Want{s, want, want != answer(bare)});
   return detect_mate(s, d, b);
 }
 
@@ -1099,7 +1122,7 @@ void check_finder_nodes(const Run& run, int net, const SearchOptions& o, const s
       fail("a proof of no turn that is no exact verdict");
     }
     // The finder asked again, its moves tried in the order of the node's own scores.
-    const fractal::OptionScorer scorer(n.state, ov, r.ply == 0 ? fractal::ScoreRole::Root : fractal::ScoreRole::Below, {}, std::nullopt,
+    const fractal::OptionScorer scorer(n.state, ov, r.ply == 0 ? fractal::ScoreRole::Root : fractal::ScoreRole::Below, {}, bare_order(o),
                                        r.ply == 0 ? o.branches_last_root : o.branches_last_below);
     const FoundTurn own =
         find_turn(n.state, &scorer, SearchBudget::nodes(o.turn_finder_nodes + count_moves(n.state)), scratch, o.turn_finder_conflicts);
@@ -1261,8 +1284,9 @@ StarvedPin starved_pin(int kind, const std::function<void(SearchOptions&)>& chan
     for (int net = 0; net < 2; ++net) {
       SearchOptions o = starved_kind(kind);
       // The search those numbers were recorded from had no order of moves that make a timeline (search.hpp, BRANCHES
-      // LAST): with it off they stand. With it on, the bench's signature and the self-play pins hold the finder off.
+      // LAST) and no neutral boards: with both off they stand. With it on, the bench's signature and the self-play pins hold the finder off.
       o.branches_last_root = o.branches_last_below = false;
+      o.neutral_landing = o.neutral_optional = false;
       if (change) change(o);
       const SearchOutcome out = run_search(net_of(net), s, 3, o).out;
       feed_outcome(h, out, s.multiverse().even());
@@ -1923,7 +1947,7 @@ TEST(search_finder_tries_moves_that_make_a_timeline_last_where_the_order_does) {
   const fractal::OrderingValues ov = fractal::ordering_values(net1());
   MoveList scratch;
   const auto by_scores = [&](const GameState& s, fractal::ScoreRole role, bool last) {
-    const fractal::OptionScorer scorer(s, ov, role, {}, std::nullopt, last);
+    const fractal::OptionScorer scorer(s, ov, role, {}, bare_order(starved_kind(1)), last);
     return find_turn(s, &scorer, SearchBudget::nodes(1), scratch, kNoClauses);
   };
   std::size_t roots = 0;
@@ -1963,6 +1987,49 @@ TEST(search_finder_tries_moves_that_make_a_timeline_last_where_the_order_does) {
   CHECK(below >= 20);
   std::printf("  finder: the order of moves that make a timeline decides its turn at %zu roots and %zu nodes below, by the switch of each\n",
               roots, below);
+}
+
+TEST(search_finder_scores_the_boards_no_piece_moves_from_as_the_order_does) {
+  // Step 1 tries a move by the sum of its turn, and a board that no piece moves from may score the neutral score (search.hpp,
+  // NEUTRAL BOARDS). White must move on 0, at half-turn 2, and may move on +1, at half-turn 4. The bishop b2 of +1 can
+  // take the queen b2 of 0 (a timeline and a turn away), which plays both boards; the rook d1 of 0 can take the pawn d7,
+  // which leaves +1. Either is a whole turn. By the victims alone, on the bootstrap net, whose queen is worth more than
+  // its pawn, the bishop is tried first. With history and killers on the neutral score is more than any difference
+  // between two victims. So the rook is tried first where the optional board left scores it and the board landed on does
+  // not, and the bishop where both do, as by default. The root of a search of depth 1, with no history and no killer
+  // yet, searches the turn of its settings.
+  Multiverse mv(BoardSize{}, false);
+  mv.add_timeline(NewTimeline{0,
+                              2,
+                              {board_of({{"g4", pc(PieceKind::King, W)},
+                                         {"d1", pc(PieceKind::Rook, W)},
+                                         {"b2", pc(PieceKind::Queen, B)},
+                                         {"d7", pc(PieceKind::Pawn, B)}})},
+                              std::nullopt,
+                              0,
+                              std::nullopt});
+  mv.add_timeline(NewTimeline{1, 3, {board_of({{"g3", pc(PieceKind::Pawn, W)}}), board_of({{"b2", pc(PieceKind::Bishop, W)}})}, W, 1, std::nullopt});
+  mv.set_to_move(W);
+  const GameState s(std::move(mv));
+  REQUIRE(s.mandatory(0) && !s.mandatory(1) && s.playable_by_mover(1));
+  const fractal::OrderingValues ov = fractal::ordering_values(net_of(0));
+  MoveList scratch;
+  for (const int setting : {0, 1, 2, 3}) {
+    SearchOptions o = starved_kind(1);
+    o.turn_finder = TurnFinderUse::BeforeDetector;
+    o.history = o.killers = true;
+    o.neutral_landing = (setting & 1) != 0;
+    o.neutral_optional = (setting & 2) != 0;
+    const fractal::OptionScorer scorer(s, ov, fractal::ScoreRole::Root, {}, bare_order(o), o.branches_last_root);
+    const FoundTurn want = find_turn(s, &scorer, SearchBudget::nodes(1), scratch, kNoClauses);
+    REQUIRE(want.turn.has_value() && want.step == FinderStep::OneMove);
+    CHECK_EQ(want.turn->front().from_timeline, setting == 2 ? 0 : 1);
+    CHECK(want.turn->front().capture());
+    const Run run = run_search(net_of(0), s, 1, o);
+    const auto root = std::find_if(run.nodes.begin(), run.nodes.end(), [](const NodeLog& n) { return n.rep.ply == 0; });
+    REQUIRE(root != run.nodes.end() && root->rep.finder_turn && !root->rep.turns.empty());
+    CHECK(*want.turn == root->rep.turns.front());
+  }
 }
 
 // ==== 3. A generator budget for the q-nodes (SearchOptions::quiescence_generator_nodes) ================

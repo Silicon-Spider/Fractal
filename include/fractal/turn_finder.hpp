@@ -29,8 +29,10 @@
 //   1. ONE MOVE. Every pseudo-legal move is tried as a whole turn: applied, kept only when no
 //      mandatory board is left (GameState::obligations_met), then put to the submission test
 //      (GameState::submission_status under the engine's check ruling, T5 and C4). The moves are
-//      tried in descending order of what `order` scores the move above leaving its board, equals
-//      in t5d::generate_moves' order; without an `order`, in that order alone.
+//      tried in descending order of what `order` scores the move above leaving its board - a jump
+//      onto another playable board plays both, so what it scores above leaving each of the two -
+//      equals in t5d::generate_moves' order; without an `order`, in that order alone. So the turns
+//      of one move are tried in the order of their sums, as a generator under `order` has them.
 //   2. CLAUSES (turn_clauses.hpp). What each board does is chosen, and every royal capture a failed
 //      choice leaves is written down as a clause that no later choice repeats. It finds turns of
 //      several moves that hold each other up, with at most one new timeline among them and no jump onto
