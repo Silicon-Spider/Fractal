@@ -2663,3 +2663,53 @@ The detector was given 2,000,000,000 nodes at the end of game 668, for 32 minute
 ### What it does not show
 
 Strength with either option on, or what each of the two options does alone. The seconds of the games sum to 5,743, for scale only: entry 34's sum is 70,612 on the same machine, with the speed changes.
+
+## 36. The 1,000 games on the default search with ten root retries: none ends undecided (2027-01-01)
+
+The 1,000 games of entry 30 again, with one setting of the self-play tool changed: a root whose detector stops asks it again up to ten times, each time with double the nodes, and not up to four. The search is the default one, with the turn finder off. **858 games end in a verdict, 142 at the cap, none undecided and none with a fault.** That is what NM16's self-play clause asks for. The number of retries was set by a ruling (`docs/gates/G1c-selfplay.md`, ruling 3), so whether this run counts is the owner's to say (`docs/gates/G1c-selfplay-review.md`, ruling 10).
+
+- **Ten was chosen after entry 35,** when it was known which games run out of four. It is not a lucky value: no root runs out of ten, so any number from 10 to the engine's own default of 40 gives these same 1,000 games. Games 484 and 556 were also played at 40, and their records are equal.
+- **Machine and tool:** entry 35's, the same binary, from `af86edd`. Short checks ran beside it now and then.
+- **Settings:** entry 30's but for `--retries 10`.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --retries 10 --jobs 4 --journal r10.journal --progress --commit af86edd --machine "..." > r10.txt
+  ```
+
+- **One run, never stopped,** in 2,142 s on four cores. `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 57345856859168139 over 1000 games (0 to 999)
+slice checksum 16585615163827489940 over 40 games (every 25th)
+second check: 334 verdicts agreed by the naive detector, 568 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 858 verdicts, 142 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap
+```
+
+The slice's checksum is the pin's, at four retries: no game of the slice runs out of them, so raising the number moves neither self-play pin's checksum.
+
+### What the retries change
+
+| Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ten retries | 817 | 41 | 8 | 134 | 0 | 1,000 |
+| Four (entry 30) | 816 | 41 | 7 | 134 | 2 | 1,000 |
+
+**Two games change, and they are the two that were undecided.** Of 42,256 searches, 17 asked the root's detector and two of those asked it again:
+
+| Game | The call that found a turn | Its nodes at most | The game's seconds | Goes on to | With four retries, the turn finder at the same end |
+| ---: | ---: | ---: | ---: | --- | --- |
+| 484 | 11, the last that ten retries allow | 102,400,000 | 366 | the board cap, 8 turns later | a single move is a legal turn, found after 22 single moves were tried |
+| 556 | 7 | 6,400,000 | 106 | mate, 3 turns later | its clause search, after 1 dead end |
+
+- **Game 484 uses every retry.** So ten has no room to spare on these games, and another search or net may need more.
+- **The finder's column is the tool's recheck** (`--games 484` and `--games 556` at four retries). Game 484 took 35 s in that form, recheck included, and 282 s alone with ten retries: the detector's last six calls are about four minutes.
+
+### The same games on two machines
+
+With these two games played again at four retries and the other 998 kept, the tool prints **17531166604598955285**, entry 30's checksum. That run was made on Windows by g++ 16.2.0, and this one on Linux by g++ 13.3.0. So the 1,000 games are the same turn for turn on both, and the merge of the order with this branch moved none of them.
+
+### What it does not show
+
+- **NM16 is not met as a whole.** Its first clause is not: 463 of 475 mates in one are found (entry 30).
+- **The search is not finished.** The mate check and the rule for loops, both ruled on 1 January 2027, change games, so the 1,000 are played again once they are in.
