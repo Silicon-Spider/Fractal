@@ -434,7 +434,7 @@ TEST(neutral_no_sub_moves_rank_changes) {
 TEST(neutral_the_root_takes_its_turns_in_its_scorers_order_with_history_and_killers_on_or_off) {
   // At depth 1 with every turn searched, the root takes its turns in the order its generator yields them: the order of a
   // scorer given the same neutral boards. A search that dropped them would keep the order without them.
-  const OrderingValues ordering = fractal::ordering_values(net1());  // the scorer keeps a reference to them
+  const fractal::OrderingValues ordering = fractal::ordering_values(net1());  // the scorer keeps a reference to it
   std::size_t compared = 0;
   std::size_t moved = 0;
   for (const Pos& p : order_positions()) {
