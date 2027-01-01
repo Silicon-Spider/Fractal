@@ -4,7 +4,7 @@
 
 **Who made the revision.** The session that wrote the note, at the owner's request. No delegated agent was asked. The owner can reverse any of it.
 
-**Its number.** It follows the eleventh in §0's list and the register's header. The eleventh is on `phase-1c-search` and not on `main`, so this one is on a branch cut from `phase-1c-search` at `f688099`. The owner's rulings of the same day on the search and on self-play (`search-changes-2026-12-31-rulings.md`, on `phase-1c-search-proposal`) ask for a revision of their own, still owed. Whichever of the two is merged second has some lines to settle by hand: §0's list, the register's header and its list of changes, and §9.1 with the register's ND1, where the other adds a mark for a turn drawn at random.
+**Its number.** It follows the eleventh in §0's list and the register's header. The eleventh is on `phase-1c-search` and not on `main`, so this one is on a branch cut from `phase-1c-search` at `f688099`. The owner's rulings of the same day on the search and on self-play ([search-changes-2026-12-31-rulings.md](search-changes-2026-12-31-rulings.md)) ask for a revision of their own, still owed. Whichever of the two is merged second has some lines to settle by hand: §0's list, the register's header and its list of changes, and §9.1 with the register's ND1, where the other adds a mark for a turn drawn at random.
 
 ## The question and the owner's words
 
@@ -63,7 +63,7 @@ These go past the rows that the note listed, and each keeps a passage true that 
 2. NX5 runs on gen 1's first 62,500 games, before any other net screen. Its answer settles the filter, and with it how many games gen 1 needs.
 3. The count is taken again at G2, with a trained net as well, as an entry of `docs/MEASUREMENTS.md`.
 4. Ruling 8 of `ideas-2026-12-31.md` is still open. It asks for the order of the first four net screens, and that is now the order of the four after NX5.
-5. Kairos's commits that this pass opened go into the list in `oracles/gate.toml` once `phase-1c-turn-order` is merged. The note names them.
+5. Kairos's commits that this pass opened are in the list in `oracles/gate.toml`, which reached `phase-1c-search` the same day. The owner asked for them to be added.
 
 ## Looked at and not changed
 
@@ -80,4 +80,6 @@ These go past the rows that the note listed, and each keeps a passage true that 
 - `tools/check_search_calls.py`: "0 findings".
 - `tools/copy_check.py`, with the note's thirteen pins: "0 match(es) to settle, 3 waived", the three it had before.
 
-The engine's tests, `harness.py verify` and the gate were not run. Only documents and the copy check's list changed, and the oracles aren't checked out in the worktree this was made in.
+- `harness.py verify`, run once `phase-1c-search` had been merged in and the four Kairos commits stood in `oracles/gate.toml`: every part "ok", the boundary's copy check among them, with the 39 opened commits read.
+
+The engine's tests and the gate were not run, since no engine code changed here.
