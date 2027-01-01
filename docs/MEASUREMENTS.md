@@ -2597,3 +2597,65 @@ At both the finder's four steps find nothing, and the detector stops again under
 ### What it does not show
 
 Strength. The same run on an unchanged engine, on another machine or by another compiler. Whether either undecided end has a legal turn.
+
+## 35. The 1,000 games with the turn finder on top of the order that puts new timelines last: 1 ends undecided (2027-01-01)
+
+Entry 34's run again on the merged tree, where moves that make a new timeline go last by default (entry 30). **NM16's self-play clause is still not met: 1 of 1,000 games ends undecided.** Entry 30, the same search with the finder off, has 2. The finder and the q-node budget are off by default, so this is not the search as it stands.
+
+- **Machine:** entry 32's, not quiet: four test runs shared it for most of the time.
+- **The tool:** `fractal-selfplay` at `af86edd`, the merge of the order into this branch, by g++ 13.3.0 in Release. **An unchanged build:** the scratch speed changes of entry 33 are not in it.
+- **Settings:** entry 29's and 30's, but for `--turn-finder before` and `--quiescence-generator-nodes 10000`. The starts are theirs too.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --turn-finder before --quiescence-generator-nodes 10000 --jobs 3 --journal run.journal --progress --commit af86edd --machine "..." > run.txt
+  ```
+
+- **One run, never stopped.** `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 10753031652631212002 over 1000 games (0 to 999)
+slice checksum 18430236803917837873 over 40 games (every 25th)
+second check: 334 verdicts agreed by the naive detector, 566 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 856 verdicts, 143 at the cap, 1 undecided, 0 faults: NOT MET
+undecided: game 236 (game 236 nodes 306 | source set-up Misc - Timeline Battleground); the root's detector stopped by nodes after 5 calls, its generator by nodes
+```
+
+### The ends, beside entry 30's
+
+| Start | Games | Mate or stalemate | in entry 30 | At the cap | in entry 30 | Undecided | in entry 30 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 50 | 38 | 36 | 12 | 14 | 0 | 0 |
+| Standard - Turn Zero | 50 | 36 | 36 | 14 | 14 | 0 | 0 |
+| Standard - Two Timelines | 50 | 46 | 47 | 4 | 3 | 0 | 0 |
+| Standard - Half Reflected | 50 | 37 | 39 | 13 | 11 | 0 | 0 |
+| Standard - Defended Pawn | 50 | 45 | 45 | 5 | 4 | 0 | 1 |
+| Standard - Reversed Royalty | 50 | 42 | 42 | 8 | 8 | 0 | 0 |
+| Very Small - Open | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Very Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Focused - Just Kings | 50 | 28 | 28 | 22 | 22 | 0 | 0 |
+| Focused - Just Pawns | 50 | 36 | 36 | 14 | 14 | 0 | 0 |
+| Focused - Just Brawns | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Misc - Timeline Battleground | 50 | 49 | 49 | 0 | 0 | 1 | 1 |
+| Misc - Timeline Tactician | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Strategos | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Formations | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| t0database starts | 200 | 162 | 162 | 38 | 38 | 0 | 0 |
+| **All** | 1,000 | 856 | 857 | 143 | 141 | 1 | 2 |
+
+- **Both of entry 30's undecided games end otherwise here:** 484 at the cap and 556 in mate. The finder answered no root in either, so a turn below the root or the q-node budget changed them earlier.
+- **The finder has far less to do on this order.** It answered 6 of the 42,327 searches' roots, where it answered 1,042 of 30,085 in entry 34. 3 of the engine's 41,470 turns were forced, where 1,020 of 29,348 were.
+- **134 of the 143 games at the cap stop at the cap of turns,** as 134 of 141 do in entry 30. These are loops, for which a rule was given on 1 January 2027 (`docs/gates/search-changes-2026-12-31-rulings.md`, ruling 3).
+
+### The undecided end
+
+Game 236, Misc - Timeline Battleground, at turn 32: 250 boards, 30 timelines, White to move with two mandatory boards, 201 pseudo-legal moves. One of the two boards has no single move that is safe. The finder's four steps find nothing, with 6 dead ends. The detector stops under 20,000,000 nodes, and eight forms of a wider finder, prototypes outside the tree, find no turn. It is open whether it is a mate that nothing here proves. @@DEEP@@
+
+### Games 102 and 668 of entry 34
+
+The detector was given 2,000,000,000 nodes at the end of game 668, for 32 minutes, and stopped again. Both games play otherwise on the new order and end in mate.
+
+### What it does not show
+
+Strength with either option on.@@ABLATION@@ The seconds of the games sum to 5,743, for scale only: entry 34's sum is 70,612 on the same machine, with the speed changes.
