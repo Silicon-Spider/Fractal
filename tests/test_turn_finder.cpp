@@ -1265,6 +1265,7 @@ SearchOptions starved_kind(int kind) {
     o.eval_cache = 256;
   }
   o.generator_nodes = 1;
+  o.turn_finder = TurnFinderUse::Off;  // a case switches it on
   if (kind != 0 && kind != 3) o.detector_nodes = 1;
   if (kind == 2) o.root_detector_retries = 2;
   return o;
@@ -1287,6 +1288,7 @@ StarvedPin starved_pin(int kind, const std::function<void(SearchOptions&)>& chan
       // LAST) and no neutral boards: with both off they stand. With it on, the bench's signature and the self-play pins hold the finder off.
       o.branches_last_root = o.branches_last_below = false;
       o.neutral_landing = o.neutral_optional = false;
+      o.turn_finder = TurnFinderUse::Off;
       if (change) change(o);
       const SearchOutcome out = run_search(net_of(net), s, 3, o).out;
       feed_outcome(h, out, s.multiverse().even());
@@ -1309,7 +1311,7 @@ TEST(search_finder_off_counts_nothing_and_is_the_search_before_it) {
       {9352025899508393366ull, 150, 52},  {14608779918427530376ull, 106, 122}, {7985030030265658630ull, 76, 68},
       {15252696729733084481ull, 453, 64}, {13113453137358791851ull, 315, 147},
   };
-  CHECK(SearchOptions{}.turn_finder == TurnFinderUse::Off);
+  CHECK(SearchOptions{}.turn_finder == TurnFinderUse::AfterDetector);
   CHECK(SearchOptions::plain().turn_finder == TurnFinderUse::Off);
   CHECK_EQ(SearchOptions{}.quiescence_generator_nodes, std::uint64_t{0});
   const auto nothing = [](const SearchOutcome& out) { CHECK_EQ(finder_total(out.counters), std::uint64_t{0}); };

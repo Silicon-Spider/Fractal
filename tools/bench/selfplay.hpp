@@ -270,8 +270,8 @@
 //
 // THE SEARCH'S SETTINGS a run may change: the turn finder (Settings::turn_finder: off, after the
 // detector's first call has stopped, or before it) and a quiescence node's generator budget
-// (Settings::quiescence_generator_nodes; 0: the generator's). Off and 0, the defaults, are the
-// search as `fractal` plays it.
+// (Settings::quiescence_generator_nodes; 0: the generator's). The defaults, after
+// the detector and 0, are the search as `fractal` plays it.
 //
 // WHAT WAS ADDED LATER, AND OLDER FILES. The settings second_check and search, and the fields
 // forced, finder, root_stop, second_check and memory_stops of a line of data, are optional when
@@ -413,7 +413,7 @@ struct Settings {
   bool recheck = true;
   std::uint64_t second_check_nodes = 1000000;  // 0: no second check
   /// The search's settings a run may change (header comment, "The search's settings").
-  TurnFinderUse turn_finder = TurnFinderUse::Off;
+  TurnFinderUse turn_finder = SearchOptions{}.turn_finder;
   std::uint64_t quiescence_generator_nodes = 0;
 };
 

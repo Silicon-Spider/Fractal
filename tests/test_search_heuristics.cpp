@@ -4511,6 +4511,7 @@ TEST(heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_ret
     o.deepen = false;
     o.iir = true;
     o.iir_min_depth = 2;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or each of them would have its turn
     const Run run = run_search(net1(), root, 3, o, unproven_at(std::make_shared<const std::vector<GameState>>(successors_with_a_turn(root))));
     const std::string where = "Very Small, start, the unproven fallback at IIR nodes, quiescence " + std::to_string(turns);
     fallback_runs.add(check_h_nodes(run.nodes, 1, o, where));

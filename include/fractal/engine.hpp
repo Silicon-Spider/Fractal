@@ -95,12 +95,12 @@
 // budget, the go ends NoTurn, not marked stopped, with the reason "no legal turn was found, and
 // none was proven absent".
 //
-// TWO SETTINGS NO COMMAND REACHES. set_turn_finder (SearchOptions::turn_finder, Off by default)
+// TWO SETTINGS NO COMMAND REACHES. set_turn_finder (SearchOptions::turn_finder, AfterDetector by default)
 // and set_quiescence_generator_nodes (SearchOptions::quiescence_generator_nodes, 0 by default) are
 // set as the retries are, for NM16's self-play tool, and rebuild the table and the searches as
-// they do (both are in the table's tag). At their defaults the engine searches as if neither were
-// there. They are proposals, not ruled on (docs/gates/G1c-selfplay-review.md), so 5DUCI has no
-// option for them.
+// they do (both are in the table's tag). The turn finder is asked once a detector has stopped, by the
+// owner's ruling of 1 January 2027 (docs/gates/G1c-selfplay-review.md, ruling 1); a budget of the
+// q-nodes' own is a proposal that was not taken up. 5DUCI has no option for either.
 //
 // THE ROOT'S DETECTOR IN THE END RECORD (EndRecord::root_detector). The end record carries the
 // main thread's search counters (EndRecord::counters, SearchOutcome::counters) and, because the
@@ -535,7 +535,7 @@ class Engine {
   std::int64_t nodestime_ = kNodestimeDefault;
   std::string eval_file_;
   int retries_ = kMaxRootDetectorRetries;
-  TurnFinderUse turn_finder_ = TurnFinderUse::Off;
+  TurnFinderUse turn_finder_ = SearchOptions{}.turn_finder;
   std::uint64_t quiescence_generator_nodes_ = 0;
   // What they build.
   std::unique_ptr<Net> net_;

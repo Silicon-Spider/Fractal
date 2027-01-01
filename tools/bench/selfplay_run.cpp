@@ -100,7 +100,7 @@ const char* const kUsage =
     "  --recheck-nodes N     the detector's budget at an undecided end (default 102400000)\n"
     "  --no-recheck          no recheck at an undecided end\n"
     "  --second-check-nodes N  the naive detector's budget at a verdict (default 1000000; 0: no second check)\n"
-    "  --turn-finder WHEN    the search's turn finder: off (default), after (the detector stopped) or before (it)\n"
+    "  --turn-finder WHEN    the search's turn finder: off, after (default: the detector stopped) or before (it)\n"
     "  --quiescence-generator-nodes N  a quiescence node's generator budget (default 0: the generator's)\n"
     "  --commit TEXT         the commit, printed in the header\n"
     "  --machine TEXT        the machine and CPU, printed in the header\n"

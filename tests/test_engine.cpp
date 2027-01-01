@@ -1197,6 +1197,7 @@ TEST(engine_no_turn_when_stopped_in_the_roots_retries) {
   s.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
     o.detector_nodes = 1;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
   };
   s.on_thread = [&self, &stop_at_start](int i) {
     if (i == 0 && stop_at_start.load()) self.load()->stop();
@@ -1336,6 +1337,7 @@ TEST(engine_root_detector_retries) {
   s.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
     o.detector_nodes = 1;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
   };
   Engine e(s);
   small(e);
@@ -1485,6 +1487,7 @@ TEST(engine_root_detector_record) {
     auto e = engine_with([](fractal::SearchOptions& o) {
       o.generator_nodes = 1;
       o.detector_nodes = 1;
+      o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
     });
     const EndRecord one = go(*e, depth_limit(1));
     c = one.root_detector.last_calls;
@@ -1513,6 +1516,7 @@ TEST(engine_root_detector_record) {
     auto e = engine_with([](fractal::SearchOptions& o) {
       o.generator_nodes = 1;
       o.detector_nodes = 1;
+      o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
       o.hint_replay = false;
       o.table_entries = 0;
     });
@@ -1583,7 +1587,7 @@ TEST(engine_root_detector_record) {
 TEST(engine_turn_finder_and_quiescence_generator_nodes) {
   const Watchdog dog("engine_turn_finder_and_quiescence_generator_nodes");
   using fractal::TurnFinderUse;
-  // The two settings (engine.hpp, "Two settings no command reaches"): off by default, changing what
+  // The two settings (engine.hpp, "Two settings no command reaches"): after the detector and 0 by default, changing what
   // search_options() returns and nothing else of it, refused as the retries are, reached by no name of
   // set_option's. Then what they do to a go. The clock never moves (the records are compared as text).
   const auto engine_with = [](const std::function<void(fractal::SearchOptions&)>& options, const GamePosition& position) {
@@ -1613,7 +1617,8 @@ TEST(engine_turn_finder_and_quiescence_generator_nodes) {
   };
   {
     auto e = engine_with({}, position_of("Very Small"));
-    held(*e, TurnFinderUse::Off, 0);
+    held(*e, TurnFinderUse::AfterDetector, 0);
+    CHECK(fractal::SearchOptions{}.turn_finder == TurnFinderUse::AfterDetector);
     CHECK(!e->set_turn_finder(TurnFinderUse::BeforeDetector));
     held(*e, TurnFinderUse::BeforeDetector, 0);
     CHECK(!e->set_quiescence_generator_nodes(5000));
@@ -1674,6 +1679,11 @@ TEST(engine_turn_finder_and_quiescence_generator_nodes) {
         },
         position_of("Very Small"));
     REQUIRE(!e->set_root_detector_retries(0));
+    // As the engine starts, the root has the finder's turn.
+    const EndRecord first = go(*e, depth_limit(1));
+    CHECK_EQ(first.kind, EndKind::Turn);
+    CHECK_EQ(first.counters.finder_root_turns, std::uint64_t{1});
+    REQUIRE(!e->set_turn_finder(TurnFinderUse::Off));
     const EndRecord off = go(*e, depth_limit(1));
     CHECK_EQ(off.kind, EndKind::NoTurn);
     CHECK_EQ(off.counters.finder_calls, std::uint64_t{0});

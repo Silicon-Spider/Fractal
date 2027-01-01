@@ -15,8 +15,8 @@
 // BOARDS, docs/gates/G1c-travel-and-checks.md) came after them and go off with them. Time and threads live
 // in the engine object. SearchOptions::plain() is the
 // first piece's search, node for node, kept as the tests' reference; with every switch of the
-// heuristics and the order's four off (set_heuristics(false)) the search is the quiescence piece's,
-// node for node; with quiescence_turns 0 as well, the driver's.
+// heuristics and the order's four off (set_heuristics(false)) and the turn finder off (it is no heuristic and
+// keeps its own setting) the search is the quiescence piece's, node for node; with quiescence_turns 0 as well, the driver's.
 //
 // New code written for Fractal, from the spec's text. It reads the rules engine copied from
 // Temporal-5D only through its public headers and implements no rule: which turns are legal
@@ -371,8 +371,8 @@
 // A Q-NODE's generator has the same budget, or SearchOptions::quiescence_generator_nodes in place
 // of generator_nodes when that is not 0 (0 by default).
 //
-// THE TURN FINDER (turn_finder.hpp; SearchOptions::turn_finder, OFF by default, a proposal until it
-// is ruled on: docs/gates/G1c-selfplay-review.md). Spec 5.4 has a node whose generator yielded no
+// THE TURN FINDER (turn_finder.hpp; SearchOptions::turn_finder, AFTER the detector by default, by the
+// owner's ruling of 1 January 2027: docs/gates/G1c-selfplay-review.md, ruling 1). Spec 5.4 has a node whose generator yielded no
 // turn ask the detector for one legal turn. Switched on, such a node also asks the turn finder,
 // which tries every single move as a whole turn, then a search that learns a clause from every turn
 // that fails (turn_clauses.hpp), then a generator that moves on as few optional boards as it can,
@@ -1259,9 +1259,9 @@ struct SearchOptions {
   /// generator yielded no turn asks it, before the detector or once the detector has stopped; the
   /// dead ends its clause search may meet, in each of the two steps that ask it (conflicts and turns
   /// played, together; 0: both are left out); and the nodes its generator may spend, on top of the position's move count (at least 1; it
-  /// may hold generator_stored positions). OFF: the budget rule as spec 5.4 words it. All three are in
-  /// the table's tag.
-  TurnFinderUse turn_finder = TurnFinderUse::Off;
+  /// may hold generator_stored positions). AFTER the detector by default, by the owner's ruling of 1 January
+  /// 2027; OFF: the budget rule as spec 5.4 words it. All three are in the table's tag.
+  TurnFinderUse turn_finder = TurnFinderUse::AfterDetector;
   std::uint64_t turn_finder_conflicts = kFinderConflicts;
   std::uint64_t turn_finder_nodes = 10000;
   /// Generator nodes a Q-NODE's generator may spend, on top of the position's move count, in check
@@ -1356,7 +1356,7 @@ struct SearchOptions {
   int lmr_pv_less = 1;            // less at a PV node, never below 0
 
   /// The first piece's search, node for node: no table, no deepening, no aspiration, no PVS,
-  /// no quiescence, no heuristic.
+  /// no quiescence, no heuristic, no turn finder.
   static SearchOptions plain() {
     SearchOptions o;
     o.table_entries = 0;
@@ -1364,6 +1364,7 @@ struct SearchOptions {
     o.deepen = false;
     o.pvs = false;
     o.quiescence_turns = 0;
+    o.turn_finder = TurnFinderUse::Off;
     o.set_heuristics(false);
     return o;
   }

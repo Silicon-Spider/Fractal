@@ -3,13 +3,13 @@
 // The turn finder: ONE legal turn of a position, looked for in the cheapest places first. The
 // search asks it, when SearchOptions::turn_finder says so, at a node whose turn generator
 // yielded nothing (docs/SPEC.md 5.4, "Budget rule"), before the depth-first detector or after it has
-// stopped; only step 3's generator, exhausted, can stand for the detector's proof. It is OFF by default,
-// a proposal until it is ruled on (docs/gates/G1c-selfplay-review.md), because the spec says otherwise in
-// two places. Spec 5.4 and NT5 name the detector as that step. And by spec 1 the search never checks a
-// move's legality itself, and by 5.2 it never applies moves to find out whether they are legal (NF13):
+// stopped; only step 3's generator, exhausted, can stand for the detector's proof. By default it is asked
+// AFTER the detector, by the owner's ruling of 1 January 2027 (docs/gates/G1c-selfplay-review.md, ruling 1),
+// which the spec's words do not have yet. Spec 5.4 and NT5 name the detector as that step. And by spec 1 the
+// search never checks a move's legality itself, and by 5.2 it never applies moves to find out whether they are legal (NF13):
 // steps 1, 2 and 4 play a whole turn on a copy to learn whether it is a legal
 // one. That is legality of the turn, by the submission test, as for the hint's replay (spec 6.1, step 5),
-// and never of a move by itself; but those sentences do not allow for it. Step 4 goes further: of a turn it has
+// and never of a move by itself; the ruling allows it, and those sentences are to say so. Step 4 goes further: of a turn it has
 // only begun it asks whether a royal can be taken as the boards stand (t5d::royals_safe), and takes the last move
 // back if so. That says nothing of the move in another turn, and nothing is claimed of it.
 //

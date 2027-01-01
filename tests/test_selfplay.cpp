@@ -990,9 +990,11 @@ TEST(selfplay_contradicted_verdict_is_a_fault) {
 TEST(selfplay_undecided_end) {
   const Watchdog dog("selfplay_undecided_end");
   // The engine's search-options seam: the generator and the detector one node each, retries 0, so
-  // that the root of Very Small's start finds no turn and proves none absent.
+  // that the root of Very Small's start finds no turn and proves none absent. The turn finder is off,
+  // or it would find one.
   sp::Settings st = small_settings();
   st.retries = 0;
+  st.turn_finder = fractal::TurnFinderUse::Off;
   st.recheck = true;
   st.recheck_nodes = 100000;
   // The cross-check's budget too small to answer here, so that a recheck whose detector is asked
@@ -1223,6 +1225,7 @@ TEST(selfplay_checksum_definition) {
   // A recheck on or off leaves the record of an undecided game alone.
   sp::Settings st = small_settings();
   st.retries = 0;
+  st.turn_finder = fractal::TurnFinderUse::Off;
   sp::Seams seams;
   seams.engine.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
@@ -2131,7 +2134,7 @@ TEST(selfplay_program_exit_status) {
       o.generator_nodes = 1;
       o.detector_nodes = 1;
     };
-    const Ran u = program(with({"--games", "6..7", "--retries", "0"}), seams);
+    const Ran u = program(with({"--games", "6..7", "--retries", "0", "--turn-finder", "off"}), seams);
     CHECK_EQ(u.status, 1);
     CHECK(has_line(u.out, "undecided: game 7"));
     CHECK(has_line(u.out, "complete 2 games"));
@@ -2696,6 +2699,7 @@ sp::Seams one_node_searches() {
 sp::Settings no_retries() {
   sp::Settings st = small_settings();
   st.retries = 0;
+  st.turn_finder = fractal::TurnFinderUse::Off;  // or it would find the turn that these searches are kept from
   return st;
 }
 
@@ -2886,6 +2890,7 @@ TEST(selfplay_undecided_root_said) {
   for (const int retries : {0, 2}) {
     sp::Settings st = small_settings();
     st.retries = retries;
+    st.turn_finder = fractal::TurnFinderUse::Off;
     fractal::EndRecord last;
     sp::Seams seams = one_node_searches();
     seams.end_record = [&last](std::uint64_t, fractal::EndRecord& r) { last = r; };
@@ -3876,7 +3881,7 @@ TEST(selfplay_older_files_read) {
   }
   // A new file between two old ones does not hide that it differs from another new one.
   {
-    const Ran other = program({"--games", "39..39", "--nodes", "20", "--no-recheck", "--turn-finder", "after"});
+    const Ran other = program({"--games", "39..39", "--nodes", "20", "--no-recheck", "--turn-finder", "before"});
     REQUIRE_EQ(other.status, 0);
     const std::string d = file("d.txt", other.out);
     const Ran c = program({"--combine", b, a, d});
@@ -3930,8 +3935,8 @@ TEST(selfplay_search_settings) {
   };
   const Ran plain = with({});
   REQUIRE_EQ(plain.status, 0);
-  CHECK_EQ(with({"--turn-finder", "off", "--quiescence-generator-nodes", "0", "--second-check-nodes", "1000000"}).out, plain.out);
-  CHECK(line_of(plain.out, "setting search ").find(" turn_finder=off turn_finder_nodes=10000 turn_finder_conflicts=2000 quiescence_generator_nodes=0 ") != std::string::npos);
+  CHECK_EQ(with({"--turn-finder", "after", "--quiescence-generator-nodes", "0", "--second-check-nodes", "1000000"}).out, plain.out);
+  CHECK(line_of(plain.out, "setting search ").find(" turn_finder=after turn_finder_nodes=10000 turn_finder_conflicts=2000 quiescence_generator_nodes=0 ") != std::string::npos);
   CHECK_EQ(line_of(plain.out, "setting second_check "), std::string("setting second_check 1000000 nodes and 5000 positions"));
   const Ran set = with({"--turn-finder", "before", "--quiescence-generator-nodes", "77", "--second-check-nodes", "0"});
   CHECK_EQ(set.status, 0);
@@ -4897,7 +4902,7 @@ TEST(selfplay_progress) {
   {
     sp::Seams seams = one_node_searches();
     seams.clock_ms = []() { return std::int64_t{0}; };
-    const std::vector<std::string> seventh = {"--games", "7", "--nodes", "20", "--retries", "0", "--progress"};
+    const std::vector<std::string> seventh = {"--games", "7", "--nodes", "20", "--retries", "0", "--turn-finder", "off", "--progress"};
     const Ran u = program(plus(seventh, {"--recheck-nodes", "1000"}), seams);
     CHECK_EQ(u.err, std::string("progress: game 7 starts: set-up Very Small, N 20, T 0, boards 1, timelines 1, 0.000 s\n"
                                 "progress: game 7 at T 0: the recheck begins, 0.000 s\n"
@@ -4943,7 +4948,7 @@ TEST(selfplay_recheck_from_files) {
     write_file(dir.path() / name, text);
     return (dir.path() / name).string();
   };
-  const std::vector<std::string> small = {"--nodes", "20", "--retries", "0"};
+  const std::vector<std::string> small = {"--nodes", "20", "--retries", "0", "--turn-finder", "off"};
   const OwnDir ten("fractal-test-selfplay-recheck-records");
   const std::vector<std::string> records = few_records(ten.path());
   const std::string journal = (dir.path() / "seven.journal").string();
