@@ -434,6 +434,7 @@ TEST(neutral_no_sub_moves_rank_changes) {
 TEST(neutral_the_root_takes_its_turns_in_its_scorers_order_with_history_and_killers_on_or_off) {
   // At depth 1 with every turn searched, the root takes its turns in the order its generator yields them: the order of a
   // scorer given the same neutral boards. A search that dropped them would keep the order without them.
+  const OrderingValues ordering = fractal::ordering_values(net1());  // the scorer keeps a reference to them
   std::size_t compared = 0;
   std::size_t moved = 0;
   for (const Pos& p : order_positions()) {
@@ -443,7 +444,7 @@ TEST(neutral_the_root_takes_its_turns_in_its_scorers_order_with_history_and_kill
       const KillerSlots no_killers;
       std::vector<std::vector<Move>> order[kSettings];
       for (int bits = 0; bits < kSettings; ++bits) {
-        const OptionScorer scorer(p.state, fractal::ordering_values(net1()), ScoreRole::Root, {}, order_of(ranked ? 2 : 0, none, no_killers, setting(bits)), true);
+        const OptionScorer scorer(p.state, ordering, ScoreRole::Root, {}, order_of(ranked ? 2 : 0, none, no_killers, setting(bits)), true);
         for (const GeneratedTurn& t : every_turn(p.state, scorer)) order[bits].push_back(t.moves);
         SearchOptions o = small_options(false);
         o.history = o.killers = ranked;
