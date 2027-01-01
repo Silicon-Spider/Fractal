@@ -2968,6 +2968,7 @@ TEST(selfplay_forced_turns_counted) {
     o.hint_replay = false;
     o.history = false;
     o.killers = false;
+    o.root_mate_check = false;  // a turn that it proves mates is asked of no generator
   };
   fractal::SearchOptions here;
   starve(here);
@@ -3062,11 +3063,21 @@ TEST(selfplay_forced_turns_counted) {
 
 TEST(selfplay_second_check) {
   const Watchdog dog("selfplay_second_check");
-  // Game 7's mate and game 31's (34 boards): the naive detector's own answers, equal to a call made
-  // here under the two budgets; game 31's stopped by the positions held, which 10,000 would let past.
+  // Game 7's mate and a wider one: the naive detector's own answers, equal to a call made here under the two
+  // budgets; the wider one's stopped by the positions held, which 10,000 would let past. Which game ends in such a
+  // mate moves with the search, so the first that does is looked for.
+  std::uint64_t wide = 0;
+  for (std::uint64_t game = 23; game < 800 && wide == 0; game += 8) {
+    const sp::GameSummary g = played(game, small_settings());
+    if (g.end != sp::EndKind::Mate || !g.second_check || g.second_check->undecided == 0) continue;
+    t5d::SearchBudget more = t5d::SearchBudget::nodes(sp::Settings{}.second_check_nodes);
+    more.max_stored = 10000;
+    if (t5d::detect_mate(sp::replay_record(g, setups()).last, t5d::Detector::Naive, more).stats.stored > sp::kSecondCheckStored + 1) wide = game;
+  }
+  REQUIRE(wide != 0);
   int asked = 0;
   std::optional<sp::GameSummary> mate7;
-  for (const std::uint64_t game : {std::uint64_t{7}, std::uint64_t{31}}) {
+  for (const std::uint64_t game : {std::uint64_t{7}, wide}) {
     t5d::MateResult first;
     t5d::MateResult second;
     sp::Seams seams;
@@ -3088,7 +3099,7 @@ TEST(selfplay_second_check) {
     CHECK_EQ(first.stats.nodes, other.stats.nodes);
     CHECK(first.stats.nodes != second.stats.nodes);
     CHECK_EQ(g.second_check->agreed, game == 7 ? std::uint64_t{1} : std::uint64_t{0});
-    if (game == 31) {
+    if (game == wide) {
       CHECK(g.second_check->undecided >= std::uint64_t{1});
       CHECK_EQ(second.stats.stored, sp::kSecondCheckStored + 1);
       budget.max_stored = 10000;
@@ -3164,9 +3175,9 @@ TEST(selfplay_second_check) {
     CHECK(same_game(g, with(0)));
     CHECK_EQ(sp::exit_status({g}), 1);
   }
-  std::printf("  the mates of games 7 and 31 put to the naive detector: %d of 2 answers as a call made here gives (one agreed, one stopped "
+  std::printf("  the mates of games 7 and %llu put to the naive detector: %d of 2 answers as a call made here gives (one agreed, one stopped "
               "at %zu held); its node budget, and off; contradicting: %d of 2 fault texts, the mate standing; at a start then refused\n",
-              asked, sp::kSecondCheckStored, faults);
+              static_cast<unsigned long long>(wide), asked, sp::kSecondCheckStored, faults);
 }
 
 TEST(selfplay_recheck_of_a_position) {
@@ -3990,6 +4001,10 @@ TEST(selfplay_search_settings) {
       {"branches_last_below", [](O& o) { o.branches_last_below = false; }},
       {"neutral_landing", [](O& o) { o.neutral_landing = false; }},
       {"neutral_optional", [](O& o) { o.neutral_optional = false; }},
+      {"root_mate_check", [](O& o) { o.root_mate_check = false; }},
+      {"root_mate_nodes", [](O& o) { ++o.root_mate_nodes; }},
+      {"root_mate_stored", [](O& o) { ++o.root_mate_stored; }},
+      {"root_mate_total", [](O& o) { ++o.root_mate_total; }},
       {"history", [](O& o) { o.history = false; }},
       {"killers", [](O& o) { o.killers = false; }},
       {"reverse_futility", [](O& o) { o.reverse_futility = false; }},

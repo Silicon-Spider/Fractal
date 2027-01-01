@@ -91,23 +91,23 @@ class Expect(unittest.TestCase):
         self.assertEqual(self.heuristics_line(r),
                          "heuristics off, on by --switches history,killers: history on, killers on, reverse futility off, null move off, "
                          "iir off, late-move caps off, lmr off, rank pruning off, branches last at the root off, below it off"
-                         ", neutral landing off, neutral optional off")
+                         ", neutral landing off, neutral optional off, the root's mate check off")
         r = self.run_tool("--heuristics", "off", "--switches", "branches_last_root")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.heuristics_line(r),
                          "heuristics off, on by --switches branches_last_root: history off, killers off, reverse futility off, null move off, "
                          "iir off, late-move caps off, lmr off, rank pruning off, branches last at the root on, below it off"
-                         ", neutral landing off, neutral optional off")
+                         ", neutral landing off, neutral optional off, the root's mate check off")
         r = self.run_tool("--heuristics", "off", "--switches", "branches_last_below")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue(self.heuristics_line(r).endswith("rank pruning off, branches last at the root off, below it on, neutral landing off, neutral optional off"), self.heuristics_line(r))
+        self.assertTrue(self.heuristics_line(r).endswith("rank pruning off, branches last at the root off, below it on, neutral landing off, neutral optional off, the root's mate check off"), self.heuristics_line(r))
         r = self.run_tool("--driver", "plain", "--switches", "lmr")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.heuristics_line(r),
                          "heuristics the search's own, on by --switches lmr: history off, killers off, reverse futility off, null move off, "
                          "iir off, late-move caps off, lmr on, rank pruning off, branches last at the root off, below it off"
-                         ", neutral landing off, neutral optional off")
-        for name, line in (("neutral_landing", "neutral landing on, neutral optional off"), ("neutral_optional", "neutral landing off, neutral optional on")):
+                         ", neutral landing off, neutral optional off, the root's mate check off")
+        for name, line in (("neutral_landing", "neutral landing on, neutral optional off, the root's mate check off"), ("neutral_optional", "neutral landing off, neutral optional on, the root's mate check off")):
             r = self.run_tool("--heuristics", "off", "--switches", name)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(self.heuristics_line(r).endswith("branches last at the root off, below it off, " + line), self.heuristics_line(r))
@@ -115,7 +115,7 @@ class Expect(unittest.TestCase):
         self.assertEqual(self.heuristics_line(self.run_tool("--heuristics", "off")),
                          "heuristics off: history off, killers off, reverse futility off, null move off, iir off, late-move caps off, "
                          "lmr off, rank pruning off, branches last at the root off, below it off"
-                         ", neutral landing off, neutral optional off")
+                         ", neutral landing off, neutral optional off, the root's mate check off")
 
     def test_switches_with_a_name_that_is_no_switch_refused(self):
         for bad, why in (("histroy", "no switch of the heuristics is called histroy"), ("history,history", "history named twice"),

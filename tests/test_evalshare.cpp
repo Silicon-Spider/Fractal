@@ -541,14 +541,15 @@ TEST(evalshare_heuristics_and_switches_reach_the_search) {
   const fractal::SearchOptions two = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", "lmr,history"})));
   CHECK(two.lmr && two.history);
   CHECK(!two.killers && !two.reverse_futility && !two.null_move && !two.iir && !two.late_move_caps && !two.rank_pruning);
-  CHECK(!two.branches_last_root && !two.branches_last_below && !two.neutral_landing && !two.neutral_optional);
+  CHECK(!two.branches_last_root && !two.branches_last_below && !two.neutral_landing && !two.neutral_optional && !two.root_mate_check);
   const fractal::SearchOptions half = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", "branches_last_root"})));
   CHECK(half.branches_last_root && !half.branches_last_below && !half.neutral_landing && !half.neutral_optional && !half.history);
-  const std::string twelve =
-      "history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning,branches_last_root,branches_last_below,neutral_landing,neutral_optional";
-  const fractal::SearchOptions all = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", twelve})));
+  const std::string every =
+      "history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning,branches_last_root,branches_last_below,neutral_landing,neutral_optional,"
+      "root_mate_check";
+  const fractal::SearchOptions all = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", every})));
   CHECK(all.history && all.killers && all.reverse_futility && all.null_move && all.iir && all.late_move_caps && all.lmr && all.rank_pruning);
-  CHECK(all.branches_last_root && all.branches_last_below && all.neutral_landing && all.neutral_optional);
+  CHECK(all.branches_last_root && all.branches_last_below && all.neutral_landing && all.neutral_optional && all.root_mate_check);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--switches", "lmr,lmr"})), std::invalid_argument);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--switches", "nonesuch"})), std::invalid_argument);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--heuristics", "maybe"})), std::invalid_argument);
@@ -562,11 +563,11 @@ TEST(evalshare_heuristics_and_switches_reach_the_search) {
   fractal::SearchOptions held;
   es::Seams seams;
   seams.on_search = [&held](const fractal::Search& s) { held = s.options(); };
-  const Ran on = program(r, base(r, {"--depth", "2", "--stride", "12", "--switches", twelve}), seams);
+  const Ran on = program(r, base(r, {"--depth", "2", "--stride", "12", "--switches", every}), seams);
   CHECK_EQ(on.status, 0);
   CHECK(held.lmr && held.rank_pruning && held.null_move);
   CHECK(has(on.text, "the search holds: " + es::options_text(all) + "\n"));
-  CHECK(has(on.text, "heuristics the search's own, on by --switches " + twelve + "\n"));
+  CHECK(has(on.text, "heuristics the search's own, on by --switches " + every + "\n"));
   const Ran off = program(r, base(r, {"--depth", "2", "--stride", "12", "--heuristics", "off", "--switches", "lmr"}), seams);
   CHECK_EQ(off.status, 0);
   CHECK(held.lmr && !held.history);
@@ -678,7 +679,9 @@ TEST(evalshare_the_exit_status) {
   seams.on_run = [](es::Run& run, std::size_t, int, bool timed) {
     if (timed) run.eval_ns = 0;
   };
-  const Ran refused = program(r, base(r, {"--stride", "6"}), seams);
+  // (With the heuristics off, the root's mate check among them: it answers one of the two positions, a mate in one, with no
+  // evaluation to time.)
+  const Ran refused = program(r, base(r, {"--stride", "6", "--heuristics", "off"}), seams);
   CHECK_EQ(refused.status, 1);
   CHECK(has(refused.text, "refusals: 2\n"));
   CHECK_EQ(program(r, {"--help"}).status, 0);

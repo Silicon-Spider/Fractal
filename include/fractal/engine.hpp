@@ -72,6 +72,18 @@
 // thread. A thread's first root is always entered without a poll, so the threads' nodes sum to
 // at most N + t: the sum passes the cap by at most the thread count.
 //
+// THE ROOT'S MATE CHECK (search.hpp) comes before the main thread's first root. It enters no node, so
+// no node cap bounds it and its own limit does (SearchOptions::root_mate_total) - not even where the
+// helpers use up a cap that the threads share, and so halt the run, while the main thread is checking.
+// Before each move it asks SearchSeams::told_to_stop, which the engine answers from the stop flag and
+// the wall clock's hard limit alone (told_to_stop()) and not through a poll: a poll takes one node from
+// the shared count, and the check would spend a small cap before the search began. Told to stop, the
+// check ends and the first root is entered: the engine then has a turn where that root's generator
+// yields one or its detector finds one at the first call. The retries after that call are the stop's and
+// the clock's to end, as they are without the check (above), and the check may have used some of that
+// time. The search of a mate it proves is over at once: 0 nodes on the main thread, one info record of
+// depth 1, and the helpers are halted.
+//
 // THE ROOT'S DETECTOR RETRIES (search.hpp, "The stop predicate"; base ruling 2). A root whose
 // generator yielded no turn asks its detector again, its budgets doubled, up to forty times.
 // Those retries are polled by the stop predicate alone, never by the search's node limit. So:
@@ -139,6 +151,8 @@
 // each go advances it by exactly one, whatever t is; a go refused because its main thread could
 // not be started has advanced it too. The answer is the main thread's outcome;
 // when it ends, the helpers are told to stop and are joined before the end record is built.
+// The root's mate check is the main thread's alone: the helpers' searches are built with
+// SearchOptions::root_mate_check off, which the table's tag does not hold (tt.hpp).
 // Only the main thread's iterations make info records; a record's nodes are the main thread's
 // count (main_nodes) plus the helpers' polls so far (approximate with t > 1); the end record's
 // are the exact sum of every thread's count after the join, and it carries each thread's count
@@ -382,6 +396,8 @@ struct EndRecord {
   SearchCounters counters;
   /// The main thread's root searches and their detector (header comment).
   RootDetectorRecord root_detector;
+  /// What the root's mate check did (search.hpp, "The root's mate check"): none of it is in `counters`.
+  RootMateReport mate_check;
 };
 
 /// Where the engine's records go (header comment, "The end record").
@@ -513,6 +529,10 @@ class Engine {
  private:
   struct Run;
 
+  // stop() called, or the wall clock's hard limit passed (which halts the run): nothing is counted.
+  bool told_to_stop();
+  // A thread's stop predicate: the run halted, told_to_stop(), or the node cap that several threads share, of which
+  // it takes one node.
   bool poll(int thread);
   void on_iteration(const IterationReport& it);
   void main_thread(Run* run);
