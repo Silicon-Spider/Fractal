@@ -2420,17 +2420,18 @@ NM16's first clause was counted without running the tool's own count whole. That
 
 ## 32. NM16's two counts with a mate check at the root, and what the check costs (2027-01-01)
 
-Both counts on the default search of `phase-1c-mate-check`: entry 30's search with THE ROOT'S MATE CHECK on (`docs/gates/G1c-mate-check.md`). The games start where entries 29 and 30's did. Neither count reads a clock, so no figure but the seconds depends on the machine.
+Both counts on the default search of `phase-1c-mate-check`: entry 31's search with THE ROOT'S MATE CHECK on (`docs/gates/G1c-mate-check.md`). Earlier that day both were made on entry 30's search with the check; those stand beside them here. The games start where entries 29 to 31's did. Neither count reads a clock, so no figure but the seconds depends on the machine.
 
-- **Machine:** the desktop, Ryzen 9 9900X (12 cores, 24 threads), 31 GB, Windows 11, the AVX-512 path. **Not quiet:** other sessions' tests and matches ran beside it, and took every core at times.
-- **The tools:** MSYS2 ucrt64 g++ 16.2.0, Release, warnings as errors. Copies were run: `fractal-searchcheck` SHA-256 `7be9f4bfc36c4727b658de9d1a8c5a49e6f9805af766701a3758cf2fc0f54617`, `fractal-selfplay` `3b872aab765580825a7722ab078153c68d0822b7154600ae6980869f286c186f`.
-- **Commit:** `c0886b4` with the change uncommitted. The search's code is that of `2f67060`.
-- **Settings:** the defaults of both tools; the games with `--no-recheck`.
+- **Machine:** the desktop, Ryzen 9 9900X (12 cores, 24 threads), 31 GB, Windows 11, the AVX-512 path. **Not quiet:** other sessions' tests and matches ran beside it.
+- **The tools:** MSYS2 ucrt64 g++ 16.2.0, Release, warnings as errors. Copies were run: `fractal-searchcheck` SHA-256 `3c3ae71bd17c247a91d80690aed251cbbf6062e6bcbd825c3fffa11b068a88cb`, `fractal-selfplay` `5239ed9830991f1e7d2714f05a9e4b683c7c77a6b5c19e217a63981dd9bbf135`.
+- **Commit:** the merge of `9d73e3c` into `60e3cf9`, before it was committed. The earlier runs: the search of `2f67060`.
+- **Settings:** the defaults of both tools; the games with `--no-recheck`, and each undecided one played alone afterwards with the recheck on.
+- **When:** 1 January 2027, Sydney time: the mates 13:27:35 to 14:04:00, the games 13:27:35 to 13:41:39.
 - **Commands,** from the repository's root:
 
   ```
   fractal-searchcheck --mates start --records build/t0db --jobs 8 --times FILE
-  fractal-selfplay --games A..B --records build/t0db --no-recheck --commit "..." --machine "..."     (forty ranges of 25, five at once)
+  fractal-selfplay --games A..B --records build/t0db --no-recheck --commit "..." --machine "..."     (forty ranges of 25, eight at once)
   fractal-selfplay --combine 0..24.txt 25..49.txt ... 975..999.txt
   ```
 
@@ -2444,38 +2445,48 @@ missed: 0
 false mates: 0 (where no legal turn mates: 0; whose turn does not replay or mate: 0)
 no mate in one, none claimed: 14387
 undecided: 509 (the enumeration's budget: 508; a detector's budget: 1; the search's turn: 0; of them, the search's mate confirmed by replay and detector: 41)
-the search's mates judged again by a turn generator run to its end, without the detector: 516 confirmed, 0 refuted, 0 not finished within the enumeration's budget
+the search's mates judged again by a turn generator run to its end: 516 confirmed (379 of them by the naive detector too, which shares no search with it), 0 refuted, 0 not finished within the enumeration's budget
 checksum over (class, existence, turns, detector calls, the search's claim) of every position in order: 16208580811598138994
 findings: 0
 ```
 
-The search claims 516 mates, 453 of them from the check, and each is confirmed by the second judge. Against entry 30's search it gains 15 and loses 0: 12 that it missed of the 475, and 3 at positions that the enumeration can't decide, where 41 claims are confirmed and 38 were. The enumeration's verdict and turn count are the same as then at 15,371 of the 15,371 positions.
+| | Entry 30's search | With the check | Entry 31's search | With the check |
+| --- | ---: | ---: | ---: | ---: |
+| Found, of the 475 that the enumeration knows | 463 | 475 | 463 | 475 |
+| Claims confirmed at the 509 it can't decide | 38 | 41 | 38 | 41 |
+| Checksum | 18235821755153974755 | 16208580811598138994 | not run whole | 16208580811598138994 |
+
+453 of the 516 claims are the check's. Between the two searches with the check, no claim differs. The enumeration's verdict and its count of turns are entry 30's at all 15,371 positions.
 
 ### The 1,000 games
 
 ```
-checksum 1882262019347666361 over 1000 games (0 to 999)
-slice checksum 2019992003260430466 over 40 games (every 25th)
-nm16: 1000 of 1000 games: 860 verdicts, 139 at the cap, 1 undecided, 0 faults: the whole run; NOT MET
-undecided: game 556 (game 556 nodes 258 | source set-up Misc - Timeline Battleground)
+checksum 14398498922796919244 over 1000 games (0 to 999)
+slice checksum 428742246481572561 over 40 games (every 25th)
+nm16: 1000 of 1000 games: 859 verdicts, 139 at the cap, 2 undecided, 0 faults: the whole run; NOT MET
+undecided: game 252 (game 252 nodes 333 | source set-up Misc - Timeline Battleground)
+undecided: game 604 (game 604 nodes 333 | source set-up Misc - Timeline Battleground)
 ```
 
 | Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 0 to 15 (set-up starts, 300 nodes) | 10 | 1 | 0 | 5 | 0 | 16 |
-| 16 to 799 (set-ups with an opening) | 652 | 35 | 4 | 92 | 1 | 784 |
+| 16 to 799 (set-ups with an opening) | 638 | 48 | 3 | 93 | 2 | 784 |
 | 800 to 999 (t0database starts) | 161 | 1 | 1 | 37 | 0 | 200 |
-| **All** | 823 | 37 | 5 | 134 | 1 | 1,000 |
-| Entry 30 | 816 | 41 | 7 | 134 | 2 | 1,000 |
-| Entry 29 | 605 | 76 | 262 | 39 | 18 | 1,000 |
+| **All** | 809 | 50 | 4 | 135 | 2 | 1,000 |
+| Entry 31's search | 799 | 55 | 9 | 135 | 2 | 1,000 |
+| Entry 30's search with the check | 823 | 37 | 5 | 134 | 1 | 1,000 |
+| Entry 30's search | 816 | 41 | 7 | 134 | 2 | 1,000 |
 
-860 of the 1,000 games end in a verdict, where 857 did; 139 at the cap, where 141 did; and 1 undecided, where 2 did. 823 end in mate, where 816 did. No game had a fault. **So the clause is not met, by 1 game of 1,000:** game 556, which was undecided before too. Game 484, the other one then, now ends: mate.
+859 end in a verdict, where 854 did without the check; 139 at the cap, where 144 did; and 2 undecided, where 2 did. 809 end in mate, where 799 did, and 50 in stalemate, where 55 did. No game had a fault. **So the clause is not met, by two games: game 252, where the detector decides nothing within 102,400,000 nodes either; game 604, where the detector finds a legal turn when it is given more nodes.**
 
-### The undecided game
+### The undecided games
 
 | Game | Start | N | Opening | Engine turns | T | Boards | Timelines | Alone, with the recheck on (the detector under 102,400,000 nodes) |
 | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
-| 556 | set-up Misc - Timeline Battleground | 258 | 4 of 6 | 8 | 12 | 143 | 16 | A legal turn exists |
+| 252 | set-up Misc - Timeline Battleground | 333 | 7 of 7 | 1 | 8 | 134 | 35 | Stopped too, by its budget |
+| 604 | set-up Misc - Timeline Battleground | 333 | 4 of 6 | 10 | 14 | 166 | 18 | A legal turn exists |
+| 556 | set-up Misc - Timeline Battleground | 258 | 4 of 6 | 8 | 12 | 143 | 16 | A legal turn exists, on entry 30's search with the check |
 
 ### What the check costs
 
@@ -2503,10 +2514,11 @@ All 454 mates were confirmed by a turn generator run to its end, in at most 10,8
 
 ### A match, the check on against off
 
-A scratch match, not a test under §12.3: this search against itself with the check off, one thread and 300 nodes a turn each, both with the engine's own budgets and the bootstrap net. 400 turn starts of the start games, each played twice with the colours exchanged. A game ends at a proven mate, at mate or stalemate, or as a draw at 200 turns or 150 boards.
+A scratch match, not a test under §12.3: each search against itself with the check off, one thread and 300 nodes a turn each, both sides with the engine's own budgets and the bootstrap net. 400 turn starts of the start games, each played twice with the colours exchanged. A game ends at a proven mate, at mate or stalemate, or as a draw at 200 turns or 150 boards.
 
-| Won | Lost | Drawn | Elo (95%, by pairs) |
-| ---: | ---: | ---: | ---: |
-| 374 | 231 | 195 | +62.8 (50.0 to 75.7) |
+| Search | Won | Lost | Drawn | Elo (95%, by pairs) |
+| --- | ---: | ---: | ---: | ---: |
+| Entry 30's | 374 | 231 | 195 | +62.8 (50.0 to 75.7) |
+| Entry 31's | 353 | 259 | 188 | +41.0 (30.6 to 51.5) |
 
 The two sides play the same moves until the check finds a mate that the other search misses, so this shows the size of the gain.
