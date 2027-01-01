@@ -2598,7 +2598,7 @@ At both the finder's four steps find nothing, and the detector stops again under
 
 Strength. The same run on an unchanged engine, on another machine or by another compiler. Whether either undecided end has a legal turn.
 
-## 35. The 1,000 games with the turn finder on top of the order that puts new timelines last: 1 ends undecided (2027-01-01)
+## 35. The 1,000 games with the turn finder on top of the order that puts new timelines last: 1 ends undecided, a mate not proven in time (2027-01-01)
 
 Entry 34's run again on the merged tree, where moves that make a new timeline go last by default (entry 30). **NM16's self-play clause is still not met: 1 of 1,000 games ends undecided.** Entry 30, the same search with the finder off, has 2. The finder and the q-node budget are off by default, so this is not the search as it stands.
 
@@ -2646,11 +2646,15 @@ undecided: game 236 (game 236 nodes 306 | source set-up Misc - Timeline Battlegr
 
 - **Both of entry 30's undecided games end otherwise here:** 484 at the cap and 556 in mate. The finder answered no root in either, so a turn below the root or the q-node budget changed them earlier.
 - **The finder has far less to do on this order.** It answered 6 of the 42,327 searches' roots, where it answered 1,042 of 30,085 in entry 34. 3 of the engine's 41,470 turns were forced, where 1,020 of 29,348 were.
-- **134 of the 143 games at the cap stop at the cap of turns,** as 134 of 141 do in entry 30. These are loops, for which a rule was given on 1 January 2027 (`docs/gates/search-changes-2026-12-31-rulings.md`, ruling 3).
+- **134 of the 143 games at the cap stop at the cap of turns,** as 134 of 141 do in entry 30. Entry 30 puts nearly all of its own down to loops, for which a rule was given on 1 January 2027 (`docs/gates/search-changes-2026-12-31-rulings.md`, ruling 3).
 
 ### The undecided end
 
-Game 236, Misc - Timeline Battleground, at turn 32: 250 boards, 30 timelines, White to move with two mandatory boards, 201 pseudo-legal moves. One of the two boards has no single move that is safe. The finder's four steps find nothing, with 6 dead ends. The detector stops under 20,000,000 nodes, and eight forms of a wider finder, prototypes outside the tree, find no turn. It is open whether it is a mate that nothing here proves. @@DEEP@@
+Game 236, Misc - Timeline Battleground, at turn 32: 250 boards, 30 timelines, White to move with two mandatory boards, 201 pseudo-legal moves. One of the two boards has no single move that is safe. The finder's four steps find nothing, with 6 dead ends.
+
+**It is checkmate.** The detector proves it after 49,344,097 nodes, in 60 s. The largest of the root's five calls gives it 1,600,000. So what this run leaves undecided is a mate that the root's calls are too small to prove, and no legal turn was missed at a game's end.
+
+**With nine retries in place of four the game ends in mate.** It was played again alone with `--retries 9` and the run's other settings. It is the same turn for turn up to its end, and took 199 s. The tool sets 4 where the engine's own default is 40 (`docs/gates/G1c-selfplay.md`, ruling 3).
 
 ### Games 102 and 668 of entry 34
 
@@ -2658,4 +2662,4 @@ The detector was given 2,000,000,000 nodes at the end of game 668, for 32 minute
 
 ### What it does not show
 
-Strength with either option on.@@ABLATION@@ The seconds of the games sum to 5,743, for scale only: entry 34's sum is 70,612 on the same machine, with the speed changes.
+Strength with either option on, or what each of the two options does alone. The seconds of the games sum to 5,743, for scale only: entry 34's sum is 70,612 on the same machine, with the speed changes.
