@@ -168,6 +168,110 @@ commit = "edb0d9db6731067ec50ce619ff372b463bc4dd5d"
 licence = "GPL-3.0"
 note = "the release tag sf_19, which spec 13.4 links to"
 
+# ---- the pass of 1 January 2027 on the quiet filter (docs/gates/quiet-filter-2027-01-01.md) ----
+# Each project at the newest commit read, and three older ones that hold code the newest doesn't.
+
+[[source]]
+name = "stockfish-tools"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "9a4c7cf4e311f8d9526b79295b80c4d0464c07cf"
+licence = "GPL-3.0"
+note = "Stockfish's data tools: the head of its branch tools, read for the filters of training positions"
+
+[[source]]
+name = "stockfish-tools-quiet"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "00797a3d86976e4e91e7bc76509b4c305ce23e3f"
+licence = "GPL-3.0"
+note = "the same branch where it had its option for quiet positions, removed later"
+
+[[source]]
+name = "stockfish-learner"
+engine = "stockfish"
+url = "https://github.com/official-stockfish/Stockfish"
+commit = "7d6668515c5b044df66ad1cdc3a1f75843cf5f56"
+licence = "GPL-3.0"
+note = "Stockfish's first learner, not in the head above"
+
+[[source]]
+name = "stockfish-vondele-book"
+engine = "stockfish"
+url = "https://github.com/vondele/Stockfish"
+commit = "3ce43ab0c4ce09c1fc5bca5ca27a248e67fddd24"
+licence = "GPL-3.0"
+note = "the commit that wrote out positions where search and static eval differ"
+
+[[source]]
+name = "variant-nnue-tools"
+engine = "stockfish"
+url = "https://github.com/fairy-stockfish/variant-nnue-tools"
+commit = "1cda4864267e89242340adbdddd1391803154871"
+licence = "GPL-3.0"
+note = "Fairy-Stockfish's data tools, a fork of Stockfish's"
+
+[[source]]
+name = "viriformat"
+engine = "viridithas"
+url = "https://github.com/cosmobobak/viriformat"
+commit = "d0b593264a37d892cef537db36b74c99807576cf"
+licence = "MIT"
+note = "the filter that bullet uses, by Viridithas's author"
+
+[[source]]
+name = "yaneuraou-learner"
+engine = "yaneuraou"
+url = "https://github.com/yaneurao/YaneuraOu"
+commit = "eb2856f91e6088e5b8c1216e3d84d0563f7cd85f"
+licence = "GPL-3.0"
+note = "with its learner, which the head above no longer has"
+
+[[source]]
+name = "tanuki"
+engine = "yaneuraou"
+url = "https://github.com/nodchip/tanuki-"
+commit = "98d13f5cb2aa287bcdf9d467db4e99d0beb3507c"
+licence = "GPL-3.0"
+note = "a fork of YaneuraOu, read for its learner"
+
+[[source]]
+name = "nnue-pytorch-nodchip"
+engine = "nnue-pytorch"
+url = "https://github.com/nodchip/nnue-pytorch"
+commit = "e1894867d09fb1a489f599a66ab407c89e3cbb47"
+licence = "GPL-3.0"
+note = "tanuki's fork of Stockfish's trainer"
+
+[[source]]
+name = "nnue-pytorch-yamaoka"
+engine = "nnue-pytorch"
+url = "https://github.com/TadaoYamaoka/nnue-pytorch"
+commit = "ef5d7453ff760ffd4664383adbc1f42f35d38b36"
+licence = "none stated; a fork of a GPL-3.0 project"
+note = "a fork of the same, with the filter by quiescence"
+
+[[source]]
+name = "arasan"
+url = "https://github.com/jdart1/arasan-chess"
+commit = "3b2bb50dd8b77e4631ac8cd1da6c338887348250"
+licence = "its own, in LICENSE"
+note = "read for the filter in its self-play"
+
+[[source]]
+name = "leaf"
+url = "https://github.com/dan-homan/Leaf"
+commit = "2160b0af349d909998eb66375812d360f9dca1e9"
+licence = "GPL-3.0"
+note = "read for its records of filtering experiments and its filter"
+
+[[source]]
+name = "seer-training"
+url = "https://github.com/connormcmonigle/seer-training"
+commit = "d9ec877204eaccfdd7ae4716b3bec7b0f18fd2c4"
+licence = "none stated"
+note = "read for the filter in its data generator"
+
 # ---- waivers ---------------------------------------------------------------------------------
 # A match that is not a copy is excused here by the id the tool prints for it, with the reason.
 # The id names the kind of match, the file and the matched lines as they stand, so it stops
