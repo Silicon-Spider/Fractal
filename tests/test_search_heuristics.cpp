@@ -108,6 +108,10 @@
 //    its two switches in the option and tag cases; the sweep's rows with it on alone, with every late-move cap 1, and with all
 //    eight on; the depth-three case's defaults; and the chain digest with it and all eight devices on. The rows and digests
 //    of the eight devices are made with it off, as they were recorded.
+//  - neutral boards (search.hpp, NEUTRAL BOARDS; docs/gates/G1c-travel-and-checks.md), whose own suite is
+//    tests/test_search_neutral.cpp: its two switches in the option and tag cases, and a case of every node of the search with
+//    the whole order and all eight on, where the neutral boards change its turns. The sweep's rows and the digests are made
+//    with it off, as they were recorded.
 //  - the second review of commits 4 and 5 (at 142dfb9): check_h_nodes asks nothing of step 6 of a node cut short in its null
 //    search, holds the late-move cap of the searched depth at every node past step 4 and every turn the rank rule weighed
 //    (NodeReport::rank_weighed); an IIR node's reductions, caps and rank bar at d - 1, node limits with reverse futility, IIR
@@ -1220,12 +1224,14 @@ std::uint64_t digest(const SearchOutcome& out, bool even) {
 
 // THE DEFAULT OF EACH SWITCH as this tree leaves it: every one on. Each device was committed with its switch off (amendment
 // 1, B.1), and the piece's tenth commit turned all eight on together, here, in this one place: the options case and the tag
-// case read what they expect of SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1). The order's two
-// (search.hpp, BRANCHES LAST) came after the piece, on by default (docs/gates/G1c-turn-order.md).
+// case read what they expect of SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1). The order's four
+// (search.hpp, BRANCHES LAST and NEUTRAL BOARDS) came after the piece, on by default (docs/gates/G1c-turn-order.md and
+// G1c-travel-and-checks.md).
 const std::map<std::string, bool>& switch_defaults() {
   static const std::map<std::string, bool> defaults{{"history", true}, {"killers", true}, {"reverse_futility", true}, {"null_move", true},
                                                     {"iir", true},     {"late_move_caps", true}, {"lmr", true}, {"rank_pruning", true},
-                                                    {"branches_last_root", true}, {"branches_last_below", true}};
+                                                    {"branches_last_root", true}, {"branches_last_below", true},
+                                                    {"neutral_landing", true}, {"neutral_optional", true}};
   return defaults;
 }
 
@@ -1247,7 +1253,9 @@ TEST(heuristics_options_every_switch_on_by_default_off_in_plain_and_every_number
                              {"iir", &SearchOptions::iir},               {"late_move_caps", &SearchOptions::late_move_caps},
                              {"lmr", &SearchOptions::lmr},               {"rank_pruning", &SearchOptions::rank_pruning},
                              {"branches_last_root", &SearchOptions::branches_last_root},
-                             {"branches_last_below", &SearchOptions::branches_last_below}};
+                             {"branches_last_below", &SearchOptions::branches_last_below},
+                             {"neutral_landing", &SearchOptions::neutral_landing},
+                             {"neutral_optional", &SearchOptions::neutral_optional}};
   // The defaults of the switches as this tree leaves them (switch_defaults(): every one on since the tenth commit).
   const std::map<std::string, bool>& default_on = switch_defaults();
   CHECK_EQ(default_on.size(), std::size(switches));
@@ -1357,6 +1365,8 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
       {"rank_pruning", [](SearchOptions& x) { x.rank_pruning = !x.rank_pruning; }},
       {"branches_last_root", [](SearchOptions& x) { x.branches_last_root = !x.branches_last_root; }},
       {"branches_last_below", [](SearchOptions& x) { x.branches_last_below = !x.branches_last_below; }},
+      {"neutral_landing", [](SearchOptions& x) { x.neutral_landing = !x.neutral_landing; }},
+      {"neutral_optional", [](SearchOptions& x) { x.neutral_optional = !x.neutral_optional; }},
       {"history_max", [](SearchOptions& x) { x.history_max -= 1; }},
       {"killer_moves", [](SearchOptions& x) { x.killer_moves += 1; }},
       {"rfp_depth", [](SearchOptions& x) { x.rfp_depth += 1; }},
@@ -1417,7 +1427,7 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
     }
   }
   CHECK_EQ(refused, changes.size());
-  CHECK_EQ(changes.size(), std::size_t{34});
+  CHECK_EQ(changes.size(), std::size_t{36});
   // The same, a field of the tag itself at a time: the defaulted == compares each.
   using Field = std::function<void(TableTag::HeuristicsTag&)>;
   const std::vector<Field> fields = {
@@ -1431,6 +1441,8 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
       [](TableTag::HeuristicsTag& x) { x.rank_pruning = !x.rank_pruning; },
       [](TableTag::HeuristicsTag& x) { x.branches_last_root = !x.branches_last_root; },
       [](TableTag::HeuristicsTag& x) { x.branches_last_below = !x.branches_last_below; },
+      [](TableTag::HeuristicsTag& x) { x.neutral_landing = !x.neutral_landing; },
+      [](TableTag::HeuristicsTag& x) { x.neutral_optional = !x.neutral_optional; },
       [](TableTag::HeuristicsTag& x) { ++x.history_max; },
       [](TableTag::HeuristicsTag& x) { ++x.killer_moves; },
       [](TableTag::HeuristicsTag& x) { ++x.rfp_depth; },
@@ -1484,6 +1496,8 @@ TEST(heuristics_the_tag_holds_every_switch_and_every_number_by_name) {
   CHECK_EQ(defaults.rank_pruning, want.at("rank_pruning"));
   CHECK_EQ(defaults.branches_last_root, want.at("branches_last_root"));
   CHECK_EQ(defaults.branches_last_below, want.at("branches_last_below"));
+  CHECK_EQ(defaults.neutral_landing, want.at("neutral_landing"));
+  CHECK_EQ(defaults.neutral_optional, want.at("neutral_optional"));
   CHECK_EQ(defaults.history_max, 16384);
   CHECK_EQ(defaults.rfp_margin, 120);
   CHECK(defaults.late_move_cap == (std::array<std::int32_t, 4>{20, 32, 44, 56}));
@@ -1764,12 +1778,14 @@ struct SweepConfig {
 };
 
 // Every switch on, every number far from its default (the design's section 10): the sweep's "all on" row. The eight
-// devices' switches alone: this row, all_eight_far's and their floors were recorded before the order of branching moves
-// had its two (search.hpp, BRANCHES LAST), which have rows of their own below.
+// devices' switches alone: this row, all_eight_far's and their floors were recorded before the order had its four
+// (search.hpp, BRANCHES LAST and NEUTRAL BOARDS), which have rows of their own below.
 void all_on_far(SearchOptions& x) {
   x.set_heuristics(true);
   x.branches_last_root = false;
   x.branches_last_below = false;
+  x.neutral_landing = false;
+  x.neutral_optional = false;
   x.history_max = 1;
   x.killer_moves = 1;
   x.rfp_depth = fractal::kMaxPly;
@@ -2340,6 +2356,63 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
   CHECK(all.evaluated > 0);
   CHECK(pv_finite > 0);
   CHECK(quiet_cutoffs > 0);
+}
+
+TEST(heuristics_neutral_boards_with_every_device_on_every_node_held_where_they_change_the_turns) {
+  // The whole order (search.hpp, BRANCHES LAST and NEUTRAL BOARDS) with all eight devices on, at their defaults and far from them, on
+  // positions of deep_positions() where the neutral boards change which turns the search takes, or their order: every node held
+  // by check_h_nodes, and at depth 3 the claims of the main search's nodes from ply 2. Each is searched with them off as
+  // well, and must differ: few positions of the sweeps have two boards to play, and on the rest this would hold nothing new.
+  struct Form {
+    const char* name;
+    int turns;
+    bool limit;
+    int depth;
+    bool far;
+  };
+  const Form forms[] = {{"the defaults, quiescence 2, depth 2", 2, true, 2, false},
+                        {"all_eight_far, quiescence 0, limit off, depth 2", 0, false, 2, true},
+                        {"the defaults, quiescence 2, depth 3", 2, true, 3, false}};
+  HTally all;
+  std::size_t searches = 0;
+  std::size_t moved[std::size(forms)] = {};
+  for (std::size_t f = 0; f < std::size(forms); ++f) {
+    const Form& form = forms[f];
+    for (const Pos& p : deep_positions()) {
+      const bool small = p.name == "Small, seed 505, turn 3";
+      const bool optional = p.name == "an optional board for each side";
+      const bool wide = p.name == "wide_position(2, 0, 5)";
+      // (The first position under quiescence 2 costs more than all the others together, so it is left out there.)
+      if (!(form.depth == 3 ? optional : form.far ? small || optional || wide : wide)) continue;
+      Run runs[2];
+      SearchOptions o = h_options(form.turns, form.limit);
+      if (form.far) all_eight_far(o);
+      else o.set_heuristics(true);
+      o.branches_last_root = o.branches_last_below = true;
+      for (const bool on : {false, true}) {
+        o.neutral_landing = o.neutral_optional = on;
+        runs[on ? 1 : 0] = run_search(net1(), p.state, form.depth, o);
+      }
+      const std::string where = p.name + ", the whole order and all eight, " + form.name;
+      const std::vector<NodeLog>& with = runs[1].nodes;
+      const std::vector<NodeLog>& without = runs[0].nodes;
+      if (std::equal(with.begin(), with.end(), without.begin(), without.end(), [](const NodeLog& a, const NodeLog& b) { return a.rep.turns == b.rep.turns; })) {
+        t5d_test::record_failure(__FILE__, __LINE__, where + ": the neutral boards change no node's turns, so this holds nothing new");
+      } else {
+        ++moved[f];
+      }
+      check_outcome(runs[1].out, p.state, where);
+      if (form.depth == 3) all.add(check_h_nodes(with, 1, o, where, kDepthThreeClaimsFrom, false));
+      else all.add(check_h_nodes(with, 1, o, where));
+      ++searches;
+    }
+    CHECK(moved[f] > 0);
+  }
+  drop_qreferences();
+  std::printf("  %zu searches that the neutral boards change: %zu nodes (%zu q-nodes), %zu claims held to the reference, %zu of the main search's\n", searches, all.nodes,
+              all.q_nodes, all.claims, all.main_claims);
+  CHECK_EQ(searches, std::size_t{5});
+  CHECK(all.claims > 0 && all.main_claims > 0);
 }
 
 // ==== A table cut from a deeper entry (the design's section 6, "the depth a child's result is of") =============

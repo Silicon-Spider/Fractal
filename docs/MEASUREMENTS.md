@@ -2334,3 +2334,86 @@ Against the search before, four of the 475 are gained (t0db-0005 turn 30, 0261 t
 - **NM16's two clauses are not met by this search,** and both are nearer.
 - **The run reproduces the slice's pin,** checksum and ends.
 - **What they do not show.** Any target but this one: CI plays the slice's forty games. How strong the search is: a game's end says nothing of that.
+
+## 31. How NM16's 1,000 self-play games end with the travel fix in the order as well (2027-01-01)
+
+The 1,000 games of entry 30 again, on the default search of `phase-1c-travel-fix`: entry 30's search with NEUTRAL BOARDS on, both parts (`docs/gates/G1c-travel-and-checks.md`). The starts are the same. Every game is `go nodes N` on one thread and reads no clock, so no figure but the seconds depends on the machine.
+
+- **Machine:** the desktop, Ryzen 9 9900X (12 cores, 24 threads), 31 GB, Windows 11, the AVX-512 path. **Not quiet:** other sessions' builds and tests ran beside it, and filled the machine for its last quarter of an hour.
+- **The tool:** `fractal-selfplay`, MSYS2 ucrt64 g++ 16.2.0, Release, warnings as errors; SHA-256 `01eae847057581da6158a7ccbe07be3621223715a114cbf55cf61a1352012f9e`. A copy was played, so that no later build could change it.
+- **Commit:** `c0886b4` with the change uncommitted: `src/search.cpp` and `include/fractal/search.hpp` with the git blobs `d0005d1c` and `c8766203`. What changed in them after the run is one comment, and the pins of the bench and of the slice print the same on the finished tree.
+- **Settings and commands:** entry 30's, ten processes at once over forty ranges of 25 games, `--no-recheck`, then `--combine`. The two undecided games were played alone afterwards with the recheck on.
+- **When:** 1 January 2027, 10:49:20 to 11:23:53 (Sydney time). One run each.
+- **The run's checks on itself.** Each of the forty files ends "complete 25 games". The slice checksum is the pin's.
+
+### The run's closing lines
+
+```
+checksum 1973284710644041605 over 1000 games (0 to 999)
+slice checksum 16925465164101564386 over 40 games (every 25th)
+nm16: 1000 of 1000 games: 854 verdicts, 144 at the cap, 2 undecided, 0 faults: the whole run; NOT MET
+undecided: game 252 (game 252 nodes 333 | source set-up Misc - Timeline Battleground)
+undecided: game 604 (game 604 nodes 333 | source set-up Misc - Timeline Battleground)
+```
+
+### The ends
+
+| Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 to 15 (set-up starts, 300 nodes) | 10 | 1 | 0 | 5 | 0 | 16 |
+| 16 to 799 (set-ups with an opening) | 631 | 53 | 5 | 93 | 2 | 784 |
+| 800 to 999 (t0database starts) | 158 | 1 | 4 | 37 | 0 | 200 |
+| **All** | 799 | 55 | 9 | 135 | 2 | 1,000 |
+| Entry 30 | 816 | 41 | 7 | 134 | 2 | 1,000 |
+
+**854 of the 1,000 games end in a verdict, where 857 did in entry 30; 144 at the cap, where 141 did; and 2 undecided, where 2 did. No game had a fault. So NM16's self-play clause is still not met, by as many games as before.** 482 of the 1,000 games went another way than in entry 30, and 45 of those ended another way.
+
+**More games end in stalemate, 55 for 41.** 18 that ended in mate in entry 30 end in stalemate here, and 4 went the other way, which is more than chance gives (two-sided sign test, p = 0.004). 14 of the 18 are in two small set-ups, Timeline Formations and Timeline Strategos. Both kinds of end are verdicts, so the clause does not feel it. Why it happens was not looked into.
+
+### The undecided games
+
+| Game | Start | N | Opening | Engine turns | T | Boards | Timelines | Alone, with the recheck on (the detector under 102,400,000 nodes) |
+| ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 252 | set-up Misc - Timeline Battleground | 333 | 7/7 | 1 | 8 | 134 | 35 | stopped at that budget too, so whether it has a turn is not known |
+| 604 | set-up Misc - Timeline Battleground | 333 | 4/6 (the generator yielded none for the fifth) | 10 | 14 | 166 | 18 | a turn exists |
+
+Neither was undecided in entry 30, and entry 30's two (484 and 556) are not undecided here.
+
+### By set-up (the tool's first table), beside entry 30's ends
+
+| Group | Games | Mate | Stalemate | Turn cap | Board cap | Undecided | Entry 30: the same five |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Standard | 50 | 37 | 0 | 12 | 1 | 0 | 36, 0, 12, 2, 0 |
+| Standard - Turn Zero | 50 | 36 | 0 | 13 | 1 | 0 | 36, 0, 13, 1, 0 |
+| Standard - Two Timelines | 50 | 48 | 0 | 0 | 2 | 0 | 47, 0, 0, 3, 0 |
+| Standard - Half Reflected | 50 | 39 | 0 | 11 | 0 | 0 | 39, 0, 11, 0, 0 |
+| Standard - Defended Pawn | 50 | 44 | 0 | 5 | 1 | 0 | 45, 0, 4, 0, 1 |
+| Standard - Reversed Royalty | 50 | 42 | 0 | 8 | 0 | 0 | 42, 0, 8, 0, 0 |
+| Very Small - Open | 50 | 49 | 1 | 0 | 0 | 0 | 50, 0, 0, 0, 0 |
+| Very Small | 50 | 50 | 0 | 0 | 0 | 0 | 50, 0, 0, 0, 0 |
+| Small | 50 | 50 | 0 | 0 | 0 | 0 | 50, 0, 0, 0, 0 |
+| Focused - Just Kings | 50 | 23 | 4 | 23 | 0 | 0 | 24, 4, 22, 0, 0 |
+| Focused - Just Pawns | 50 | 33 | 4 | 13 | 0 | 0 | 35, 1, 14, 0, 0 |
+| Focused - Just Brawns | 50 | 37 | 0 | 13 | 0 | 0 | 37, 0, 13, 0, 0 |
+| Misc - Timeline Battleground | 50 | 48 | 0 | 0 | 0 | 2 | 49, 0, 0, 0, 1 |
+| Misc - Timeline Tactician | 50 | 47 | 3 | 0 | 0 | 0 | 46, 4, 0, 0, 0 |
+| Misc - Timeline Strategos | 50 | 37 | 13 | 0 | 0 | 0 | 40, 10, 0, 0, 0 |
+| Misc - Timeline Formations | 50 | 21 | 29 | 0 | 0 | 0 | 29, 21, 0, 0, 0 |
+| t0database starts | 200 | 158 | 1 | 37 | 4 | 0 | 161, 1, 37, 1, 0 |
+| **All** | 1,000 | 799 | 55 | 135 | 9 | 2 | 816, 41, 134, 7, 2 |
+
+Of 42,550 searches, 34 asked the detector at the root (entry 30: 17 of 42,246), 2 of them more than once, and 2 never had an answer, the two undecided games. The games' seconds sum to 15,898, on a crowded machine.
+
+### Mates in one, on the same search
+
+NM16's first clause was counted without running the tool's own count whole. That count, `fractal-searchcheck --mates start`, lists every legal turn at each of the 15,371 start positions with the generator and the detector alone, and holds the search's claim to the list. The list does not depend on the search, so entry 30's stands. The search alone was run on every position by a small program over the same library, in ten processes (10:36 to 10:54), and each claim's turn was checked by replay and the detector.
+
+| What | Entry 30's search | This search |
+| --- | ---: | ---: |
+| Of the 475 where the list shows a mate in one, found at depth one | 463 | 463 |
+| Of the 14,387 where it shows none, claimed | 0 | 0 |
+| Of the 509 it can't decide, claimed, and the turn mates | 38 | 38 |
+| Claimed turns that don't mate | 0 | 0 |
+| Nodes searched, all positions | 44,576,138 | 44,307,231 |
+
+**The claim is the same at every one of the 15,371 positions,** so the clause is still not met: 12 of 475 are missed, the same twelve. At all twelve the root's generator stops at its budget before it comes to the mating turn. The checksum of the tool's own count on this search was not taken.
