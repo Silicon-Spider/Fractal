@@ -58,8 +58,8 @@ option(FRACTAL_WERROR "Treat compiler warnings as errors" OFF)
 # checks alone run, each as a trap, with
 #   -DFRACTAL_SANITIZE=undefined -DCMAKE_CXX_FLAGS=-fsanitize-undefined-trap-on-error
 # In such a build the sweeps of tests/test_search_quiescence.cpp, tests/test_search_heuristics.cpp,
-# tests/test_search_order.cpp and tests/test_search_neutral.cpp take a sample of their positions through one
-# helper, tests/sanitiser_sample.hpp
+# tests/test_search_order.cpp, tests/test_search_neutral.cpp and tests/test_search_mate_check.cpp take a
+# sample of their positions through one helper, tests/sanitiser_sample.hpp
 # (docs/gates/G1c-quiescence.md, "The suite under the sanitisers"). The full sample: run the tests
 # with the environment variable FRACTAL_FULL_SAMPLE=1, which only a sanitised build reads.
 set(FRACTAL_SANITIZE "" CACHE STRING
@@ -303,7 +303,9 @@ add_library(fractal_core STATIC
   src/relations.cpp
   src/search.cpp
   src/timeman.cpp
-  src/tt.cpp)
+  src/tt.cpp
+  src/turn_clauses.cpp
+  src/turn_finder.cpp)
 target_include_directories(fractal_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 # The engine object (src/engine.cpp) runs its searches on threads of their own (Lazy SMP, NA8).
 find_package(Threads REQUIRED)
@@ -354,10 +356,14 @@ fractal_small_blocks(fractal)
 # 5.3, 6.1 steps 3, 4, 6 and 8; NT4, NA3, NA4): their options and tag, the typing of a result of
 # less depth than needed, every switch off as the quiescence piece's search node for node, and
 # every node's claims and stores to the same reference at the depth each is of (NM15 again).
+# test_turn_finder holds the turn finder, its clause search and the q-nodes' own generator budget
+# (docs/gates/G1c-selfplay-review.md) to the rules engine, the detector and every legal turn listed.
 # test_search_order holds the order of moves that make a timeline (spec 5.3, 5.5; NT3, NT6): every
 # option's score and every node's turns to the rule stated again in the test, and NM15 again.
 # test_search_neutral holds the score of the boards that no piece moves from (spec 5.3, NT3): every option's
 # score, every turn's sum, the order the search takes, and NM15 again.
+# test_search_mate_check holds the root's mate check (spec 5.4, 6.3; NM16) to the mates that turn
+# generators alone find, and the search after it to the one with the check off.
 # test_notation holds the text of 5DUCI to the moves and states of the rules engine (spec 11).
 # test_timeman holds the time manager's limits to hand-computed cases (spec 6, NA7); test_engine
 # the engine object - its options, its one end record a go, its limits and NE4's determinism -
@@ -396,6 +402,7 @@ add_executable(fractal-tests
   tests/test_search_base.cpp
   tests/test_search_driver.cpp
   tests/test_search_heuristics.cpp
+  tests/test_search_mate_check.cpp
   tests/test_search_neutral.cpp
   tests/test_search_order.cpp
   tests/test_search_quiescence.cpp
@@ -405,6 +412,7 @@ add_executable(fractal-tests
   tests/test_threads.cpp
   tests/test_timeman.cpp
   tests/test_tt.cpp
+  tests/test_turn_finder.cpp
   tests/test_turn_state.cpp
   engine/src/capi.cpp)
 target_include_directories(fractal-tests PRIVATE ${T5D_ENGINE_DIR}/tests)

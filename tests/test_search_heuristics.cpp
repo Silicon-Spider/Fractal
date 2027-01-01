@@ -1226,12 +1226,13 @@ std::uint64_t digest(const SearchOutcome& out, bool even) {
 // 1, B.1), and the piece's tenth commit turned all eight on together, here, in this one place: the options case and the tag
 // case read what they expect of SearchOptions' defaults and of the tag's from it (the last reviews, E1's F1). The order's four
 // (search.hpp, BRANCHES LAST and NEUTRAL BOARDS) came after the piece, on by default (docs/gates/G1c-turn-order.md and
-// G1c-travel-and-checks.md).
+// G1c-travel-and-checks.md), and so did the root's mate check (docs/gates/G1c-mate-check.md), the one switch here that the tag
+// does not hold.
 const std::map<std::string, bool>& switch_defaults() {
   static const std::map<std::string, bool> defaults{{"history", true}, {"killers", true}, {"reverse_futility", true}, {"null_move", true},
                                                     {"iir", true},     {"late_move_caps", true}, {"lmr", true}, {"rank_pruning", true},
                                                     {"branches_last_root", true}, {"branches_last_below", true},
-                                                    {"neutral_landing", true}, {"neutral_optional", true}};
+                                                    {"neutral_landing", true}, {"neutral_optional", true}, {"root_mate_check", true}};
   return defaults;
 }
 
@@ -1255,7 +1256,8 @@ TEST(heuristics_options_every_switch_on_by_default_off_in_plain_and_every_number
                              {"branches_last_root", &SearchOptions::branches_last_root},
                              {"branches_last_below", &SearchOptions::branches_last_below},
                              {"neutral_landing", &SearchOptions::neutral_landing},
-                             {"neutral_optional", &SearchOptions::neutral_optional}};
+                             {"neutral_optional", &SearchOptions::neutral_optional},
+                             {"root_mate_check", &SearchOptions::root_mate_check}};
   // The defaults of the switches as this tree leaves them (switch_defaults(): every one on since the tenth commit).
   const std::map<std::string, bool>& default_on = switch_defaults();
   CHECK_EQ(default_on.size(), std::size(switches));
@@ -1779,13 +1781,15 @@ struct SweepConfig {
 
 // Every switch on, every number far from its default (the design's section 10): the sweep's "all on" row. The eight
 // devices' switches alone: this row, all_eight_far's and their floors were recorded before the order had its four
-// (search.hpp, BRANCHES LAST and NEUTRAL BOARDS), which have rows of their own below.
+// (search.hpp, BRANCHES LAST and NEUTRAL BOARDS), which have rows of their own below; and before the root's mate check, which
+// enters no node for a row to hold (tests/test_search_mate_check.cpp has it).
 void all_on_far(SearchOptions& x) {
   x.set_heuristics(true);
   x.branches_last_root = false;
   x.branches_last_below = false;
   x.neutral_landing = false;
   x.neutral_optional = false;
+  x.root_mate_check = false;
   x.history_max = 1;
   x.killer_moves = 1;
   x.rfp_depth = fractal::kMaxPly;
@@ -2273,6 +2277,7 @@ TEST(heuristics_every_switch_on_every_node_held_at_depth_three) {
         all_on_far(o);
       } else {
         o.set_heuristics(true);
+        o.root_mate_check = false;  // it enters no node, and its calls of in_check are in no counter
       }
       const std::string where = p.name + ", depth 3, " + (far ? "the eight devices on, the numbers far from their defaults" : "every switch on, the defaults");
       calls.checks.clear();
@@ -2618,10 +2623,16 @@ SearchOptions with_history(int turns, bool limit, bool history) {
   return o;
 }
 
-// Every counter of an outcome by name and value, with the outcome as digest() takes it.
+// Every counter of an outcome by name and value, with the outcome as digest() takes it - every counter the
+// search had when the digests were recorded. The turn finder's (finder_...) came after them: it is off in
+// every search digested here, so they are held to zero and left out.
 std::uint64_t digest_all(const SearchOutcome& out, bool even) {
   std::uint64_t h = digest(out, even);
   for (const auto& [name, value] : fractal::named_counters(out.counters)) {
+    if (std::string(name).starts_with("finder_")) {
+      if (value != 0) t5d_test::record_failure(__FILE__, __LINE__, std::string(name) + " counted with the turn finder off");
+      continue;
+    }
     h = fnv(h, std::string(name));
     h = fnv(h, value);
   }
@@ -4505,6 +4516,7 @@ TEST(heuristics_internal_iterative_reduction_stores_at_one_less_as_found_and_ret
     o.deepen = false;
     o.iir = true;
     o.iir_min_depth = 2;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or each of them would have its turn
     const Run run = run_search(net1(), root, 3, o, unproven_at(std::make_shared<const std::vector<GameState>>(successors_with_a_turn(root))));
     const std::string where = "Very Small, start, the unproven fallback at IIR nodes, quiescence " + std::to_string(turns);
     fallback_runs.add(check_h_nodes(run.nodes, 1, o, where));

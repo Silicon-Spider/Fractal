@@ -41,7 +41,9 @@
 //     a clock seam that throws if read.
 // 13. protocol_info_lines_and_pv: every info line read by the reader, every pv replayed legally,
 //     every bestmove legal.
-// 14. protocol_mate_scores: `score mate 1` on a mate in one; `score mate 0` then `nobestmove` on a
+// 14. protocol_mate_scores: `score mate 1 lowerbound` at no node on a mate in one, which the root's
+//     mate check answers, and `score mate 1` from the search with the check off (the engine's
+//     search-options seam); `score mate 0` then `nobestmove` on a
 //     mated root (its two info lines equal whole, under a clock that never moves); `score cp 0`
 //     then `nobestmove` on a stalemate.
 // 15. protocol_mid_turn: the reason, then `nobestmove`; under `infinite`, only at stop.
@@ -1023,8 +1025,27 @@ TEST(protocol_info_lines_and_pv) {
 
 TEST(protocol_mate_scores) {
   const Watchdog dog("protocol_mate_scores");
-  // Mate in one: `score mate 1`, and the bestmove mates.
-  Session s;
+  // Mate in one: `score mate 1`, and the bestmove mates. The engine's answer is the root's mate check's (search.hpp): a lower
+  // bound, since no other turn was searched, and no node. (Its two info lines are compared whole: a clock that never moves.)
+  Session by_check(still_clock());
+  by_check.send("position " + args_of_state(mate_in_one()));
+  const std::vector<std::string> checked = by_check.go("go depth 3");
+  REQUIRE_EQ(checked.size(), std::size_t{3});
+  CHECK_EQ(checked[0], checked[1]);
+  const auto first = read_info(checked[1]);
+  REQUIRE(first.has_value());
+  CHECK_EQ(first->depth, 1);
+  CHECK_EQ(first->score_kind, std::string("mate"));
+  CHECK_EQ(first->score, std::int64_t{1});
+  CHECK_EQ(first->bound, std::string("lowerbound"));
+  CHECK_EQ(first->nodes, std::uint64_t{0});
+  const auto mating = read_bestmove(by_check.engine().position().turn_start, checked.back());
+  REQUIRE(mating.has_value());
+  CHECK(legal_turn(by_check.engine().position().turn_start, *mating));
+  // With the check off the root's own search finds it, exact.
+  fractal::EngineSeams off;
+  off.search_options = [](fractal::SearchOptions& o) { o.root_mate_check = false; };
+  Session s(off);
   s.send("position " + args_of_state(mate_in_one()));
   REQUIRE_EQ(s.count("info string"), std::size_t{0});
   const t5d::GameState root = s.engine().position().turn_start;
@@ -1062,8 +1083,8 @@ TEST(protocol_mate_scores) {
   CHECK(stale[1].find("score cp 0 ") != std::string::npos);
   CHECK(read_info(stale[1]).has_value() && read_info(stale[1])->bound.empty());
   CHECK_EQ(stale[2], std::string("nobestmove"));
-  std::printf("  mate in one: `%s` and `%s`; mated: `%s`; stalemated: `%s`, nobestmove after each\n",
-              got[got.size() - 2].substr(0, 26).c_str(), got.back().c_str(), mated[1].c_str(), stale[1].c_str());
+  std::printf("  mate in one: `%s` by the check, `%s` by the search, and `%s`; mated: `%s`; stalemated: `%s`, nobestmove after each\n",
+              checked[1].substr(0, 45).c_str(), got[got.size() - 2].substr(0, 26).c_str(), got.back().c_str(), mated[1].c_str(), stale[1].c_str());
 }
 
 // ==== 15. The mid-turn answer ==================================================================
@@ -1581,6 +1602,7 @@ TEST(protocol_no_turn) {
   seams.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
     o.detector_nodes = 1;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
   };
   seams.on_thread = [&self](int i) {
     fractal::Engine* e = self.load();

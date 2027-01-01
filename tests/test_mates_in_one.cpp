@@ -187,9 +187,20 @@ Facts facts_of(const GameState& s) {
   return f;
 }
 
+// The default search as the tool makes it, but for the root's mate check (search.hpp): these cases read what the root's own
+// search does at a mate in one, its children and its node's end, and the check would answer with no root searched. The
+// program's cases, and mates_the_default_search_answers_with_the_roots_mate_check, have it on.
 fractal::SearchOptions default_search() {
-  fractal::SearchOptions o;  // the default search, as the tool makes it
+  fractal::SearchOptions o;
   o.eval_cache = 16384;
+  o.root_mate_check = false;
+  return o;
+}
+
+// The default search whole, as the program has it.
+fractal::SearchOptions program_search() {
+  fractal::SearchOptions o = default_search();
+  o.root_mate_check = true;
   return o;
 }
 
@@ -257,6 +268,28 @@ TEST(mates_a_mate_on_one_board_is_found_at_depth_one) {
   const fm::Verdict v = examined(s);
   check_first_witness(f, v.enumeration);
   check_found("one board", s, f, v);
+}
+
+TEST(mates_the_default_search_answers_with_the_roots_mate_check) {
+  // The same three mates by one move with the check on, as the program has it: found, a claim with a lower bound, no child of
+  // the root met, and the mate confirmed by the second judge. And a mate of two moves, which the check cannot give.
+  fm::Examiner ex(boot(), program_search(), {});
+  int by_check = 0;
+  for (const GameState& s : {one_board(), by_a_jump(), quiet_late()}) {
+    const fm::Verdict v = ex.examine(s);
+    CHECK(v.cls == fm::Class::Found);
+    CHECK(v.look.result == (fractal::SearchResult{fractal::mating_at(1), fractal::Bound::Lower, true}));
+    CHECK(!v.look.witness_child_met);
+    CHECK_EQ(v.look.counters.nodes, std::uint64_t{0});
+    CHECK(v.look.judge == fm::Judge::NoTurn);
+    ++by_check;
+  }
+  const fm::Verdict two = ex.examine(on_two_boards());
+  CHECK(two.cls == fm::Class::Found);
+  CHECK(two.look.result.bound == fractal::Bound::Exact);
+  CHECK(two.look.witness_child_met);
+  CHECK(two.look.judge == fm::Judge::NoTurn);
+  std::printf("  %d mates by one move found by the check, LOWER, no node; one of two moves by the search; each confirmed by the second judge\n", by_check);
 }
 
 TEST(mates_a_mate_by_a_jump_is_found_at_depth_one) {
@@ -1324,7 +1357,7 @@ TEST(mates_the_program_prints_counts_equal_to_the_positions_summed_one_by_one) {
   // The sums, position by position, through the library's parts.
   std::uint64_t turns = 0, in_check = 0, calls = 0, det_nodes = 0, gen_nodes = 0, search_nodes = 0;
   std::size_t no_mate = 0, with_mate = 0, found = 0;
-  fm::Examiner ex(boot(), default_search(), {});
+  fm::Examiner ex(boot(), program_search(), {});
   for (const fm::Position& p : set) {
     const fm::Verdict v = ex.examine(p.state);
     turns += v.enumeration.turns;
@@ -1357,7 +1390,7 @@ TEST(mates_the_program_prints_counts_equal_to_the_positions_summed_one_by_one) {
   tight.detector_nodes = kTightDetectorNodes;
   std::uint64_t tight_nodes = 0;
   std::size_t tight_undecided = 0;
-  fm::Examiner tex(boot(), default_search(), tight);
+  fm::Examiner tex(boot(), program_search(), tight);
   for (const fm::Position& p : set) {
     const fm::Verdict v = tex.examine(p.state);
     tight_nodes += v.enumeration.detector_nodes;
@@ -1402,11 +1435,19 @@ std::vector<std::pair<std::string, std::string>> printed_options(const fractal::
       {"branches_last_below", on(o.branches_last_below)},
       {"neutral_landing", on(o.neutral_landing)},
       {"neutral_optional", on(o.neutral_optional)},
+      {"root_mate_check", on(o.root_mate_check)},
+      {"root_mate_nodes", std::to_string(o.root_mate_nodes)},
+      {"root_mate_stored", std::to_string(o.root_mate_stored)},
+      {"root_mate_total", std::to_string(o.root_mate_total)},
       {"generator_nodes", std::to_string(o.generator_nodes)},
       {"generator_stored", std::to_string(o.generator_stored)},
       {"detector_nodes", std::to_string(o.detector_nodes)},
       {"detector_stored", std::to_string(o.detector_stored)},
       {"root_detector_retries", std::to_string(o.root_detector_retries)},
+      {"turn_finder", fractal::turn_finder_use_name(o.turn_finder)},
+      {"turn_finder_nodes", std::to_string(o.turn_finder_nodes)},
+      {"turn_finder_conflicts", std::to_string(o.turn_finder_conflicts)},
+      {"quiescence_generator_nodes", std::to_string(o.quiescence_generator_nodes)},
       {"node_limit", o.node_limit ? std::to_string(*o.node_limit) : std::string("none")},
       {"table_entries", std::to_string(o.table_entries)},
       {"hint_replay", on(o.hint_replay)},
@@ -1464,7 +1505,7 @@ TEST(mates_the_programs_search_is_the_default_search_with_the_engines_net) {
               compared, d.eval_cache);
   // Not vacuous: the seam was called and every option compared.
   CHECK_EQ(compared, want.size());
-  CHECK_EQ(compared, std::size_t{32});
+  CHECK_EQ(compared, std::size_t{40});
 }
 
 // The program's --times file: the places of the positions it took, in order.
@@ -1590,8 +1631,14 @@ TEST(mates_the_program_fails_on_a_planted_miss_and_on_a_planted_false_mate) {
   CHECK(has(m.text, "missed: 1\n"));
   CHECK(has(m.text, "findings: 1\n"));
   CHECK(has(m.text, "  MISSED at t0db-0001 turn 6 "));
-  // The witness's successor reached the search's look: its child is reported as the search met it.
-  CHECK(has(m.text, "the witness's child: searched as root child "));
+  // The mate is one move, so the root's mate check answers and no child of the root is searched.
+  CHECK(has(m.text, "the witness's child: never searched"));
+  // Where the mate is a turn of two moves the root is searched: the witness's successor reached the search's look, and its
+  // child is reported as the search met it.
+  const Ran two = program(r, {"--mates", "all", "--records", r.records}, miss, [](const std::string&) { return std::vector<GameState>{on_two_boards()}; });
+  CHECK_EQ(two.status, 1);
+  CHECK(has(two.text, "missed: 1\n"));
+  CHECK(has(two.text, "the witness's child: searched as root child "));
   const std::string msum = checksum_of(m.text);
   REQUIRE(!msum.empty());
   const Ran m_right = program(r, with(r.base(), {"--expect", msum}), miss);
@@ -1780,6 +1827,83 @@ TEST(mates_each_undecided_line_and_every_times_row_say_the_searchs_claim) {
               set[6].where.c_str(), rows2[0].second.c_str(), rows2[1].second.c_str(), rows3[6].second.c_str());
   // Not vacuous: the rows were read, eight a run.
   CHECK_EQ(claims_in(times1).size(), std::size_t{8});
+}
+
+// A detector that calls every position checkmate, its search run to its end: what the second judge is there for.
+t5d::MateResult always_checkmate(const GameState&, t5d::Detector, const t5d::SearchBudget&) {
+  t5d::MateResult r;
+  r.verdict = t5d::Outcome::Checkmate;
+  r.stats.exhaustive = true;
+  return r;
+}
+
+TEST(mates_a_second_judge_confirms_or_refutes_the_detectors_mate) {
+  const fm::Budgets b;
+  CHECK(fm::judge_mate(fractal_test::hand_built_checkmate(), b) == fm::Judge::NoTurn);
+  // No legal turn and no check is a stalemate; a check with an answer is no mate.
+  CHECK(fm::judge_mate(fractal_test::hand_built_stalemate(), b) == fm::Judge::Refuted);
+  const GameState s = check_no_mate();
+  const Facts f = facts_of(s);
+  REQUIRE(f.mating == 0);
+  std::optional<std::vector<Move>> checking;
+  for (const std::vector<Move>& t : f.others) {
+    GameState g = s;
+    for (const Move& m : t) g.apply(m);
+    g.submit();
+    if (!checking && t5d::in_check(g)) {
+      checking = t;
+      CHECK(fm::judge_mate(g, b) == fm::Judge::Refuted);
+    }
+  }
+  REQUIRE(checking.has_value());
+  // The naive detector's word on the same three, and nothing where it does not finish.
+  CHECK(fm::naive_word(fractal_test::hand_built_checkmate(), b) == std::optional<bool>(true));
+  CHECK(fm::naive_word(fractal_test::hand_built_stalemate(), b) == std::optional<bool>(false));
+  CHECK(fm::naive_word(s, b) == std::optional<bool>(false));
+  fm::Budgets starved;
+  starved.detector_nodes = 1;
+  CHECK(!fm::naive_word(fractal_test::hand_built_checkmate(), starved).has_value());
+  // It overrules the generator, which shares its search with the other detector, and its silence changes nothing.
+  CHECK(fm::weigh(fm::Judge::NoTurn, false) == fm::Judge::Refuted);
+  CHECK(fm::weigh(fm::Judge::NoTurn, true) == fm::Judge::NoTurn);
+  CHECK(fm::weigh(fm::Judge::NoTurn, std::nullopt) == fm::Judge::NoTurn);
+  CHECK(fm::weigh(fm::Judge::Unfinished, true) == fm::Judge::Unfinished);
+  // One node does not bring the generator to its end.
+  fm::Budgets one;
+  one.generator_nodes = 1;
+  CHECK(fm::judge_mate(fractal_test::hand_built_checkmate(), one) == fm::Judge::Unfinished);
+  // Left so, the claim stands on the detector's word, and is counted as unfinished and not as confirmed.
+  fm::Examiner hurried(boot(), program_search(), one);
+  const fm::Verdict left = hurried.examine(one_board());
+  CHECK(left.look.judge == fm::Judge::Unfinished);
+  CHECK(left.look.turn_check == fm::TurnCheck::Mates);
+  fm::Tally unfinished;
+  fm::add(unfinished, {one_board(), "here", 1}, left);
+  CHECK_EQ(unfinished.judged_unfinished, std::size_t{1});
+  CHECK_EQ(unfinished.judged_no_turn, std::size_t{0});
+  // Through the examination: a search that claims that checking turn mates, and a detector that says so too. The detector's
+  // word alone would count it found; the judge makes it a false mate, and a finding.
+  fm::Seams lying;
+  lying.detect_mate = &always_checkmate;
+  lying.on_outcome = [&checking](fractal::SearchOutcome& out) {
+    out.result = fractal::SearchResult{fractal::mating_at(1), fractal::Bound::Lower, true};
+    out.turn = *checking;
+  };
+  const fm::Verdict v = examined(s, {}, lying);
+  CHECK(v.look.judge == fm::Judge::Refuted);
+  CHECK(v.look.turn_check == fm::TurnCheck::NotMate);
+  CHECK(v.cls == fm::Class::FalseMate);
+  CHECK(fm::finding_line({s, "here", 1}, v).find("the second judge refutes it") != std::string::npos);
+  fm::Tally t;
+  fm::add(t, {s, "here", 1}, v);
+  CHECK_EQ(t.judged_refuted, std::size_t{1});
+  CHECK_EQ(fm::finding_count(t), std::size_t{1});
+  // And the program's line, on records with one mate.
+  Records r;
+  const Ran ran = program(r, r.base());
+  CHECK_EQ(ran.status, 0);
+  CHECK(has(ran.text, "run to its end: 1 confirmed (1 of them by the naive detector too, which shares no search with it), 0 refuted, 0 not finished"));
+  std::printf("  checkmate confirmed, a stalemate and an answered check refuted, one node unfinished; a mate that the search and a lying detector agree on is a false mate\n");
 }
 
 }  // namespace

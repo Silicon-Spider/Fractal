@@ -63,6 +63,8 @@ On 1 January 2027 the owner was shown what the note's ideas gain and asked what 
 
 **Its second run** (`5aaae60`) stopped the address sanitiser at a fault of the base branch's own, which fails there too (run 53069480338): a test of `test_search_neutral.cpp` gave a scorer ordering values that were gone before it read them. The mend is the one of `399d42f` on `phase-1c-mate-check`, the test file alone, so the two branches merge alike.
 
+**The base merged in** (`dbce987`, later the same day: the self-play review of pull request 15 and the mate check of 19). No engine file was in conflict. The bench signature is the same, and 41 self-play games (3 to 963 by 24) are the new base's line for line, in 0.60 of its time. The scalar pass has three parts there, and the two new suites run in the first. The six inventories are recorded again on the merge. The measurement is entry 42; its figures are those taken on `9d73e3c`.
+
 ## What this doesn't show
 
 - **Strength.** The search is the same, so at equal nodes it plays the same. What the time is worth on the clock wasn't played.

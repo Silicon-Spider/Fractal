@@ -303,6 +303,8 @@ SearchOptions Engine::search_options() const {
   o.eval_cache = static_cast<std::size_t>(d.cache_entries);
   o.table_entries = static_cast<std::size_t>(d.table_entries);
   o.root_detector_retries = retries_;
+  o.turn_finder = turn_finder_;
+  o.quiescence_generator_nodes = quiescence_generator_nodes_;
   // A test seam (EngineSeams::search_options), unset in play.
   if (seams_.search_options) seams_.search_options(o);
   // The engine owns the table's generation (header comment, "The threads"), whatever the seam did.
@@ -380,6 +382,27 @@ std::optional<std::string> Engine::set_root_detector_retries(int retries) {
   return std::nullopt;
 }
 
+std::optional<std::string> Engine::set_turn_finder(TurnFinderUse use) {
+  if (on_search_thread()) return refused_on_search_thread("turn finder");
+  std::lock_guard<std::mutex> j(join_m_);
+  if (auto e = settle("turn finder")) return e;
+  if (use != TurnFinderUse::Off && use != TurnFinderUse::AfterDetector && use != TurnFinderUse::BeforeDetector) {
+    return "turn finder: " + std::to_string(static_cast<int>(use)) + " is none of its uses";
+  }
+  if (use != turn_finder_) dirty_ = true;
+  turn_finder_ = use;
+  return std::nullopt;
+}
+
+std::optional<std::string> Engine::set_quiescence_generator_nodes(std::uint64_t nodes) {
+  if (on_search_thread()) return refused_on_search_thread("quiescence generator nodes");
+  std::lock_guard<std::mutex> j(join_m_);
+  if (auto e = settle("quiescence generator nodes")) return e;
+  if (nodes != quiescence_generator_nodes_) dirty_ = true;
+  quiescence_generator_nodes_ = nodes;
+  return std::nullopt;
+}
+
 std::optional<std::string> Engine::build() {
   if (!dirty_) return std::nullopt;
   searches_.clear();
@@ -387,11 +410,14 @@ std::optional<std::string> Engine::build() {
   const MemoryDivision d = division();
   try {
     table_ = std::make_shared<TranspositionTable>(static_cast<std::size_t>(d.table_entries));
-    const SearchOptions o = search_options();
+    SearchOptions o = search_options();
     for (int i = 0; i < d.threads; ++i) {
       SearchSeams s;
       s.should_stop = [this, i]() { return poll(i); };
+      // The root's mate check is the main thread's alone (header comment, "The threads"); its looks count no node.
+      if (i > 0) o.root_mate_check = false;
       if (i == 0) {
+        s.told_to_stop = [this]() { return told_to_stop(); };
         s.on_iteration = [this](const IterationReport& it) { on_iteration(it); };
         // The root searches, seen for the end record (header comment): the main thread only.
         s.on_node = [](const NodeReport& rep) { note_node(rep); };
@@ -543,15 +569,21 @@ std::optional<std::string> Engine::wait() {
 
 // ==== The threads ====================================================================
 
-bool Engine::poll(int thread) {
+bool Engine::told_to_stop() {
   Run& r = *run_;
-  if (stop_.load(std::memory_order_relaxed) || r.halt.load(std::memory_order_relaxed)) return true;
+  if (stop_.load(std::memory_order_relaxed)) return true;
   // The wall clock's hard limit, tested by every thread (header comment, "The time"): whichever
   // thread is on a core when it passes sees it and halts the others.
   if (r.poll_clock && now_us() - r.start_us >= r.hard_us) {
     r.halt.store(true);
     return true;
   }
+  return false;
+}
+
+bool Engine::poll(int thread) {
+  Run& r = *run_;
+  if (r.halt.load(std::memory_order_relaxed) || told_to_stop()) return true;
   // The shared count (more threads under a cap): at most N polls answer "go on".
   if (r.sum_cap && r.counted.fetch_add(1, std::memory_order_relaxed) >= *r.sum_cap) {
     r.halt.store(true);
@@ -686,6 +718,7 @@ EndRecord Engine::search(Run& run) {
   end.line = out.line;
   end.counters = out.counters;
   end.root_detector = run.root_watch.record;
+  end.mate_check = out.mate_check;
   end.thread_nodes.reserve(static_cast<std::size_t>(run.threads));
   end.thread_nodes.push_back(out.counters.nodes);
   end.thread_q_nodes.reserve(static_cast<std::size_t>(run.threads));

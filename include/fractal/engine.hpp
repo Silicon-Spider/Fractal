@@ -72,6 +72,18 @@
 // thread. A thread's first root is always entered without a poll, so the threads' nodes sum to
 // at most N + t: the sum passes the cap by at most the thread count.
 //
+// THE ROOT'S MATE CHECK (search.hpp) comes before the main thread's first root. It enters no node, so
+// no node cap bounds it and its own limit does (SearchOptions::root_mate_total) - not even where the
+// helpers use up a cap that the threads share, and so halt the run, while the main thread is checking.
+// Before each move it asks SearchSeams::told_to_stop, which the engine answers from the stop flag and
+// the wall clock's hard limit alone (told_to_stop()) and not through a poll: a poll takes one node from
+// the shared count, and the check would spend a small cap before the search began. Told to stop, the
+// check ends and the first root is entered: the engine then has a turn where that root's generator
+// yields one or its detector finds one at the first call. The retries after that call are the stop's and
+// the clock's to end, as they are without the check (above), and the check may have used some of that
+// time. The search of a mate it proves is over at once: 0 nodes on the main thread, one info record of
+// depth 1, and the helpers are halted.
+//
 // THE ROOT'S DETECTOR RETRIES (search.hpp, "The stop predicate"; base ruling 2). A root whose
 // generator yielded no turn asks its detector again, its budgets doubled, up to forty times.
 // Those retries are polled by the stop predicate alone, never by the search's node limit. So:
@@ -94,6 +106,13 @@
 // and nothing stops asks its detector at most r + 1 times; if the last call is stopped by its
 // budget, the go ends NoTurn, not marked stopped, with the reason "no legal turn was found, and
 // none was proven absent".
+//
+// TWO SETTINGS NO COMMAND REACHES. set_turn_finder (SearchOptions::turn_finder, AfterDetector by default)
+// and set_quiescence_generator_nodes (SearchOptions::quiescence_generator_nodes, 0 by default) are
+// set as the retries are, for NM16's self-play tool, and rebuild the table and the searches as
+// they do (both are in the table's tag). The turn finder is asked once a detector has stopped, by the
+// owner's ruling of 1 January 2027 (docs/gates/G1c-selfplay-review.md, ruling 1); a budget of the
+// q-nodes' own is a proposal that was not taken up. 5DUCI has no option for either.
 //
 // THE ROOT'S DETECTOR IN THE END RECORD (EndRecord::root_detector). The end record carries the
 // main thread's search counters (EndRecord::counters, SearchOutcome::counters) and, because the
@@ -132,6 +151,8 @@
 // each go advances it by exactly one, whatever t is; a go refused because its main thread could
 // not be started has advanced it too. The answer is the main thread's outcome;
 // when it ends, the helpers are told to stop and are joined before the end record is built.
+// The root's mate check is the main thread's alone: the helpers' searches are built with
+// SearchOptions::root_mate_check off, which the table's tag does not hold (tt.hpp).
 // Only the main thread's iterations make info records; a record's nodes are the main thread's
 // count (main_nodes) plus the helpers' polls so far (approximate with t > 1); the end record's
 // are the exact sum of every thread's count after the join, and it carries each thread's count
@@ -375,6 +396,8 @@ struct EndRecord {
   SearchCounters counters;
   /// The main thread's root searches and their detector (header comment).
   RootDetectorRecord root_detector;
+  /// What the root's mate check did (search.hpp, "The root's mate check"): none of it is in `counters`.
+  RootMateReport mate_check;
 };
 
 /// Where the engine's records go (header comment, "The end record").
@@ -444,6 +467,11 @@ class Engine {
   /// a sink). No 5DUCI command reaches it.
   std::optional<std::string> set_root_detector_retries(int retries);
   int root_detector_retries() const noexcept { return retries_; }
+  /// The turn finder's use, and a q-node's generator budget (SearchOptions::turn_finder and
+  /// quiescence_generator_nodes; the header comment, "Two settings no command reaches"): nothing,
+  /// or why it was refused (a use there is none of, a search running, a sink).
+  std::optional<std::string> set_turn_finder(TurnFinderUse use);
+  std::optional<std::string> set_quiescence_generator_nodes(std::uint64_t nodes);
 
   /// Builds the net's searches, the table and the threads' evaluators if an option changed
   /// since the last build: nothing, or why it could not (the next go then ends Failed).
@@ -501,6 +529,10 @@ class Engine {
  private:
   struct Run;
 
+  // stop() called, or the wall clock's hard limit passed (which halts the run): nothing is counted.
+  bool told_to_stop();
+  // A thread's stop predicate: the run halted, told_to_stop(), or the node cap that several threads share, of which
+  // it takes one node.
   bool poll(int thread);
   void on_iteration(const IterationReport& it);
   void main_thread(Run* run);
@@ -523,6 +555,8 @@ class Engine {
   std::int64_t nodestime_ = kNodestimeDefault;
   std::string eval_file_;
   int retries_ = kMaxRootDetectorRetries;
+  TurnFinderUse turn_finder_ = SearchOptions{}.turn_finder;
+  std::uint64_t quiescence_generator_nodes_ = 0;
   // What they build.
   std::unique_ptr<Net> net_;
   bool dirty_ = true;
