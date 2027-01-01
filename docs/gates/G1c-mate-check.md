@@ -6,10 +6,29 @@ Built on 1 January 2027 on the branch `phase-1c-mate-check`. The branch was cut 
 
 - **It is built and on by default.** Before its first iteration the root tries every single move for mate, those that travel first. A mate that it proves is the engine's turn.
 - **NM16's mates in one: 475 of 475 found at depth one,** where the search before found 463. There is no false mate in all 15,371 start positions. So the clause holds wherever the count can decide. At the other 509 positions it is unchecked, as before (ruling 2).
-- **NM16's self-play: 859 verdicts, 139 at the cap, 2 undecided, no fault** in the 1,000 games, where it was 854, 144 and 2. So the clause is not met, by two games: game 252, where the detector decides nothing within 102,400,000 nodes either; game 604, where the detector finds a legal turn when it is given more nodes.
+- **NM16's self-play, before the turn finder came in: 859 verdicts, 139 at the cap, 2 undecided, no fault** in the 1,000 games, where it was 854, 144 and 2. So the clause was not met by the check alone, by two games. **With the turn finder it is met (the next section).** The two: game 252, where the detector decides nothing within 102,400,000 nodes either; game 604, where the detector finds a legal turn when it is given more nodes.
 - **It costs about 0.06 ms a search** at self-play's turn starts, 0.06% of the time of the 300-node search beside it, and gains +41 Elo there (31 to 52) with the bootstrap net.
 - **With the switch off, every pin of the base comes out unchanged.** With it on, four moved, each recorded by its own command. The bench's signature is not one of them.
-- **G1c has not passed.** NM16's second clause and NN12 are still open.
+- **G1c has not passed.** NN12 is still open, and so are rulings on how NM16's first clause is read (ruling 2).
+
+## With the turn finder (merged later on 1 January 2027)
+
+`phase-1c-search` has since taken in the turn finder and the new self-play tool (pull request 15, [G1c-selfplay-review.md](G1c-selfplay-review.md)), and this branch was brought up to it at `c60bdf2`. The figures in the rest of this report are of the search without the finder, but where they say otherwise.
+
+- **NM16's self-play clause is met: none of the 1,000 games ends undecided.** 861 end in a verdict and 139 at the cap, with no fault ([MEASUREMENTS.md](../MEASUREMENTS.md) entry 41). Games 252 and 604 both end in mate.
+- **NM16's mates in one:** still 475 of 475, by the whole count made again, with the same checksum.
+- **The two changes don't meet.** The check runs before the search and the finder inside it, where a detector has stopped. Every pin recorded here stands with both in: the bench's signature, both self-play checksums, and the search check's lines with the mates line.
+- **What the merge changed in the tests:** the self-play tool's list of search options holds the check's switch and its three numbers. Two cases of `tests/test_selfplay.cpp` followed games that the check now ends sooner. One plays with the check off, and the other looks for a game in place of naming one.
+- **CI has three scalar-path sanitiser jobs now.** The check's suite stays in the first. By the base's projections ([G1c-selfplay-review.md](G1c-selfplay-review.md), "The sanitiser jobs") and this report's growths, all stay under their marks:
+
+  | Job | Projection | Mark |
+  | --- | ---: | ---: |
+  | Address and undefined behaviour, widest path | 601 + 1,900 x 1.014 = 2,528 s | 2,700 s |
+  | Scalar path, first half | 1,537 + 59, the check's share of the half as it was, = 1,596 s | 2,700 s |
+  | Scalar path, third part | about 1,650 s, nothing added | 2,700 s |
+  | Scalar path, second half | 2,652 s, nothing added | 2,700 s |
+  | Thread, the suites that start threads | 171 + 1,692 x 1.058 = 1,962 s | 2,400 s |
+  | Thread, the other suites | 1,946 s, nothing added | 2,400 s |
 
 ## What it does
 
@@ -239,5 +258,5 @@ For the owner's next revision, with the rows of the turn-order and travel-fix re
 - **Into `phase-1c-search`.** The branch holds that branch as of `9d73e3c` (pull requests 14, 16, 17 and 18), so it goes in without a conflict while nothing newer does.
 - **The merge was made here,** in a commit of its own. All 19 conflicts were two additions to the same list, and both sides were kept. The pins and NM16's two counts were then taken again on the combined search, as the travel fix's report asks. The work before the merge ends at `60e3cf9`.
 - **Before a push:** the sanitiser jobs' projection (above). `phase-1c-search` itself still has the test that fails two of them: this branch brings the mend.
-- **Pull request 15,** `1c-Self-Play-Adjustment`, changes the same lists in eight files, and the next number in `MEASUREMENTS.md`.
+- **Pull request 15,** `1c-Self-Play-Adjustment`, was merged first, and this branch was brought up to it in a merge of its own (`a521f86`).
 - Change 3, the rule for loops in self-play, is no part of this. A branch for it exists, `phase-1c-loop-rule`.

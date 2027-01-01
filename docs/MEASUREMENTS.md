@@ -2992,3 +2992,57 @@ A scratch match, not a test under §12.3: each search against itself with the ch
 | Entry 31's | 353 | 259 | 188 | +41.0 (30.6 to 51.5) |
 
 The two sides play the same moves until the check finds a mate that the other search misses, so this shows the size of the gain.
+
+## 41. The 1,000 games with the mate check and the turn finder together: none ends undecided (2027-01-01)
+
+Entry 40's 1,000 games again on the merge of `phase-1c-search` at `c60bdf2` into this branch, where the turn finder is asked once a detector has stopped (entry 39). **861 games end in a verdict, 139 at the cap, none undecided and none with a fault. So NM16's self-play clause is met with both in.** Entry 40, the mate check without the finder, has 859, 139 and 2. Entry 39, the finder without the check, has 856, 144 and 0.
+
+- **Machine:** entry 33's, Linux, g++ 13.3.0, Release. Not quiet: the test suite ran beside it.
+- **The tool:** `fractal-selfplay` at `a521f86`, the merge. An unchanged build, and the tool's defaults.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --jobs 3 --journal run.journal --progress --commit a521f86 --machine "..." > run.txt
+  ```
+
+- **One run, never stopped,** in 2,543 s. `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 10550619709486778779 over 1000 games (0 to 999)
+slice checksum 428742246481572561 over 40 games (every 25th)
+second check: 568 verdicts agreed by the naive detector, 337 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 861 verdicts, 139 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap
+```
+
+**The slice's checksum is entry 40's and the pin's,** so the finder changes none of its forty games here either.
+
+| Games | Mate | Stalemate | Board cap | Turn cap | Undecided | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| The mate check and the finder | 811 | 50 | 4 | 135 | 0 | 1,000 |
+| The mate check alone (entry 40) | 809 | 50 | 4 | 135 | 2 | 1,000 |
+| The finder alone (entry 39) | 801 | 55 | 9 | 135 | 0 | 1,000 |
+
+**Games 252 and 604, which entry 40 leaves undecided, both end in mate.** 15 of the 40,322 searches asked the root's detector, none of them twice.
+
+### Mates in one, on the same search
+
+`fractal-searchcheck --mates start --records build/t0db --jobs 3`, whole, from the same build and on the same machine:
+
+```
+examined: 15371
+with a mate in one (the enumeration's witness): 475
+found at depth one: 475
+missed: 0
+false mates: 0 (where no legal turn mates: 0; whose turn does not replay or mate: 0)
+no mate in one, none claimed: 14387
+undecided: 509 (the enumeration's budget: 508; a detector's budget: 1; the search's turn: 0; of them, the search's mate confirmed by replay and detector: 41)
+the search's mates judged again by a turn generator run to its end: 516 confirmed (379 of them by the naive detector too, which shares no search with it), 0 refuted, 0 not finished within the enumeration's budget
+checksum over (class, existence, turns, detector calls, the search's claim) of every position in order: 16208580811598138994
+findings: 0
+```
+
+**Entry 40's checksum, 16208580811598138994:** the same claim at every one of the 15,371 positions. So the turn finder changes none of them, and 475 of the 475 mates in one that the enumeration knows are found on the search that plays the games above.
+
+### What it does not show
+
+Strength with both in. The games with the rule for loops, which is ruled and not in: 135 of the 139 games at the cap stop at the cap of turns.
