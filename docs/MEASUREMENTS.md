@@ -2796,3 +2796,68 @@ With these two games played again at four retries and the other 998 kept, the to
 
 - **NM16 is not met as a whole.** Its first clause is not: 463 of 475 mates in one are found (entry 30).
 - **The search is not finished.** The mate check and the rule for loops, both ruled on 1 January 2027, change games, so the 1,000 are played again once they are in.
+
+## 38. The 1,000 games on the search with the travel fix, the turn finder asked after the detector: none ends undecided (2027-01-01)
+
+The 1,000 games of entry 31 again, with the turn finder on: a node whose generator yields nothing asks the detector first, as it does now, and the finder only once the detector's first call has stopped (`--turn-finder after`). **856 games end in a verdict, 144 at the cap, none undecided and none with a fault.** That is what NM16's self-play clause asks for. The finder is off by default, so this is not the search as it stands, which leaves 2 undecided (entry 31). Whether it goes on is `docs/gates/G1c-selfplay-review.md`, ruling 1.
+
+- **Machine:** entry 33's, not quiet: the whole test suite and sanitiser builds ran beside the first third.
+- **The tool:** `fractal-selfplay` at `0a4fe1a`, the merge of the travel fix into this branch, by g++ 13.3.0 in Release. An unchanged build.
+- **Settings:** entry 31's, but for `--turn-finder after` and `--retries 10`. The q-nodes keep the generator budget of every other node.
+
+  ```
+  fractal-selfplay --records build/t0db --no-recheck --turn-finder after --retries 10 --jobs 4 --journal after.journal --progress --commit 0a4fe1a --machine "..." > after.txt
+  ```
+
+- **The ten retries do nothing here.** No root asks its detector a second time, so any number of retries gives these games. Games 252 and 604 and the slice were also played at the tool's own four: their records are equal.
+- **Stopped once, at game 367,** and gone on with from its journal with four threads in place of two. `--combine` took its output: every record was played again and agrees with its line.
+
+```
+checksum 6669196576172761570 over 1000 games (0 to 999)
+slice checksum 16925465164101564386 over 40 games (every 25th)
+second check: 361 verdicts agreed by the naive detector, 539 left undecided (the lines of 1000 of 1000 games say)
+memory ceiling: 0 generators, 0 detector calls and 0 checks of a verdict stopped by it (the lines of 1000 of 1000 games say)
+nm16: 1000 of 1000 games: 856 verdicts, 144 at the cap, 0 undecided, 0 faults: every game played ended in a verdict or at the cap
+```
+
+**The slice's checksum is the pin's:** the finder changes none of its forty games.
+
+### The ends, beside entry 31's
+
+| Start | Games | Mate or stalemate | in entry 31 | At the cap | in entry 31 | Undecided | in entry 31 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Standard - Turn Zero | 50 | 36 | 36 | 14 | 14 | 0 | 0 |
+| Standard - Two Timelines | 50 | 48 | 48 | 2 | 2 | 0 | 0 |
+| Standard - Half Reflected | 50 | 39 | 39 | 11 | 11 | 0 | 0 |
+| Standard - Defended Pawn | 50 | 44 | 44 | 6 | 6 | 0 | 0 |
+| Standard - Reversed Royalty | 50 | 42 | 42 | 8 | 8 | 0 | 0 |
+| Very Small - Open | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Very Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Small | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Focused - Just Kings | 50 | 27 | 27 | 23 | 23 | 0 | 0 |
+| Focused - Just Pawns | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Focused - Just Brawns | 50 | 37 | 37 | 13 | 13 | 0 | 0 |
+| Misc - Timeline Battleground | 50 | 50 | 48 | 0 | 0 | 0 | 2 |
+| Misc - Timeline Tactician | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Strategos | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| Misc - Timeline Formations | 50 | 50 | 50 | 0 | 0 | 0 | 0 |
+| t0database starts | 200 | 159 | 159 | 41 | 41 | 0 | 0 |
+| **All** | 1,000 | 856 | 854 | 144 | 144 | 0 | 2 |
+
+801 mates, 55 stalemates, 135 at the cap of turns and 9 at the cap of boards, where entry 31 has 799, 55, 135 and 9.
+
+### The two games that entry 31 leaves undecided
+
+| Game | At its end in entry 31 | The finder there | The detector there | In this run |
+| ---: | --- | --- | --- | --- |
+| 252 | 134 boards, 35 timelines | a single move is a legal turn, after 10 moves tried | stops under 102,400,000 nodes | the same game to that position, then mate 2 turns later |
+| 604 | 166 boards, 18 timelines | its clause search finds one, after 17 dead ends | finds one under 102,400,000 nodes (entry 31) | another game from an earlier turn on, and mate |
+
+- **Entry 31 leaves open whether game 252's end has a legal turn. It has one.**
+- **Ten retries without the finder are not enough on this search.** Played so, 604 ends in mate and 252 is undecided after 11 calls and 18 minutes. So of entry 31's 1,000 games 1 would end undecided, and entry 37's finding, that ten retries are enough, does not hold since the travel fix.
+- **The finder works below the root.** 33 of the 42,571 searches asked the root's detector, and its first call answered every one. In game 252 the turn comes from a node of the search before, which the next root finds in the table.
+
+### What it does not show
+
+Strength with the finder on. The finder asked before the detector, on this search. The games once the mate check and the rule for loops are in. The seconds of the games sum to 11,445, for scale only.
