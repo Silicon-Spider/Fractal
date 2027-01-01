@@ -30,6 +30,8 @@
 //  - below the root a branching capture from a board that must be played lies behind the late-move cap;
 //  - NM15: with nothing left out, the root's value is plain minimax's at each setting; and with the
 //    candidate limit on, every claim is true.
+// NEUTRAL BOARDS (search.hpp), the order's other two switches, are off in every case here but the default search's: the rule
+// above scores a board that no piece moves from 0. tests/test_search_neutral.cpp holds them, with this order on.
 // The tag's fields and the option lists are held in tests/test_search_heuristics.cpp, with the honesty
 // sweep's rows for the order and the digests of the search with it and all eight devices on.
 
@@ -303,7 +305,7 @@ TEST(order_every_option_scores_as_the_rule_says) {
             std::uint64_t want_hits = 0;
             std::optional<fractal::QuietOrder> q;
             if (order > 0) {
-              q = fractal::QuietOrder{fractal::quiet_levels(true, kMax), kMax, &history, order == 2 ? &killers : nullptr, &hits};
+              q = fractal::QuietOrder{fractal::quiet_levels(true, kMax), kMax, &history, order == 2 ? &killers : nullptr, &hits, {}};
             }
             const std::span<const fractal::PackedMove> held = with_hint ? std::span<const fractal::PackedMove>(hint) : std::span<const fractal::PackedMove>();
             const OptionScorer scorer(s, ov, role, held, q, on);
@@ -543,6 +545,8 @@ TEST(order_a_deepening_search_takes_its_turns_in_the_rules_order) {
     o.iir_min_depth = 2;
     o.lmr_after = 1;
     o.lmr_pv_less = 0;
+    o.neutral_landing = false;  // the rule's scorer gives a board that no piece moves from 0
+    o.neutral_optional = false;
     o.eval_cache = 256;
     o.table_entries = std::size_t{1} << 14;
     o.node_limit = 4000;

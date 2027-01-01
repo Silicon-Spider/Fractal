@@ -611,6 +611,17 @@ int OptionScorer::capture_key(const Move& m) const noexcept {
   return victim * 12 + attacker;
 }
 
+std::int64_t OptionScorer::neutral_score() const noexcept {
+  // A quiet move of a mandatory board, no killer's, its history 0.
+  return 1 + (order_ && order_->levels != kQuietLevels ? order_->history_max : 0);
+}
+
+bool OptionScorer::neutral_board(int timeline, bool landing) const noexcept {
+  if (role_ == ScoreRole::Quiescence || !order_) return false;
+  if (optional_board(timeline)) return order_->neutral.optional;
+  return landing && order_->neutral.landing;  // a mandatory board left stays at 0
+}
+
 int OptionScorer::quiet_rank(const Move& m) const noexcept { return quiet_rank_counted(m, true); }
 
 int OptionScorer::quiet_rank_counted(const Move& m, bool count) const noexcept {
@@ -640,9 +651,9 @@ bool OptionScorer::hinted(const Move& m) const noexcept {
 std::int64_t OptionScorer::leave_score(int timeline) const {
   const BandLayout& l = layout();
   // Leaving a mandatory board is in quiescence's optional band; leaving any other board, and
-  // any board in the main search, scores 0.
+  // any board in the main search, scores 0, or the neutral score (header comment, "Neutral boards").
   if (role_ == ScoreRole::Quiescence && !optional_board(timeline)) return -l.optional;
-  return 0;
+  return neutral_board(timeline, false) ? neutral_score() : 0;
 }
 
 std::int64_t OptionScorer::quiescence_move_score(const Move& m, int timeline) const {
@@ -665,7 +676,7 @@ std::int64_t OptionScorer::move_score_counted(const Move& m, int timeline, bool 
   if (role_ == ScoreRole::Quiescence) return quiescence_move_score(m, timeline);
   const BandLayout& l = layout();
   // The arrival half of a jump onto another playable board: scored on the board it leaves.
-  if (timeline != m.from_timeline) return 0;
+  if (timeline != m.from_timeline) return neutral_board(timeline, true) ? neutral_score() : 0;
   std::int64_t score = 0;
   if ((m.capture() && !ranks_last(m)) || m.promotes()) {
     score = l.capture + capture_key(m);
@@ -680,13 +691,13 @@ std::int64_t OptionScorer::move_score_counted(const Move& m, int timeline, bool 
 
 double OptionScorer::leave(int timeline) const {
   const std::int64_t s = leave_score(timeline);
-  if (record_) record(timeline, s);
+  if (record_) record(timeline, neutral_board(timeline, false) ? 0 : s);  // a neutral board changes no rank
   return static_cast<double>(s);
 }
 
 double OptionScorer::move(const Move& m, int timeline) const {
   const std::int64_t s = move_score(m, timeline);
-  if (record_) record(timeline, s);
+  if (record_) record(timeline, timeline != m.from_timeline && neutral_board(timeline, true) ? 0 : s);
   if (record_ && timeline == m.from_timeline) move_scores_.emplace_back(m, s);
   return static_cast<double>(s);
 }
@@ -863,6 +874,8 @@ TableTag Search::tag() const {
   h.rank_pruning = o.rank_pruning;
   h.branches_last_root = o.branches_last_root;
   h.branches_last_below = o.branches_last_below;
+  h.neutral_landing = o.neutral_landing;
+  h.neutral_optional = o.neutral_optional;
   h.history_max = o.history_max;
   h.killer_moves = o.killer_moves;
   h.rfp_depth = o.rfp_depth;
@@ -911,8 +924,12 @@ const KillerSlots& Search::killers(int ply) const {
 }
 
 std::optional<QuietOrder> Search::quiet_order(int ply, std::uint64_t* hits) const noexcept {
-  if (!options_.history && !options_.killers) return std::nullopt;
+  const NeutralBoards neutral{options_.neutral_landing, options_.neutral_optional};
+  const bool ranked = options_.history || options_.killers;
+  if (!ranked && neutral == NeutralBoards{}) return std::nullopt;
   QuietOrder q;
+  q.neutral = neutral;
+  if (!ranked) return q;  // one quiet level
   q.levels = quiet_levels(true, options_.history_max);
   q.history_max = options_.history_max;
   if (options_.history) q.history = &history_;
