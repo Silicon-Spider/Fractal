@@ -852,8 +852,10 @@ TEST(threads_a_new_game_clears_every_threads_history_and_killers) {
   setup(used, 2);
   CHECK(used.search_options().history);  // every thread's Search: history and killers on (the defaults)
   CHECK(used.search_options().killers);
-  CHECK(used.search_options().branches_last_root);  // and the order of branching moves (search.hpp, BRANCHES LAST)
+  CHECK(used.search_options().branches_last_root);  // and the order's own (search.hpp, BRANCHES LAST and NEUTRAL BOARDS)
   CHECK(used.search_options().branches_last_below);
+  CHECK(used.search_options().neutral_landing);
+  CHECK(used.search_options().neutral_optional);
   CHECK(used.search_options().root_mate_check);  // the main thread's: the engine switches it off for the helpers
   std::uint64_t helper = 0;
   (void)records(g_used, used, "Very Small", helper);

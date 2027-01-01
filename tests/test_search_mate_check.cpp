@@ -520,7 +520,8 @@ TEST(mate_check_with_no_mate_proven_the_search_is_the_same) {
 TEST(mate_check_a_search_kept_through_a_game_stays_the_same) {
   // The engine keeps one search from turn to turn, with its table and its history. So two are kept here over the turn starts
   // of whole games, one with the check on and one with it off, and every search of theirs is the same until the check mates:
-  // it leaves nothing behind that a later turn could read, and takes nothing away. The history is compared as well.
+  // it leaves nothing behind that a later turn could read, and takes nothing away. The history is compared as well, and how
+  // many entries the tables hold.
   const auto make = [](bool check) {
     SearchOptions o = full(check);
     o.node_limit = 300;
@@ -560,8 +561,9 @@ TEST(mate_check_a_search_kept_through_a_game_stays_the_same) {
       history = history && on->history().value(p.state.to_move(), m) == kept;
       remembered += kept != 0 ? 1 : 0;
     }
-    if (!same(a, b) || !history) {
-      fail(p.name + ": the search kept from turn to turn is not the one with the check off" + (history ? "" : ", nor its history"));
+    const bool table = on->table()->occupied() == off->table()->occupied();
+    if (!same(a, b) || !history || !table) {
+      fail(p.name + ": the search kept from turn to turn is not the one with the check off" + (history ? "" : ", nor its history") + (table ? "" : ", nor its table"));
       taken = false;
     }
   }

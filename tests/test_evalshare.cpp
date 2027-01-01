@@ -541,14 +541,15 @@ TEST(evalshare_heuristics_and_switches_reach_the_search) {
   const fractal::SearchOptions two = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", "lmr,history"})));
   CHECK(two.lmr && two.history);
   CHECK(!two.killers && !two.reverse_futility && !two.null_move && !two.iir && !two.late_move_caps && !two.rank_pruning);
-  CHECK(!two.branches_last_root && !two.branches_last_below && !two.root_mate_check);
+  CHECK(!two.branches_last_root && !two.branches_last_below && !two.neutral_landing && !two.neutral_optional && !two.root_mate_check);
   const fractal::SearchOptions half = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", "branches_last_root"})));
-  CHECK(half.branches_last_root && !half.branches_last_below && !half.history);
+  CHECK(half.branches_last_root && !half.branches_last_below && !half.neutral_landing && !half.neutral_optional && !half.history);
   const std::string every =
-      "history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning,branches_last_root,branches_last_below,root_mate_check";
+      "history,killers,reverse_futility,null_move,iir,late_move_caps,lmr,rank_pruning,branches_last_root,branches_last_below,neutral_landing,neutral_optional,"
+      "root_mate_check";
   const fractal::SearchOptions all = es::search_options(es::read_settings(base(r, {"--heuristics", "off", "--switches", every})));
   CHECK(all.history && all.killers && all.reverse_futility && all.null_move && all.iir && all.late_move_caps && all.lmr && all.rank_pruning);
-  CHECK(all.branches_last_root && all.branches_last_below && all.root_mate_check);
+  CHECK(all.branches_last_root && all.branches_last_below && all.neutral_landing && all.neutral_optional && all.root_mate_check);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--switches", "lmr,lmr"})), std::invalid_argument);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--switches", "nonesuch"})), std::invalid_argument);
   CHECK_THROWS_AS(es::read_settings(base(r, {"--heuristics", "maybe"})), std::invalid_argument);

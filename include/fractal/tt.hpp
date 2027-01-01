@@ -205,8 +205,8 @@ enum class StoreResult : std::uint8_t {
 /// quiescence (the turns, the capture cap and the exchange test define the horizon's value;
 /// the evasion cap decides where a q-node skips, as the candidate limit does), and every switch
 /// and number of the heuristics (HeuristicsTag: they decide where a node skips, reduces, cuts
-/// without searching or orders its turns, and so which claims it stores), the order's two switches
-/// (search.hpp, BRANCHES LAST) among them. The search fills it from its own net and options.
+/// without searching or orders its turns, and so which claims it stores), the order's four switches
+/// (search.hpp, BRANCHES LAST and NEUTRAL BOARDS) among them. The search fills it from its own net and options.
 struct TableTag {
   /// The heuristics' switches and numbers (search.hpp, SearchOptions, "The heuristics"), each by
   /// its own name: no digest.
@@ -221,6 +221,8 @@ struct TableTag {
     bool rank_pruning = false;
     bool branches_last_root = false;
     bool branches_last_below = false;
+    bool neutral_landing = false;
+    bool neutral_optional = false;
     std::int32_t history_max = 0;
     std::int32_t killer_moves = 0;
     std::int32_t rfp_depth = 0;

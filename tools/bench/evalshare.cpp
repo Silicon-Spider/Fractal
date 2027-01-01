@@ -228,7 +228,8 @@ const char* const kUsage =
     "  --heuristics on|off  off: every switch of the heuristics off; on: the search's own (default on)\n"
     "  --switches NAMES  set these switches of the heuristics on (comma-separated: history, killers,\n"
     "                    reverse_futility, null_move, iir, late_move_caps, lmr, rank_pruning,\n"
-    "                    branches_last_root, branches_last_below, root_mate_check)\n"
+    "                    branches_last_root, branches_last_below, neutral_landing, neutral_optional,\n"
+    "                    root_mate_check)\n"
     "  --nodes N         a node limit for every search (default none); a position it stops is counted apart\n"
     "  --json FILE       write every figure as JSON\n"
     "  --no-pin          do not pin the thread or raise its priority\n";
@@ -445,6 +446,8 @@ bool* switch_named(fractal::SearchOptions& o, std::string_view name) noexcept {
   if (name == "rank_pruning") return &o.rank_pruning;
   if (name == "branches_last_root") return &o.branches_last_root;
   if (name == "branches_last_below") return &o.branches_last_below;
+  if (name == "neutral_landing") return &o.neutral_landing;
+  if (name == "neutral_optional") return &o.neutral_optional;
   if (name == "root_mate_check") return &o.root_mate_check;
   return nullptr;
 }
@@ -477,6 +480,7 @@ std::string options_text(const fractal::SearchOptions& o) {
     << ", killers " << on(o.killers) << ", reverse_futility " << on(o.reverse_futility) << ", null_move " << on(o.null_move) << ", iir "
     << on(o.iir) << ", late_move_caps " << on(o.late_move_caps) << ", lmr " << on(o.lmr) << ", rank_pruning " << on(o.rank_pruning)
     << ", branches_last_root " << on(o.branches_last_root) << ", branches_last_below " << on(o.branches_last_below)
+    << ", neutral_landing " << on(o.neutral_landing) << ", neutral_optional " << on(o.neutral_optional)
     << ", root_mate_check " << on(o.root_mate_check) << ", root_mate_nodes " << o.root_mate_nodes << ", root_mate_stored " << o.root_mate_stored
     << ", root_mate_total " << o.root_mate_total
     << ", history_max " << o.history_max << ", killer_moves " << o.killer_moves << ", rfp_depth " << o.rfp_depth << ", rfp_margin "

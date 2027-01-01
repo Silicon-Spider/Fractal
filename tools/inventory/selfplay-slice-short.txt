@@ -17,6 +17,6 @@ setting retries 4 (the root asks its detector at most 5 times)
 setting budgets generator 100000 nodes (plus the position's moves) and 100000 positions; detector 100000 nodes and 100000 positions
 setting engine Threads 1, Hash 64 MiB, `go nodes N`, no clock
 setting verdicts cross-checked by the detector under 1000000 nodes, at a start as in a game
-slice 11258292509947259773
-ends 21 verdicts, 19 at the cap, 0 undecided
-beside 2019992003260430466
+slice 1319265085602171662
+ends 20 verdicts, 20 at the cap, 0 undecided
+beside 428742246481572561

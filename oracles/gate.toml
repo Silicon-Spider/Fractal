@@ -450,6 +450,28 @@ pin = "kairos"
 commit = "ddda7cd7d3c5b3d536b2f4c5631b0eadb4a8be9e"
 note = "sprt; the ideas pass of 31 December 2026"
 
+# The pass of 1 January 2027 on the quiet filter (docs/gates/quiet-filter-2027-01-01.md).
+# Its note names the commits behind these whose changes it looked at.
+[[boundary.opened]]
+pin = "kairos"
+commit = "790cbd0b25d6baa48c6f3a1517d6bc76f0b06052"
+note = "main; the pass of 1 January 2027 on the quiet filter"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "a2a7f92e234ab66b961778fcdf61d8fe5f8b5911"
+note = "relabel; the pass of 1 January 2027 on the quiet filter"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "f6940a5380f26c971ba8d8330963afef95c32f97"
+note = "sprt; the pass of 1 January 2027 on the quiet filter"
+
+[[boundary.opened]]
+pin = "kairos"
+commit = "3e60f40ecd57ae869ba454743119396ea5002e97"
+note = "main of 21 October 2026; the pass of 1 January 2027 on the quiet filter"
+
 # A reviewed exception, if one is ever needed. A waiver excuses one rule in one
 # file, wherever the offending text - the path, name or import the rule found -
 # contains `text`; a waiver that no longer excuses anything fails the check.

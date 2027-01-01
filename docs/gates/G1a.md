@@ -144,7 +144,7 @@ Three to read first:
 
 ## Rulings needed
 
-Rulings 2 to 7 and 10 are open in earlier reports and collected here; nobody has answered them. Rulings 8, 9 and 11 are new. The delegate's decisions above are for confirming or reversing and are not repeated.
+Rulings 2 to 7 and 10 are open in earlier reports and collected here; nobody has answered them. (Ruling 7 was answered on 1 January 2027.) Rulings 8, 9 and 11 are new. The delegate's decisions above are for confirming or reversing and are not repeated.
 
 1. **Whether G1a passes.** The five clauses of the criterion are met. **Recommended:** it passes once rulings 2 to 11 are given and the delegates' decisions are confirmed or reversed.
 2. **How Turn Zero is gated** (`G1a-corpus-recorded.md`, ruling 7). One commit-tier record, `cwmtt/tesseractMageOChicken`, keeps its 715 records ungated: ftxi stops at a timeline written with `+`, and Chess in 5D at action 25.
@@ -156,7 +156,7 @@ Rulings 2 to 7 and 10 are open in earlier reports and collected here; nobody has
 4. **The rewritten test** (`G1a-item-1.md`, ruling 6). The old tail of `pool_positions_made_on_threads_that_end_are_read_and_released_elsewhere` asserted blocks waiting at bound 0, which was the defect the review found. No delegate's list names the rewrite, so it is put here as open. **Recommended:** confirm it as a correction, not a weakened check.
 5. **Whether the register's open item on the count against the memory setting names the handle pools too** (`G1a-item-1.md`, ruling 2, second part). **Recommended:** yes.
 6. **The wording of §3.3 item 1** (`G1a-item-1.md`, ruling 8): the revision that report proposes, to apply once the bound, the ceiling and the roots are ruled. **Recommended:** apply it.
-7. **The commits the ideas pass of 1 December opened** on ftxi's and Kairos's branches (`G1a-copy-check.md`, ruling 4, second part): Kairos `main` at `5081bb2` and `sprt` at `49beeef`; ftxi `playground` at `eb2b6bd` and `ce142ff`. Neither copy check holds them. Nothing from that pass is in the code.
+7. **Ruled by the owner on 1 January 2027: (a),** for the commits opened on 31 December as well ([search-changes-2026-12-31-rulings.md](search-changes-2026-12-31-rulings.md), ruling 4). As it was asked: **The commits the ideas pass of 1 December opened** on ftxi's and Kairos's branches (`G1a-copy-check.md`, ruling 4, second part): Kairos `main` at `5081bb2` and `sprt` at `49beeef`; ftxi `playground` at `eb2b6bd` and `ce142ff`. Neither copy check holds them. Nothing from that pass is in the code.
    - (a) The harness's own copy check reads them as well as its pins: a change under `oracles/`.
    - (b) A waiver in `oracles/gate.toml` lets `tools/copy_check.py` name them.
    - (c) The gap stays, recorded, and part c's search code, where that pass's ideas land, is written from the notes alone, as it must be anyway.

@@ -157,6 +157,7 @@ The pages were read by a helper pass that reported in prose. Their text is all t
 2. **v1's heuristics: (a) in first and ablated at G3, as the spec has it, or (b) each entering on a test in part c,** with the runner and the opening generator moved into part c.
     - **Recommended:** (b).
     - Under (b), ruling 2 of the 1 December ideas pass is answered by it, and so is ruling 3 of the gen-1 start proposal of the same date as this note.
+    - **Set aside for two changes on 1 January 2027** ([search-changes-2026-12-31-rulings.md](search-changes-2026-12-31-rulings.md), rulings 1 and 2): new-timeline moves last and the root's mate check go in without a match of record, and are ablated at G3. Still open for everything else.
 3. **The record and retries:** every test entered, passed or not, and three tests an idea at most.
     - **Recommended:** yes. The alternative is Stockfish's four or five.
 4. **Each shard checks both bench figures before it plays.**

@@ -11,11 +11,12 @@
 // their switches and numbers, the typing of a result found at less than the depth its user
 // needs, and the static evaluation at a node of depth 1 or more. Each heuristic is one switch
 // of SearchOptions, built in a commit of its own (docs/gates/G1c-heuristics.md); a switch not yet
-// built reads nothing. The order's two switches (BRANCHES LAST; docs/gates/G1c-turn-order.md) and the
-// root's mate check (THE ROOT'S MATE CHECK; docs/gates/G1c-mate-check.md) came after them and go off
-// with them. Time and threads live in the engine object. SearchOptions::plain() is the
+// built reads nothing. The order's four switches (BRANCHES LAST, docs/gates/G1c-turn-order.md; NEUTRAL
+// BOARDS, docs/gates/G1c-travel-and-checks.md) and the root's mate check (THE ROOT'S MATE CHECK,
+// docs/gates/G1c-mate-check.md) came after them and go off with them. Time and threads live in the
+// engine object. SearchOptions::plain() is the
 // first piece's search, node for node, kept as the tests' reference; with every switch of the
-// heuristics, the order's two and the mate check off (set_heuristics(false)) the search is the
+// heuristics, the order's four and the mate check off (set_heuristics(false)) the search is the
 // quiescence piece's, node for node; with quiescence_turns 0 as well, the driver's.
 //
 // New code written for Fractal, from the spec's text. It reads the rules engine copied from
@@ -106,7 +107,8 @@
 // engine says the mover must still play it (GameState::mandatory), OPTIONAL when it is
 // another playable board of the mover's. A move is QUIET unless it captures or promotes.
 //  - Leaving any board, and the arrival half of a non-branching jump onto another playable
-//    board: 0. A jump is scored once, on the board it leaves.
+//    board: 0, or the neutral score where NEUTRAL BOARDS (below) gives it. A jump is
+//    scored once, on the board it leaves.
 //  - A quiet move on a mandatory board: 1 + its QUIET RANK, 0 .. L - 1 (KILLERS AND HISTORY,
 //    below; with both off L = 1 and every quiet move scores 1). So leaving a mandatory board
 //    scores below every quiet move on it.
@@ -222,6 +224,26 @@
 // scores as a quiet move of rank 0, so every bound above stands. The reading then tells which bands'
 // options a turn holds, not whether it captures: a turn all of whose captures branch without promoting
 // reads as one with none.
+//
+// NEUTRAL BOARDS (5.3, NT3; SearchOptions::neutral_landing, ::neutral_optional; docs/gates/G1c-travel-and-checks.md).
+// Two switches of the MAIN scorer's order (roles Root and Below, so a q-node in check too), both on by default. Each
+// gives the NEUTRAL SCORE N, in place of 0, to one kind of board that a turn moves no piece FROM. N is the score of a
+// quiet move on a mandatory board that is no killer's and has no history: 1 + history_max, or 1 with killers and
+// history both off.
+//  - neutral_landing: the arrival half of a jump onto a mandatory board, which the jump plays as well;
+//  - neutral_optional: leaving an optional board, and the arrival half of a jump onto one.
+// Leaving a mandatory board, which only a turn that brings the present back may do, stays at 0: no higher than that
+// board's lowest quiet move (5.3). (A third switch, for it, was tried and left out. Beside these two it gained no
+// strength, though it finds some of NM16's mates in one that they don't: the report.)
+// Why: with both off a turn's sum grows with the number of boards it moves a piece from. One jump that plays two
+// mandatory boards sums a quiet move's score below two quiet moves; and a capture on an optional board, beside any quiet
+// move on a mandatory one, sums above every capture on the mandatory board that leaves the optional one alone.
+//  - WHAT A SUM TELLS holds as it stands: 1 <= N <= L, so a turn with no capture still has 0 <= P <= n x L < C. So the
+//    candidate set does not depend on them.
+//  - With BRANCHES LAST on, a move put last still scores 1 on a mandatory board and -O on an optional one, so never
+//    above N. A jump's J6 twin branches and plays no second board, so it has no arrival half to score.
+//  - Board-rank pruning's record keeps 0 for these boards (BOARD-RANK PRUNING), so no sub-move's rank changes.
+//  - The quiescence scorer never reads them, so Q does not depend on them.
 //
 // THE QUIESCENCE SCORER (5.3's bands, 6.2; ScoreRole::Quiescence). The capture search at the
 // horizon orders a turn start's turns under a scorer of its own, with the constants C, O and H
@@ -741,7 +763,8 @@
 // (rank_withheld). A SUB-MOVE'S RANK is the number of options on the board it leaves that scored strictly higher
 // under the node's scorer than the sub-move itself did, both as the generator was given them at its construction (so
 // that history's updates in the node's subtree, which change a live score, change no rank: the review of commits 6 to
-// 8, finding 8), leaving that board and the arrivals on it included among the options; a jump is one
+// 8, finding 8), leaving that board and the arrivals on it included among the options, each at 0 whatever NEUTRAL
+// BOARDS gives it; a jump is one
 // sub-move, ranked on the board it leaves ("the boards it moves on" read as the number of the turn's sub-moves: a
 // ruling). HOW THE RANKS ARE KEPT: the generator asks its scorer for every option of every playable board once, at
 // its construction (OptionScorer::leave and ::move); a scorer told to (record_scores) records each score it gives,
@@ -807,6 +830,8 @@
 //  - late-move reductions: the typing of a shallower result at the take (5.), a child in check restored to the full
 //    depth (its result of depth n, taken as it is), a shallower result above alpha searched again at n, and CUT
 //    SHORT (nothing of a turn taken whose result in hand was shallower; the node then skipped).
+//  - neutral boards: the main scorer's order only, as history and killers are; the root takes every legal turn
+//    whatever its order, and Q's scorer does not read them.
 // Proof of (ii). A node proves a loss (proves_loss: a proven UPPER or EXACT mated score) in one of four ways, each
 // of which meets (ii):
 //  - a verdict of no legal turn: every legal turn, none, was searched, and nothing was skipped (the generator
@@ -1006,15 +1031,25 @@ struct KillerSlots {
   friend bool operator==(const KillerSlots&, const KillerSlots&) noexcept = default;
 };
 
+/// NEUTRAL BOARDS (header comment): which of a turn's boards that no piece moves from score the neutral score.
+struct NeutralBoards {
+  bool landing = false;   // a mandatory board a jump lands on
+  bool optional = false;  // an optional board left, or landed on
+
+  friend bool operator==(const NeutralBoards&, const NeutralBoards&) noexcept = default;
+};
+
 /// What the main scorer ranks quiet moves by (header comment, "Killers and history"): L, history's
 /// table and bound (null: history off, every quiet move h = 0), the node's ply's killers (null:
-/// killers off), and a counter of the options it scores as killer sub-moves (may be null).
+/// killers off), and a counter of the options it scores as killer sub-moves (may be null); and the
+/// boards it gives the neutral score (none by default).
 struct QuietOrder {
   int levels = kQuietLevels;
   int history_max = 1;
   const HistoryTable* history = nullptr;
   const KillerSlots* killers = nullptr;
   std::uint64_t* killer_hits = nullptr;
+  NeutralBoards neutral;
 };
 /// The most sub-moves a hint holds (6, the table's "up to three sub-moves").
 inline constexpr int kMaxHintMoves = 3;
@@ -1142,6 +1177,9 @@ class OptionScorer final : public t5d::TurnScorer {
   /// The capture key of a capturing or promoting move (0..kMaxCaptureKey).
   int capture_key(const t5d::Move& m) const noexcept;
 
+  /// The neutral score N of this position's layout (header comment, "Neutral boards"), whatever the switches.
+  std::int64_t neutral_score() const noexcept;
+
   /// The quiescence scorer's readings (role Quiescence; nullopt and false under the others).
   /// The designated quiet move of the mandatory board of `timeline`: the first move of that
   /// board in generate_moves' order that neither captures nor promotes; nullopt for an
@@ -1174,6 +1212,8 @@ class OptionScorer final : public t5d::TurnScorer {
 
  private:
   bool hinted(const t5d::Move& m) const noexcept;
+  /// Whether the board of `timeline`, left or (`landing`) landed on by a jump, scores the neutral score.
+  bool neutral_board(int timeline, bool landing) const noexcept;
   std::int64_t quiescence_move_score(const t5d::Move& m, int timeline) const;
 
   const t5d::GameState& state_;
@@ -1270,6 +1310,12 @@ struct SearchOptions {
   bool branches_last_root = true;
   bool branches_last_below = true;
 
+  /// NEUTRAL BOARDS (5.3, NT3; header comment): the neutral score in place of 0 for a mandatory board that a jump
+  /// lands on, and for an optional board that no piece moves from (docs/gates/G1c-travel-and-checks.md). Both are off
+  /// in plain() and under set_heuristics(false), and both are in the table's tag.
+  bool neutral_landing = true;
+  bool neutral_optional = true;
+
   /// THE ROOT'S MATE CHECK (5.4, 6.3; header comment; docs/gates/G1c-mate-check.md): before the first iteration,
   /// whether one move that is a legal turn by itself mates. Off in plain() and under set_heuristics(false). Neither
   /// the switch nor its numbers are in the table's tag: the helper threads search with it off over the same table.
@@ -1331,12 +1377,15 @@ struct SearchOptions {
     return o;
   }
 
-  /// Every switch of the heuristics piece, the two of BRANCHES LAST and the root's mate check, set to
-  /// `on` (fractal-searchcheck's --heuristics off, and the tests); the numbers are left as they are.
+  /// Every switch of the heuristics piece, the order's four (BRANCHES LAST, NEUTRAL BOARDS) and the root's
+  /// mate check, set to `on` (fractal-searchcheck's --heuristics off, and the tests); the numbers are left as
+  /// they are.
   void set_heuristics(bool on) noexcept {
     root_mate_check = on;
     branches_last_root = on;
     branches_last_below = on;
+    neutral_landing = on;
+    neutral_optional = on;
     history = on;
     killers = on;
     reverse_futility = on;

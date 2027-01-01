@@ -613,6 +613,8 @@ std::string search_line(const fractal::SearchOptions& h) {
   put("rank_pruning", on_off(h.rank_pruning));
   put("branches_last_root", on_off(h.branches_last_root));
   put("branches_last_below", on_off(h.branches_last_below));
+  put("neutral_landing", on_off(h.neutral_landing));
+  put("neutral_optional", on_off(h.neutral_optional));
   put("root_mate_check", on_off(h.root_mate_check));
   put("root_mate_nodes", std::to_string(h.root_mate_nodes));
   put("root_mate_stored", std::to_string(h.root_mate_stored));
