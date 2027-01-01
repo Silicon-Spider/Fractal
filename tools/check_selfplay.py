@@ -44,9 +44,10 @@ pair; this tool is then changed on purpose, with the reason in the gate report, 
       runs `fractal-selfplay --slice --no-recheck --records DIR` and passes when no game of the
       run had a fault, its settings are the pin's, its slice checksum is the pin's, its games
       ended as the pin holds (the three counts, and the undecided games by number), and the short
-      pin's `beside` line is the slice pin's checksum. Otherwise it prints the run's last lines
-      and each difference, and fails. A pass whose pin names an undecided game ends
-      "NM16 NOT MET" with the games, and a failure's report has a line that says it.
+      pin's `beside` line is the slice pin's checksum. Otherwise it prints the run's games (WHICH
+      GAME, below), its last lines, its records' lines and each difference, and fails. A pass
+      whose pin names an undecided game ends "NM16 NOT MET" with the games, and a failure's report
+      has a line that says it.
   python tools/check_selfplay.py --exe build/engine/fractal-selfplay --records build/t0db --short
       runs the short run and holds it to the short pin under the same rule: no fault, its
       settings, its slice checksum and its ends are the short pin's, and the short pin's `beside`
@@ -63,23 +64,51 @@ pair; this tool is then changed on purpose, with the reason in the gate report, 
       never be refreshed while the slice's is left as it was, nor the other way round, and both
       checks fail when the pair does not agree.
 
+WHICH GAME. A pin holds one checksum over the forty games, so a run that differs from it does not
+say by itself which game differs. Every report of a run that failed therefore lists each game line
+the run printed, after the FNV-1a 64 of that game's record (the `record=` text of its line of
+data, without the newline the checksums add). A record is the same on every target, so the first
+game whose hash differs between two targets' logs is where they part. A run stopped at --timeout
+or by an error is listed as far as it went, with the game it was in. A run that passes lists none:
+its records are in the output --output keeps.
+
+THE RECORDS. The slice's games 800 to 975 start from t0database's record games, drawn from those
+the tool loaded from --records DIR. The tool counts an absent record and goes on, so an incomplete
+directory gives other games, and a moved checksum that no change to the engine explains. Every
+report of a run that failed has the run's `records` line, which counts the absent ones, and its
+`setting records` line. A run that counts one absent, or loaded none, or does not say, is held to
+no pin and recorded in none: it is an error that names the directory. Both lines tell which
+records were loaded and not what they hold: a file that was cut or changed, and still replays,
+moves neither.
+
+THE OUTPUT. --output FILE holds the run's whole standard output, written there as the tool prints
+it, so the file is there when the check fails and when a run is stopped. A write to it that fails
+stops the run and is an error. With --record it holds the slice's, and FILE with `-short` before
+its suffix the short run's. `fractal-selfplay --combine FILE` reads it when the run went to its
+end. A line this tool does not know (another header line, another `setting`, another field of a
+line of data) is passed over.
+
 Both checks read both pins: a pin that is missing, cannot be read or is not in this form (one
 recorded before the pins held their ends has no `ends` line) is an error, in either check.
 --pin FILE and --short-pin FILE read or write other pins (the unit tests use them). --timeout
 SECONDS is this tool's limit for one run (default 5400); a run that goes past it is an error.
 Exit status: 0 when the run matches its pin and the pins agree (or both pins were recorded); 1
 when it does not, or a game of the run had a fault; 2 on an error (no pin, a tool that cannot be
-run, runs past the limit, prints no checksum, or prints closing lines that do not agree with
-each other and with its exit status, or `--short --record`). A fault is never an error that
-could be read as none: a count of faults with fewer `fault: game` lines than it counts is a
-fault still, status 1.
+run, runs past the limit, prints no checksum, loaded its records from an incomplete directory, or
+prints closing lines that do not agree with each other and with its exit status, an --output FILE
+that cannot be written, or `--short --record`). A fault is never an error that could be read as
+none: a count of faults with fewer `fault: game` lines than it counts is a fault still, status 1,
+and so is a fault text on a game that ended otherwise.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 import subprocess
 import sys
+import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -137,7 +166,19 @@ NM16_LINE = re.compile(r"^nm16: (\d+) of \d+ games: (\d+) verdicts, (\d+) at the
 NM16_MET = "every game played ended in a verdict or at the cap"
 NM16_NOT_MET = "NOT MET"
 RUN_UNDECIDED = re.compile(r"^undecided: game (\d+)(?!\d)")
-RUN_FAULT = re.compile(r"^fault: game \d+(?!\d)")
+RUN_FAULT = re.compile(r"^fault: game (\d+)(?!\d)")
+# A header line of a run: its name, padded to a column by two spaces at least, and its text. A name
+# of two words (`undecided ends`) is none of the settings', whatever its first word.
+HEADER_LINE = re.compile(r"^(\S+) {2,}(\S.*)$")
+# The records a run loaded: the header's line, with its count of absent ones, and the setting.
+RUN_RECORDS = re.compile(r"^records {2,}.*: \d+ start games listed, .*\b(\d+) absent\b")
+RUN_RECORDS_SETTING = re.compile(r"^setting records (.*)$")
+RECORD_DRAWN = re.compile(r"^0*[1-9]\d* record games\b")
+# A game's line for people; and in its line of data, the length written before a text with spaces.
+GAME_LINE = re.compile(r"^game +(\d+) \|")
+SIZED_TEXT = re.compile(rb"#(\d{1,9}):")
+FNV_OFFSET = 0xCBF29CE484222325
+FNV_PRIME = 0x100000001B3
 PIN_SLICE = re.compile(r"^slice (\d+)$")
 PIN_BESIDE = re.compile(r"^beside (\d+)$")
 PIN_ENDS = re.compile(r"^ends (\d+) verdicts, (\d+) at the cap, (\d+) undecided$")
@@ -176,7 +217,20 @@ class Outcome:
 
 
 class SelfplayError(Exception):
-    """An error of the run, not a difference: exit status 2."""
+    """An error of the run, not a difference: exit status 2. `evidence` is what is printed above it:
+    the run's games, its last lines and its records' lines, or nothing when no run was made."""
+
+    def __init__(self, message: str, evidence: str = "") -> None:
+        super().__init__(message)
+        self.evidence = evidence
+
+
+class Stopped(SelfplayError):
+    """A run this tool stopped before its end; `done` holds what it had printed."""
+
+    def __init__(self, message: str, done: subprocess.CompletedProcess) -> None:
+        super().__init__(message)
+        self.done = done
 
 
 def named(games: tuple[int, ...]) -> str:
@@ -292,9 +346,9 @@ def settings_of(output: str) -> dict[str, str]:
     """The settings a run printed in its header: `KEY   TEXT` lines, the first of each key."""
     found: dict[str, str] = {}
     for raw in output.splitlines():
-        parts = raw.split(None, 1)
-        if len(parts) == 2 and parts[0] in SETTING_KEYS and parts[0] not in found:
-            found[parts[0]] = parts[1].strip()
+        m = HEADER_LINE.match(raw)
+        if m and m.group(1) in SETTING_KEYS and m.group(1) not in found:
+            found[m.group(1)] = m.group(2).strip()
     if set(found) != set(SETTING_KEYS):
         raise SelfplayError(f"the run printed no setting {sorted(set(SETTING_KEYS) - set(found))}")
     return found
@@ -308,13 +362,129 @@ def checksum_of(output: str) -> int:
     return found[0]
 
 
+def fnv1a(text: bytes) -> int:
+    """FNV-1a 64, as the tool's checksums are made (tools/bench/selfplay.hpp)."""
+    h = FNV_OFFSET
+    for byte in text:
+        h = ((h ^ byte) * FNV_PRIME) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def data_fields(line: str) -> dict[str, bytes] | None:
+    """The fields of a game's line of data, whatever their names, or None when it cannot be read. A
+    field is `KEY=VALUE` to the next space, or `KEY=#N:` and N bytes, which may hold spaces and
+    whatever looks like another field; `record=` is the last, to the end of the line."""
+    text = line.encode("utf-8")
+    fields: dict[str, bytes] = {}
+    at = len(b"data ")
+    while True:
+        equals = text.find(b"=", at)
+        if equals < 0:
+            return None
+        key = text[at:equals].decode("utf-8")
+        start = equals + 1
+        if key == "record":
+            fields[key] = text[start:]
+            return fields
+        sized = SIZED_TEXT.match(text, start)
+        if sized:
+            start = sized.end()
+            end = start + int(sized.group(1))
+        else:
+            end = text.find(b" ", start)
+        if end < 0 or text[end:end + 1] != b" ":
+            return None
+        fields[key] = text[start:end]
+        at = end + 1
+
+
+def whole_lines(output: str) -> list[str]:
+    """The lines a run printed, without a last one that a stopped run left cut."""
+    return output[:output.rfind("\n") + 1].splitlines()
+
+
+def games_data(output: str) -> dict[int, dict[str, bytes]]:
+    """The fields of each game's line of data, by the game's number. A line that cannot be read is no game's."""
+    found: dict[int, dict[str, bytes]] = {}
+    for line in whole_lines(output):
+        fields = data_fields(line) if line.startswith("data ") else None
+        if fields and fields.get("game", b"").isdigit():
+            found[int(fields["game"])] = fields
+    return found
+
+
+def games_printed(output: str) -> list[tuple[int, str]]:
+    """Each game line a run printed, with the game's number, in the run's order."""
+    return [(int(m.group(1)), m.string) for m in (GAME_LINE.match(l) for l in whole_lines(output)) if m]
+
+
+def games_lines(output: str, which: Run) -> list[str]:
+    """The report's list of the games a run printed, each after its record's hash; nothing for no game."""
+    games = games_printed(output)
+    if not games:
+        return []
+    data = games_data(output)
+    lines = [f"check_selfplay: the games {which.name} printed ({len(games)} of {SLICE_GAMES}), each after the FNV-1a 64 of its "
+             f"record. A record is the same on every target: the first hash that differs in two logs names the game."]
+    for number, line in games:
+        record = fnv1a(data[number]["record"]) if number in data else "no record read"
+        lines.append(f"{record:>20}  {line}")
+    return lines
+
+
+def where_it_was(output: str) -> str:
+    """The game an unfinished run was playing: the first of the slice's, in order, that it had not printed."""
+    if not output:
+        return "before its first game: it had printed nothing"
+    printed = {number for number, _ in games_printed(output)}
+    left = [g for g in range(0, SLICE_GAMES * SLICE_STEP, SLICE_STEP) if g not in printed]
+    if not left:
+        return f"after its last game: it had printed all {SLICE_GAMES}"
+    return f"in game {left[0]}: it had printed {SLICE_GAMES - len(left)} of its {SLICE_GAMES} games"
+
+
+def records_lines(output: str) -> list[str]:
+    """What a run printed of its records, for the report: the header's line, which counts the absent
+    ones, and the setting, each as printed or as missing."""
+    lines = output.splitlines()
+    header = next((l for l in lines if RUN_RECORDS.match(l)), None)
+    setting = next((l for l in lines if RUN_RECORDS_SETTING.match(l)), None)
+    return ["check_selfplay: the t0database records the run loaded:",
+            f"  {header or '(the run printed no `records` line that counts the absent ones)'}",
+            f"  {setting or '(the run printed no `setting records` line)'}"]
+
+
+def records_refused(output: str, directory: str) -> str | None:
+    """Why the run's records are not the whole of what its games are drawn from, or None. Both of this
+    tool's runs hold games 800 to 975, so both need them."""
+    lines = output.splitlines()
+    absent = next((int(m.group(1)) for m in (RUN_RECORDS.match(l) for l in lines) if m), None)
+    setting = next((m.group(1) for m in (RUN_RECORDS_SETTING.match(l) for l in lines) if m), None)
+    if absent:
+        why = f"{absent} of the t0database records the run looks for {'is' if absent == 1 else 'are'} absent from {directory}"
+    elif setting is None:
+        why = f"the run does not say which t0database records it loaded from {directory}"
+    elif not RECORD_DRAWN.match(setting):
+        why = f"the run loaded no t0database record from {directory} (`setting records {setting}`)"
+    elif absent is None:
+        why = f"the run does not count the t0database records absent from {directory}"
+    else:
+        return None
+    return (f"{why}, so its games from 800 on may start from other record games than the pinned run's; write the "
+            f"directory again (python -I data/t0database/to_5dpgn.py {directory}) and run this again")
+
+
 def outcome_of(output: str, returncode: int) -> Outcome:
     """How the run's forty games ended, read from its `nm16:` line and its `undecided: game G` and
     `fault: game G` lines. The line's counts must add to its games, the undecided lines be as many
     as it counts, and its last words and the run's exit status agree with the lines, or the run is
     not one this tool can hold to a pin: an error. The faults are not held so. The tool prints a
     `fault: game` line for each game that holds a fault text, whatever its end, so the lines can
-    be more than the line counts; and a count with fewer lines than it counts is a fault still."""
+    be more than the line counts; a count with fewer lines than it counts is a fault still, and so
+    is a fault text in a line of data that no `fault: game` line names. A game that holds a fault
+    text and ended otherwise may be in the line's count of its end, of the faults or of both, so
+    the counts may add to more than its games, and an undecided one may be named and not counted
+    as undecided. In a run with no fault the counts and the lines are held exactly."""
     lines = [l.strip() for l in output.splitlines()]
     found = [m for m in (NM16_LINE.match(l) for l in lines) if m]
     if len(found) != 1:
@@ -323,51 +493,111 @@ def outcome_of(output: str, returncode: int) -> Outcome:
     words = found[0].group(6)
     if played != SLICE_GAMES:
         raise SelfplayError(f"the run's nm16 line counts {played} games played, not {SLICE_GAMES}")
-    if verdicts + caps + undecided_count + fault_count != played:
+    decided_or_not = verdicts + caps + undecided_count
+    if decided_or_not > played or decided_or_not + fault_count < played:
         raise SelfplayError(f"the run's nm16 line counts {verdicts + caps + undecided_count + fault_count} ends for "
                             f"{played} games")
-    undecided = [int(m.group(1)) for m in (RUN_UNDECIDED.match(l) for l in lines) if m]
-    if len(undecided) != undecided_count:
-        raise SelfplayError(f"the run printed {len(undecided)} `undecided: game` lines, where its nm16 line counts "
-                            f"{undecided_count} undecided")
     faults = tuple(l for l in lines if RUN_FAULT.match(l))
+    faulted = {int(RUN_FAULT.match(l).group(1)) for l in faults}
     if fault_count > len(faults):
         faults += (f"{fault_count} counted in the nm16 line, with {len(faults)} `fault: game` lines",)
+    for game, fields in games_data(output).items():
+        if fields.get("fault") and game not in faulted:
+            faulted.add(game)
+            faults += (f"game {game} has a fault text in its line of data, with no `fault: game` line: "
+                       f"{text_of(fields['fault'])}",)
+    undecided = [int(m.group(1)) for m in (RUN_UNDECIDED.match(l) for l in lines) if m]
+    if not undecided_count <= len(undecided) <= undecided_count + sum(game in faulted for game in undecided):
+        raise SelfplayError(f"the run printed {len(undecided)} `undecided: game` lines, where its nm16 line counts "
+                            f"{undecided_count} undecided")
     clean = not undecided and not faults
+    counted = f"its lines count {len(undecided)} undecided and {len(faults)} with a fault"
+    if faults:
+        counted += f" ({'; '.join(faults)})"
     if words not in (NM16_MET, NM16_NOT_MET):
         raise SelfplayError(f"the run's nm16 line ends {words!r}, neither {NM16_MET!r} nor {NM16_NOT_MET!r}")
     if (words == NM16_MET) != clean:
-        raise SelfplayError(f"the run's nm16 line ends {words!r}, and its lines count {len(undecided)} undecided and "
-                            f"{len(faults)} with a fault")
+        raise SelfplayError(f"the run's nm16 line ends {words!r}, and {counted}")
     if (returncode == 0) != clean:
-        raise SelfplayError(f"the run exited {returncode}, and its lines count {len(undecided)} undecided and "
-                            f"{len(faults)} with a fault")
+        raise SelfplayError(f"the run exited {returncode}, and {counted}")
     return Outcome(Ends(verdicts, caps, slice_games(undecided, "the run's `undecided: game` lines")), faults)
 
 
-def run(command: list[str], timeout: float = TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
+def text_of(printed: bytes | None) -> str:
+    """What a run printed, as text: the tool writes ASCII, and a byte that is not UTF-8 is shown by its number."""
+    return (printed or b"").decode("utf-8", "backslashreplace").replace("\r\n", "\n")
+
+
+def run(command: list[str], timeout: float = TIMEOUT_SECONDS,
+        output: Path | None = None) -> subprocess.CompletedProcess:
+    """Runs the command. Its standard output comes through a pipe and goes on into the file `output`, when
+    one is given, as it is printed. So `output` is there even when this tool is itself stopped, and the
+    run's next write then fails, where into a file of its own it would play on to its end unread."""
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired as e:
-        raise SelfplayError(f"{' '.join(command)} ran past the limit of {timeout:g} s (--timeout)") from e
+        saved = open(output, "wb", buffering=0) if output else contextlib.nullcontext()
+        errors = tempfile.TemporaryFile()
     except OSError as e:
-        raise SelfplayError(f"cannot run {' '.join(command)}: {e}") from e
+        raise SelfplayError(f"cannot write the run's output: {e}") from e
+    printed = bytearray()
+    past_limit = threading.Event()
+    unwritten = None
+    with saved, errors:
+        try:
+            tool = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+        except OSError as e:
+            raise SelfplayError(f"cannot run {' '.join(command)}: {e}") from e
+
+        def stop() -> None:
+            past_limit.set()
+            tool.kill()
+        limit = threading.Timer(timeout, stop)
+        limit.start()
+        with tool:
+            try:
+                while chunk := tool.stdout.read(1 << 16):
+                    printed += chunk
+                    while output and chunk:
+                        chunk = chunk[saved.write(chunk):]
+                tool.wait()
+            except OSError as e:
+                unwritten = e
+            finally:
+                limit.cancel()
+                tool.kill()
+        errors.seek(0)
+        done = subprocess.CompletedProcess(command, tool.returncode, text_of(printed), text_of(errors.read()))
+    if unwritten:
+        raise Stopped(f"cannot write the run's output: {unwritten}", done)
+    if past_limit.is_set():
+        raise Stopped(f"{' '.join(command)} ran past the limit of {timeout:g} s (--timeout)", done)
+    return done
 
 
-def tail(done: subprocess.CompletedProcess, n: int = 12) -> str:
-    lines = [l for l in done.stdout.splitlines() if not l.startswith("data ")]
-    return "\n".join(lines[-n:] + [l for l in done.stderr.splitlines() if l][-5:])
+def tail(printed: str, n: int) -> list[str]:
+    """The last lines of a run's output but for its games', which a report lists by themselves."""
+    return [l for l in printed.splitlines() if l and not l.startswith("data ") and not GAME_LINE.match(l)][-n:]
+
+
+def evidence(done: subprocess.CompletedProcess, which: Run) -> str:
+    """What every report of a run that failed shows of it: its games, its last lines and its records' lines."""
+    return "\n".join(games_lines(done.stdout, which) + tail(done.stdout, 12) + tail(done.stderr, 5) +
+                     records_lines(done.stdout))
 
 
 def run_command(command: list[str], records: str, which: Run) -> list[str]:
     return command + list(which.arguments) + ["--records", records]
 
 
-def play(command: list[str], records: str, which: Run, timeout: float) -> subprocess.CompletedProcess:
-    """Runs one of the two runs; an exit status other than 0 or 1 is an error (the caller names the run)."""
-    done = run(run_command(command, records, which), timeout)
+def play(command: list[str], records: str, which: Run, timeout: float,
+         output: Path | None) -> subprocess.CompletedProcess:
+    """Runs one of the two runs; one that was stopped, or with an exit status other than 0 or 1, is an
+    error that says which game it was in (the caller names the run)."""
+    try:
+        done = run(run_command(command, records, which), timeout, output)
+    except Stopped as e:
+        raise SelfplayError(f"{e}, {where_it_was(e.done.stdout)}", evidence(e.done, which)) from e
     if done.returncode not in (0, 1):
-        raise SelfplayError(f"the run exited {done.returncode}:\n{tail(done)}")
+        raise SelfplayError(f"the run exited {done.returncode}, {where_it_was(done.stdout)}", evidence(done, which))
     return done
 
 
@@ -403,22 +633,30 @@ def strays(slice_ends: Ends, short_ends: Ends) -> tuple[int, ...]:
 
 
 def check(command: list[str], records: str, pin: Path, short_pin: Path, *, short: bool = False,
-          timeout: float = TIMEOUT_SECONDS) -> tuple[int, str]:
-    """The slice held to its pin, or with `short` the short run held to the short pin; both hold the pair."""
+          timeout: float = TIMEOUT_SECONDS, output: Path | None = None) -> tuple[int, str]:
+    """The slice held to its pin, or with `short` the short run held to the short pin; both hold the pair.
+    The run's standard output is left in the file `output`, when one is given."""
     slice_want, slice_settings, slice_ends = read_pin(pin)
     short_want, short_settings, short_ends, beside = read_short_pin(short_pin)
     which, held, want, want_settings, want_ends = (SHORT, short_pin, short_want, short_settings, short_ends) if short else \
         (SLICE, pin, slice_want, slice_settings, slice_ends)
+    done = None
     try:
-        done = play(command, records, which, timeout)
+        done = play(command, records, which, timeout, output)
         outcome = outcome_of(done.stdout, done.returncode)
+        refused = records_refused(done.stdout, records)
+        if refused and not outcome.faults:
+            raise SelfplayError(f"not compared with its pin: {refused}")
         got = checksum_of(done.stdout)
         got_settings = settings_of(done.stdout)
     except SelfplayError as e:
-        raise SelfplayError(f"{which.name} (held to {held.name}): {e}") from e
+        raise SelfplayError(f"{which.name} (held to {held.name}): {e}",
+                            evidence(done, which) if done else e.evidence) from e
     problems = []
     if outcome.faults:
         problems.append(f"a game of {which.name} had a fault, and a fault never passes: {'; '.join(outcome.faults)}")
+    if refused:
+        problems.append(refused)
     for key in SETTING_KEYS:
         if got_settings[key] != want_settings[key]:
             problems.append(f"setting {key}: the run's {got_settings[key]!r}, the pin's {want_settings[key]!r}")
@@ -445,7 +683,7 @@ def check(command: list[str], records: str, pin: Path, short_pin: Path, *, short
             return 0, (f"check_selfplay: the short run's slice checksum is {want}, as pinned ({held.name}, beside the "
                        f"slice's {slice_want} in {pin.name}){nm16_words(pin, slice_ends, short_ends)}")
         return 0, f"check_selfplay: the slice checksum is {want}, as pinned ({held.name}){nm16_words(pin, slice_ends)}"
-    report = [tail(done)] + [f"check_selfplay: {which.name} against {held.name}: {p}" for p in problems]
+    report = [evidence(done, which)] + [f"check_selfplay: {which.name} against {held.name}: {p}" for p in problems]
     not_met = not_met_whatever_the_run(pin, short_pin, slice_ends, short_ends, short)
     if new:
         not_met.append(f"{named(new)} of {which.name} ended undecided in this run")
@@ -456,20 +694,32 @@ def check(command: list[str], records: str, pin: Path, short_pin: Path, *, short
     return 1, "\n".join(report)
 
 
+def short_output(output: Path) -> Path:
+    """Where a recording leaves the short run's output: beside the slice's, as the short pin is named beside the slice's."""
+    return output.with_name(f"{output.stem}-short{output.suffix}")
+
+
 def record(command: list[str], records: str, pin: Path, short_pin: Path, *,
-           timeout: float = TIMEOUT_SECONDS) -> tuple[int, str]:
-    """The slice, then the short run; both pins written, or neither."""
+           timeout: float = TIMEOUT_SECONDS, output: Path | None = None) -> tuple[int, str]:
+    """The slice, then the short run; both pins written, or neither. The slice's standard output is left in
+    the file `output`, when one is given, and the short run's in short_output(output)."""
     taken = []
-    for which, path in ((SLICE, pin), (SHORT, short_pin)):
+    for which, path, saved in ((SLICE, pin, output), (SHORT, short_pin, short_output(output) if output else None)):
+        done = None
         try:
-            done = play(command, records, which, timeout)
+            done = play(command, records, which, timeout, saved)
             outcome = outcome_of(done.stdout, done.returncode)
             if not outcome.faults:
+                refused = records_refused(done.stdout, records)
+                if refused:
+                    raise SelfplayError(refused)
                 taken.append((checksum_of(done.stdout), settings_of(done.stdout), outcome.ends))
         except SelfplayError as e:
-            raise SelfplayError(f"{which.name} (for {path.name}): {e}; neither pin recorded") from e
+            raise SelfplayError(f"{which.name} (for {path.name}): {e}; neither pin recorded",
+                                evidence(done, which) if done else e.evidence) from e
         if outcome.faults:
-            return 1, (f"{tail(done)}\ncheck_selfplay: not recorded: a game of {which.name} had a fault, and a fault is "
+            return 1, (f"{evidence(done, which)}\n"
+                       f"check_selfplay: not recorded: a game of {which.name} had a fault, and a fault is "
                        f"never recorded ({'; '.join(outcome.faults)}); neither {pin.name} nor {short_pin.name} was written")
     (slice_sum, slice_settings, slice_ends), (short_sum, short_settings, short_ends) = taken
     # The short run differs from the slice in its cap and nothing else, or it was not the short run.
@@ -501,9 +751,16 @@ def positive_seconds(text: str) -> float:
         value = float(text)
     except ValueError as e:
         raise argparse.ArgumentTypeError(f"not a number of seconds: {text!r}") from e
-    if not value > 0:
+    if not 0 < value <= threading.TIMEOUT_MAX:
         raise argparse.ArgumentTypeError(f"not a positive number of seconds: {text!r}")
     return value
+
+
+def file_path(text: str) -> Path:
+    path = Path(text)
+    if not path.name:
+        raise argparse.ArgumentTypeError(f"not a file: {text!r}")
+    return path
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -517,18 +774,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--record", action="store_true", help="record the slice and the short run as the two pins")
     parser.add_argument("--timeout", type=positive_seconds, default=TIMEOUT_SECONDS,
                         help="the limit for one run in seconds (default: %(default)s)")
+    parser.add_argument("--output", type=file_path, metavar="FILE",
+                        help="keep the run's whole standard output in FILE, whether or not the check passes (with --record, "
+                             "the short run's in FILE with -short before its suffix)")
     args = parser.parse_args(argv)
     if args.short and args.record:
         print("check_selfplay: error: --short is a check only; --record records the slice and the short run together, "
               "never the short pin alone")
         return 2
+    if args.output:
+        written = [args.output] + ([short_output(args.output)] if args.record else [])
+        if {args.pin.resolve(), args.short_pin.resolve()} & {path.resolve() for path in written}:
+            print(f"check_selfplay: error: --output {args.output} would write a run's output over a pin")
+            return 2
     try:
         if args.record:
-            status, message = record([args.exe], args.records, args.pin, args.short_pin, timeout=args.timeout)
+            status, message = record([args.exe], args.records, args.pin, args.short_pin, timeout=args.timeout,
+                                     output=args.output)
         else:
             status, message = check([args.exe], args.records, args.pin, args.short_pin, short=args.short,
-                                    timeout=args.timeout)
+                                    timeout=args.timeout, output=args.output)
     except SelfplayError as e:
+        if e.evidence:
+            print(e.evidence)
         print(f"check_selfplay: error: {e}")
         return 2
     print(message)

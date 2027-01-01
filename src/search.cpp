@@ -295,7 +295,30 @@ std::vector<std::pair<const char*, std::uint64_t>> named_counters(const SearchCo
       {"inner_evaluations", c.inner_evaluations},
       {"inner_checks_asked", c.inner_checks_asked},
       {"inner_checks_spared", c.inner_checks_spared},
+      // The turn finder's come last: recorded digests read this list from its start, by name and value
+      // (tests/test_search_heuristics.cpp, "every switch off").
+      {"finder_calls", c.finder_calls},
+      {"finder_one_move", c.finder_one_move},
+      {"finder_clauses", c.finder_clauses},
+      {"finder_generator", c.finder_generator},
+      {"finder_timelines", c.finder_timelines},
+      {"finder_proofs", c.finder_proofs},
+      {"finder_unanswered", c.finder_unanswered},
+      {"finder_failed", c.finder_failed},
+      {"finder_conflicts_met", c.finder_conflicts_met},
+      {"finder_nodes_spent", c.finder_nodes_spent},
+      {"finder_root_turns", c.finder_root_turns},
+      {"finder_stopped_by_memory", c.finder_stopped_by_memory},
   };
+}
+
+const char* turn_finder_use_name(TurnFinderUse u) noexcept {
+  switch (u) {
+    case TurnFinderUse::Off: return "off";
+    case TurnFinderUse::AfterDetector: return "after";
+    case TurnFinderUse::BeforeDetector: return "before";
+  }
+  return "?";
 }
 
 const char* budget_stop_name(BudgetStop s) noexcept {
@@ -820,6 +843,11 @@ void Search::check_options() const {
   if (options_.root_detector_retries < 0 || options_.root_detector_retries > kMaxRootDetectorRetries) {
     throw std::invalid_argument("search: root_detector_retries must be 0 to " + std::to_string(kMaxRootDetectorRetries));
   }
+  if (options_.turn_finder != TurnFinderUse::Off && options_.turn_finder != TurnFinderUse::AfterDetector &&
+      options_.turn_finder != TurnFinderUse::BeforeDetector) {
+    throw std::invalid_argument("search: turn_finder must be one of TurnFinderUse's values");
+  }
+  if (options_.turn_finder_nodes == 0) throw std::invalid_argument("search: turn_finder_nodes must be at least 1");
   if (options_.quiescence_turns < 0 || options_.quiescence_turns > kMaxQuiescence) {
     throw std::invalid_argument("search: quiescence_turns must be 0 to " + std::to_string(kMaxQuiescence));
   }
@@ -869,6 +897,10 @@ TableTag Search::tag() const {
   t.detector_nodes = options_.detector_nodes;
   t.detector_stored = options_.detector_stored;
   t.root_detector_retries = static_cast<std::uint8_t>(options_.root_detector_retries);
+  t.turn_finder = static_cast<std::uint8_t>(options_.turn_finder);
+  t.turn_finder_conflicts = options_.turn_finder_conflicts;
+  t.turn_finder_nodes = options_.turn_finder_nodes;
+  t.quiescence_generator_nodes = options_.quiescence_generator_nodes;
   t.relation_scope = static_cast<std::uint8_t>(options_.evaluator.scope);
   t.quiescence_turns = options_.quiescence_turns;
   t.quiescence_captures = options_.quiescence_captures;
@@ -1159,6 +1191,86 @@ t5d::MateResult Search::ask_detector(const GameState& s, const t5d::SearchBudget
     case BudgetStop::None: break;
   }
   return mr;
+}
+
+FoundTurn Search::ask_finder(const GameState& s, int ply, NodeReport& rep) {
+  ++counters_.finder_calls;
+  rep.finder = true;
+  // Its moves are tried in the order of the scores the node's own generator had, a hint's band left
+  // out; no killer hit is counted for them. A position whose sums do not fit has no scores: the move
+  // list's order.
+  const OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, {}, quiet_order(ply, nullptr),
+                            ply == 0 ? options_.branches_last_root : options_.branches_last_below);
+  const std::uint64_t moves = t5d::count_moves(s, scratch_);
+  FoundTurn found = find_turn(s, scorer.fits() ? &scorer : nullptr,
+                              budget(saturating_add(options_.turn_finder_nodes, moves), options_.generator_stored), scratch_,
+                              options_.turn_finder_conflicts);
+  counters_.finder_conflicts_met += found.conflicts + found.played;
+  counters_.finder_nodes_spent += found.nodes;
+  if (found.failed) ++counters_.finder_failed;
+  if (found.stopped_by_memory) ++counters_.finder_stopped_by_memory;
+  if (found.none) {
+    ++counters_.finder_proofs;
+  } else if (!found.turn) {
+    ++counters_.finder_unanswered;
+  } else if (found.step == FinderStep::OneMove) {
+    ++counters_.finder_one_move;
+  } else if (found.step == FinderStep::Clauses) {
+    ++counters_.finder_clauses;
+  } else if (found.step == FinderStep::Timelines) {
+    ++counters_.finder_timelines;
+  } else {
+    ++counters_.finder_generator;
+  }
+  return found;
+}
+
+Search::OneTurn Search::ask_for_a_turn(const GameState& s, int ply, NodeReport& rep) {
+  OneTurn out;
+  // The turn finder's answer, when it gave one: a turn, or its generator's proof of none.
+  const auto finder_answered = [&]() {
+    FoundTurn found = ask_finder(s, ply, rep);
+    out.none = found.none;
+    out.by_finder = found.turn.has_value();
+    out.turn = std::move(found.turn);
+    return out.none || out.by_finder;
+  };
+  if (options_.turn_finder == TurnFinderUse::BeforeDetector && finder_answered()) return out;
+
+  // The depth-first detector, under its budget.
+  rep.detector = true;
+  std::uint64_t detector_nodes = options_.detector_nodes;
+  std::size_t detector_stored = options_.detector_stored;
+  t5d::MateResult mr = ask_detector(s, budget(detector_nodes, detector_stored), rep);
+  if (options_.turn_finder == TurnFinderUse::AfterDetector && mr.verdict == t5d::Outcome::Unknown && finder_answered()) return out;
+  // The root must return a legal turn (5.4): there, a detector its node or positions budget
+  // stopped is asked again with both doubled, until it answers, its memory ceiling stops it,
+  // or it has been asked again SearchOptions::root_detector_retries times.
+  for (int again = 0; ply == 0 && again < options_.root_detector_retries && mr.verdict == t5d::Outcome::Unknown &&
+                      (rep.detector_stop == BudgetStop::Nodes || rep.detector_stop == BudgetStop::Positions);
+       ++again) {
+    // The stop predicate bounds the retries (in timed play the hard limit must: G1c's ruling
+    // 2). A search told to stop asks no more and ends as one cut short, with no turn found.
+    if (seams_.should_stop && seams_.should_stop()) {
+      aborted_ = true;
+      break;
+    }
+    detector_nodes = saturating_add(detector_nodes, std::max<std::uint64_t>(detector_nodes, 1));
+    detector_stored = detector_stored > std::numeric_limits<std::size_t>::max() / 2 ? std::numeric_limits<std::size_t>::max()
+                                                                                     : detector_stored + std::max<std::size_t>(detector_stored, 1);
+    mr = ask_detector(s, budget(detector_nodes, detector_stored), rep);
+  }
+  const bool terminated = mr.stats.exhaustive && !mr.stats.stopped_by_budget;
+  if (terminated && (mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate)) {
+    // The detector's terminated search found no legal turn: that stands for the generator's
+    // exhaustion, and check status is asked of in_check, as at an exhausted node (6.3). The
+    // detector's own split between checkmate and stalemate is not read.
+    ++counters_.detector_proofs;
+    out.none = true;
+  } else if (mr.verdict == t5d::Outcome::Ongoing) {
+    out.turn = std::move(mr.witness);
+  }
+  return out;
 }
 
 bool Search::replay(const GameState& s, const std::vector<Move>& moves, GameState& out) {
@@ -1960,34 +2072,10 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       store(s, ply, kMaxPly, r, nullptr, rep);
       return done(r);
     }
-    // Stopped, failed or unfit with no turn: the depth-first detector, under its budget.
-    rep.detector = true;
-    std::uint64_t detector_nodes = options_.detector_nodes;
-    std::size_t detector_stored = options_.detector_stored;
-    t5d::MateResult mr = ask_detector(s, budget(detector_nodes, detector_stored), rep);
-    // The root must return a legal turn (5.4): there, a detector its node or positions budget
-    // stopped is asked again with both doubled, until it answers, its memory ceiling stops it,
-    // or it has been asked again SearchOptions::root_detector_retries times.
-    for (int again = 0; ply == 0 && again < options_.root_detector_retries && mr.verdict == t5d::Outcome::Unknown &&
-                        (rep.detector_stop == BudgetStop::Nodes || rep.detector_stop == BudgetStop::Positions);
-         ++again) {
-      // The stop predicate bounds the retries (in timed play the hard limit must: G1c's ruling
-      // 2). A search told to stop asks no more and ends as one cut short, with no turn found.
-      if (seams_.should_stop && seams_.should_stop()) {
-        aborted_ = true;
-        break;
-      }
-      detector_nodes = saturating_add(detector_nodes, std::max<std::uint64_t>(detector_nodes, 1));
-      detector_stored = detector_stored > std::numeric_limits<std::size_t>::max() / 2 ? std::numeric_limits<std::size_t>::max()
-                                                                                       : detector_stored + std::max<std::size_t>(detector_stored, 1);
-      mr = ask_detector(s, budget(detector_nodes, detector_stored), rep);
-    }
-    const bool terminated = mr.stats.exhaustive && !mr.stats.stopped_by_budget;
-    if (terminated && (mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate)) {
-      // The detector's terminated search found no legal turn: that stands for the generator's
-      // exhaustion, and check status is asked of in_check, as at an exhausted node (6.3). The
-      // detector's own split between checkmate and stalemate is not read.
-      ++counters_.detector_proofs;
+    // Stopped, failed or unfit with no turn: one legal turn asked of the depth-first detector (and
+    // of the turn finder, when it is on), or the proof that there is none.
+    const OneTurn one = ask_for_a_turn(s, ply, rep);
+    if (one.none) {
       rep.verdict = true;
       rep.end = end;
       const bool checked = verdict_in_check();
@@ -2005,25 +2093,28 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
       return done(r);
     }
     skipped = true;  // at most one turn is searched here
-    if (mr.verdict == t5d::Outcome::Ongoing) {
+    if (one.turn) {
       GameState child = s;
-      if (replay(s, mr.witness, child)) {
+      if (replay(s, *one.turn, child)) {
         ++counters_.witnesses_searched;
-        rep.witness = true;
-        if (ply == 0) root_witness_ = mr.witness;
+        (one.by_finder ? rep.finder_turn : rep.witness) = true;
+        if (ply == 0) {
+          root_witness_ = *one.turn;
+          if (one.by_finder) ++counters_.finder_root_turns;
+        }
         Line child_line;
         const SearchResult r = node(child, depth - 1, -beta, -alpha, ply + 1, child_line);
         const int r_depth = result_depth_;
         if (!aborted_) {
-          took(mr.witness);
-          (void)take(tally, r, r_depth, depth - 1, mr.witness, child_line, line, beta);
+          took(*one.turn);
+          (void)take(tally, r, r_depth, depth - 1, *one.turn, child_line, line, beta);
         }
       } else {
         ++counters_.witnesses_rejected;
       }
     }
     if (searched == 0 && !aborted_) {
-      // The detector stopped too (or its witness failed): the static evaluation, unproven,
+      // Nothing answered (or the turn failed its replay): the static evaluation, unproven,
       // stored with the proven bit clear and never as a mate (6.3).
       ++counters_.unproven_evaluations;
       rep.unproven_evaluation = true;
@@ -2244,7 +2335,8 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
   // The generator under `scorer` with the budget of any generator; the move count is in
   // scratch_ already (t5d::count_moves), `moves` of them.
   const auto build = [&](const OptionScorer& scorer, std::uint64_t moves) {
-    gen_budget = budget(saturating_add(options_.generator_nodes, moves), options_.generator_stored);
+    const std::uint64_t nodes = options_.quiescence_generator_nodes > 0 ? options_.quiescence_generator_nodes : options_.generator_nodes;
+    gen_budget = budget(saturating_add(nodes, moves), options_.generator_stored);
     id = ++generators_;
     try {
       if (seams_.on_generator) {
@@ -2444,12 +2536,9 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
       q_store(r, nullptr, true);
       return done(r);
     }
-    rep.detector = true;
-    const t5d::MateResult mr = ask_detector(s, budget(options_.detector_nodes, options_.detector_stored), rep);
-    const bool terminated = mr.stats.exhaustive && !mr.stats.stopped_by_budget;
-    if (terminated && (mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate)) {
-      // The detector's terminated proof of no legal turn, with the check status already held.
-      ++counters_.detector_proofs;
+    const OneTurn one = ask_for_a_turn(s, ply, rep);
+    if (one.none) {
+      // The proof of no legal turn, with the check status already held.
       ++counters_.mates;
       rep.verdict = true;
       rep.end = end;
@@ -2459,19 +2548,19 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
       return done(r);
     }
     skipped = true;  // at most one turn is searched here
-    if (mr.verdict == t5d::Outcome::Ongoing) {
+    if (one.turn) {
       GameState child = s;
-      if (replay(s, mr.witness, child)) {
+      if (replay(s, *one.turn, child)) {
         ++counters_.witnesses_searched;
-        rep.witness = true;
+        (one.by_finder ? rep.finder_turn : rep.witness) = true;
         bool cut = false;
-        if (search_child(child, mr.witness, cut)) ++counters_.q_evasions;
+        if (search_child(child, *one.turn, cut)) ++counters_.q_evasions;
       } else {
         ++counters_.witnesses_rejected;
       }
     }
     if (tally.searched == 0 && !aborted_) {
-      // The detector stopped too (or its witness failed): the static evaluation, unproven.
+      // Nothing answered (or the turn failed its replay): the static evaluation, unproven.
       ++counters_.unproven_evaluations;
       rep.unproven_evaluation = true;
       rep.end = end;

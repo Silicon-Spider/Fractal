@@ -30,6 +30,8 @@
 #include "fractal/bench.hpp"
 #include "fractal/net_file.hpp"
 #include "fractal/search.hpp"
+#include "fractal/turn_finder.hpp"
+#include "t5d/check.hpp"
 #include "t5d/movegen.hpp"
 #include "t5d/multiverse.hpp"
 #include "t5d/pgn.hpp"
@@ -304,6 +306,29 @@ const char* stack_name(std::size_t s) noexcept {
   return s < kStacks ? kNames[s] : "?";
 }
 
+const char* generator_stop_name(GeneratorStop s) noexcept {
+  switch (s) {
+    case GeneratorStop::Unknown: return "unknown";
+    case GeneratorStop::Nodes: return "nodes";
+    case GeneratorStop::Positions: return "positions";
+    case GeneratorStop::Memory: return "memory";
+    case GeneratorStop::Failed: return "failed";
+    case GeneratorStop::Unfit: return "unfit";
+  }
+  return "?";
+}
+
+GeneratorStop root_generator_stop(const SearchCounters& c) noexcept {
+  // One node entered: the counters are the root's alone, and it built one generator at most.
+  if (c.nodes != 1) return GeneratorStop::Unknown;
+  if (c.generators_failed != 0) return GeneratorStop::Failed;
+  if (c.layouts_unfit != 0) return GeneratorStop::Unfit;
+  if (c.generators_stopped_by_memory != 0) return GeneratorStop::Memory;
+  if (c.generators_stopped_by_positions != 0) return GeneratorStop::Positions;
+  if (c.generators_stopped_by_nodes != 0) return GeneratorStop::Nodes;
+  return GeneratorStop::Unknown;
+}
+
 std::optional<std::string> play_checked(GameState& state, const std::vector<Move>& turn, bool& unchecked) {
   unchecked = false;
   if (turn.empty()) return std::string("the turn has no move");
@@ -328,6 +353,85 @@ std::optional<std::string> play_checked(GameState& state, const std::vector<Move
     return std::string("the rules engine refused it: ") + e.what();
   }
   return std::nullopt;
+}
+
+namespace {
+
+// `text` on one line, as a line of data must be whatever an exception's text holds.
+std::string one_line(std::string text) {
+  for (char& c : text) {
+    if (c == '\n' || c == '\r') c = ' ';
+  }
+  return text;
+}
+
+}  // namespace
+
+Recheck recheck_position(const GameState& position, std::uint64_t detector_nodes, const RecheckSeams& seams) {
+  Recheck out;
+  // A turn found: its text, and its replay on a copy.
+  const auto found = [&out, &position](const std::vector<Move>& turn, const std::string& by) {
+    GameState copy = position;
+    bool unchecked = false;
+    if (auto e = play_checked(copy, turn, unchecked)) {
+      out.answer = RecheckAnswer::Failed;
+      out.text = "failed: the turn found by " + by + " is illegal (" + *e + "): " + write_turn(turn);
+      out.fault = "the recheck's turn (" + write_turn(turn) + "), found by " + by + ", is illegal: " + *e;
+      return;
+    }
+    out.answer = RecheckAnswer::TurnExists;
+    out.text = "a turn exists, found by " + by + ": " + write_turn(turn);
+  };
+  const auto none = [&out](bool in_check, const std::string& by) {
+    out.answer = RecheckAnswer::None;
+    out.text = std::string("none, proven, ") + (in_check ? "in check" : "not in check") + ", by " + by;
+  };
+  try {
+    // 1. The turn finder.
+    t5d::MoveList scratch;
+    t5d::SearchBudget finder_budget = t5d::SearchBudget::nodes(kRecheckFinderNodes + t5d::count_moves(position, scratch));
+    finder_budget.max_stored = kRecheckFinderStored;
+    FoundTurn f = find_turn(position, nullptr, finder_budget, scratch);
+    if (seams.finder) seams.finder(f);
+    // The step that answered, or all four when none did, with what they cost.
+    const std::string moves = std::to_string(f.tried) + " single moves";
+    const std::string dead_ends = std::to_string(f.conflicts + f.played) + " dead ends";
+    const std::string nodes = std::to_string(f.nodes) + " nodes";
+    const std::string finder = "the turn finder (" +
+                               (f.step == FinderStep::OneMove   ? "one move, after " + moves
+                                : f.step == FinderStep::Clauses ? "its clause search, " + dead_ends + " after " + moves
+                                : f.step == FinderStep::Timelines
+                                    ? "new timelines one after another, " + nodes + " and " + dead_ends + " after " + moves
+                                : f.step == FinderStep::Generator ? "its generator, " + nodes + " after " + moves + " and " + dead_ends
+                                                                  : "its four steps, " + nodes + " and " + dead_ends + " after " + moves) +
+                               ")";
+    if (f.turn) {
+      found(*f.turn, finder);
+      return out;
+    }
+    if (f.none) {
+      none(t5d::in_check(position), finder);
+      return out;
+    }
+    // 2. The detector.
+    const t5d::SearchBudget budget = t5d::SearchBudget::nodes(detector_nodes);
+    t5d::MateResult mr = t5d::detect_mate(position, t5d::Detector::Hypercuboid, budget);
+    if (seams.detector) seams.detector(mr);
+    const std::string detector = "the detector (" + std::to_string(mr.stats.nodes) + " nodes)";
+    if (mr.verdict == t5d::Outcome::Ongoing) {
+      found(mr.witness, detector);
+    } else if (mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate) {
+      none(mr.in_check, detector);
+    } else {
+      out.answer = RecheckAnswer::Stopped;
+      const bool memory = budget_stop(mr.stats, budget) == BudgetStop::Memory;
+      out.text = std::string("stopped too, by ") + (memory ? "the memory ceiling" : "its budget of nodes") + ": " + detector;
+    }
+    out.text += "; " + finder + (f.failed ? " threw" : " found none");
+  } catch (const std::exception& e) {
+    out = Recheck{RecheckAnswer::Failed, "failed: " + one_line(e.what()), {}};
+  }
+  return out;
 }
 
 std::vector<std::vector<Move>> first_turns(const GameState& state, const Net& net, const SearchOptions& options, std::size_t most) {
@@ -363,12 +467,18 @@ int count_active(const GameState& state) noexcept {
   return state.multiverse().timeline_count() - static_cast<int>(state.inactive_timelines().size());
 }
 
-Player::Player(const Settings& settings, const Sources& sources, Seams seams)
-    : settings_(settings), sources_(sources), seams_(std::move(seams)), engine_(std::make_unique<Engine>(seams_.engine)) {
+Player::Player(const Settings& settings, const Sources& sources, Seams seams, Progress progress)
+    : settings_(settings),
+      sources_(sources),
+      seams_(std::move(seams)),
+      progress_(std::move(progress)),
+      engine_(std::make_unique<Engine>(seams_.engine)) {
   if (auto e = engine_->set_option("Threads", "1")) throw std::runtime_error("selfplay: " + *e);
   if (auto e = engine_->set_option("Hash", std::to_string(settings_.hash_mib))) throw std::runtime_error("selfplay: " + *e);
   if (auto e = engine_->set_option("EvalFile", settings_.eval_file)) throw std::runtime_error("selfplay: " + *e);
   if (auto e = engine_->set_root_detector_retries(settings_.retries)) throw std::runtime_error("selfplay: " + *e);
+  if (auto e = engine_->set_turn_finder(settings_.turn_finder)) throw std::runtime_error("selfplay: " + *e);
+  if (auto e = engine_->set_quiescence_generator_nodes(settings_.quiescence_generator_nodes)) throw std::runtime_error("selfplay: " + *e);
   if (auto e = engine_->prepare()) throw std::runtime_error("selfplay: " + *e);
   if (sources_.setups.size() != static_cast<std::size_t>(kSetUps)) throw std::runtime_error("selfplay: the sixteen set-ups are not loaded");
 }
@@ -389,8 +499,8 @@ std::uint64_t bootstrap_net_hash(const Net& net) {
 }
 
 std::uint64_t Player::net_hash() const {
-  if (settings_.eval_file.empty()) return bootstrap_net_hash(engine_->net());
-  return fnv1a(file_text(settings_.eval_file));
+  if (!net_hash_) net_hash_ = settings_.eval_file.empty() ? bootstrap_net_hash(engine_->net()) : fnv1a(file_text(settings_.eval_file));
+  return *net_hash_;
 }
 
 std::string Player::net_identity() const {
@@ -448,28 +558,92 @@ StartDraw draw_start(std::uint64_t game, Draws& draws, const Sources& sources, c
       break;
     }
     const std::vector<Move>& turn = turns[static_cast<std::size_t>(draws.below(turns.size()))];
+    GameState next = st.state;
     bool unchecked = false;
-    if (auto e = play_checked(st.state, turn, unchecked)) {
+    if (auto e = play_checked(next, turn, unchecked)) {
       st.fault = "opening turn " + std::to_string(i + 1) + " (" + write_turn(turn) + ") is illegal: " + *e;
       break;
     }
+    st.state = std::move(next);
     st.opening.push_back(turn);
   }
   st.start_turns = static_cast<int>(st.opening.size());
   return st;
 }
 
+namespace {
+
+// How a detector's answer other than Unknown contradicts the engine's verdict: nothing when it agrees.
+std::optional<std::string> contradiction(const t5d::MateResult& mr, bool mated, const char* who) {
+  const std::string said = std::string("the engine said ") + (mated ? "mated" : "stalemated") + ", and " + who;
+  if (mr.verdict == t5d::Outcome::Ongoing) return said + " found a legal turn (" + write_turn(mr.witness) + ")";
+  if ((mr.verdict == t5d::Outcome::Checkmate) != mated) return said + " proved " + (mated ? "stalemate" : "checkmate");
+  return std::nullopt;
+}
+
+// The failures one search's counters hold, by name, or nothing (header comment, "The search's own
+// counters").
+std::string counted_failures(const SearchCounters& c) {
+  const std::array<std::pair<const char*, std::uint64_t>, 4> counted = {{{"generators_failed", c.generators_failed},
+                                                                         {"witnesses_rejected", c.witnesses_rejected},
+                                                                         {"hints_unmatched", c.hints_unmatched},
+                                                                         {"finder_failed", c.finder_failed}}};
+  std::string out;
+  for (const auto& [name, n] : counted) {
+    if (n != 0) out += std::string(out.empty() ? "" : ", ") + name + " " + std::to_string(n);
+  }
+  return out;
+}
+
+// A turn start for people: T, B and the timelines.
+std::string turn_start_text(int turns, const GameState& state) {
+  return "T " + std::to_string(turns) + ", boards " + std::to_string(count_boards(state)) + ", timelines " +
+         std::to_string(count_timelines(state));
+}
+
+// A game's fault text (header comment, "A fault and a fault text"): every fault in the order
+// found; past four, the first three, how many more, and the last.
+std::string fault_text(const std::vector<std::string>& faults) {
+  constexpr std::size_t kAll = 4;
+  std::string out;
+  for (std::size_t i = 0; i < faults.size(); ++i) {
+    if (!out.empty()) out += "; ";
+    if (faults.size() > kAll && i == kAll - 1) {
+      out += "(" + std::to_string(faults.size() - kAll) + " more); ";
+      i = faults.size() - 1;
+    }
+    out += faults[i];
+  }
+  return out;
+}
+
+}  // namespace
+
 std::optional<std::string> Player::cross_check(const GameState& state, bool mated, std::uint64_t game, GameSummary& g) {
   t5d::MateResult mr = t5d::detect_mate(state, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(settings_.cross_check_nodes));
   if (seams_.cross_check) seams_.cross_check(game, mr);
-  const std::string said = std::string("the engine said ") + (mated ? "mated" : "stalemated");
+  if (mr.stats.stopped_by_memory) ++g.memory_stops->checks;
   if (mr.verdict == t5d::Outcome::Unknown) {
     ++g.cross_check_undecided;
     return std::nullopt;
   }
-  if (mr.verdict == t5d::Outcome::Ongoing) return said + ", and the detector found a legal turn (" + write_turn(mr.witness) + ")";
-  if ((mr.verdict == t5d::Outcome::Checkmate) != mated) return said + ", and the detector proved " + (mated ? "stalemate" : "checkmate");
-  return std::nullopt;
+  return contradiction(mr, mated, "the detector");
+}
+
+std::optional<std::string> Player::second_check(const GameState& state, bool mated, std::uint64_t game, GameSummary& g) {
+  if (!g.second_check) return std::nullopt;
+  t5d::SearchBudget budget = t5d::SearchBudget::nodes(settings_.second_check_nodes);
+  budget.max_stored = kSecondCheckStored;
+  t5d::MateResult mr = t5d::detect_mate(state, t5d::Detector::Naive, budget);
+  if (seams_.second_check) seams_.second_check(game, mr);
+  if (mr.stats.stopped_by_memory) ++g.memory_stops->checks;
+  if (mr.verdict == t5d::Outcome::Unknown) {
+    ++g.second_check->undecided;
+    return std::nullopt;
+  }
+  std::optional<std::string> c = contradiction(mr, mated, "the naive detector");
+  if (!c) ++g.second_check->agreed;
+  return c;
 }
 
 EndRecord Player::ask(const GameState& state, std::uint64_t nodes, std::uint64_t game) {
@@ -500,9 +674,16 @@ void note_search(GameSummary& g, const EndRecord& rec) {
   if (rec.kind == fractal::EndKind::MidTurn || rec.kind == fractal::EndKind::Failed) return;
   ++g.searches;
   g.depths.push_back(rec.depth);
+  // Whether the turn finder answered the root (header comment, "What an undecided root and a forced
+  // turn say"): its turn was searched; or it proved there is none, which ends the search in a verdict
+  // at the root, the only node such a search enters.
+  const bool verdict = rec.kind == fractal::EndKind::Mated || rec.kind == fractal::EndKind::Stalemated;
+  const bool by_finder = rec.counters.finder_root_turns > 0 || (verdict && rec.counters.finder_proofs > 0);
+  if (by_finder) ++*g.finder;
   if (rec.root_detector.roots == 0) return;
   ++g.roots_asked;
   if (rec.root_detector.roots_again > 0) ++g.roots_again;
+  if (by_finder) return;
   // A search whose root ran out of retries ends NoTurn with its last root search stopped; in
   // every other search each root search that asked was answered, after at most calls_most calls
   // (header comment, "The tables").
@@ -514,16 +695,52 @@ void note_search(GameSummary& g, const EndRecord& rec) {
 }  // namespace
 
 GameSummary Player::play(std::uint64_t game) {
+  try {
+    return play_game(game);
+  } catch (const std::exception& e) {
+    // An error of the run, the game named once.
+    const std::string what = e.what();
+    const std::string name = "game " + std::to_string(game);
+    const std::size_t at = what.find(name);
+    const std::size_t after = at + name.size();
+    if (at != std::string::npos && (after == what.size() || what[after] < '0' || what[after] > '9')) throw;
+    throw std::runtime_error("selfplay: " + name + ": " + what);
+  } catch (...) {
+    throw std::runtime_error("selfplay: game " + std::to_string(game) + ": something that is no exception of the standard library was thrown");
+  }
+}
+
+GameSummary Player::play_game(std::uint64_t game) {
   if (game >= kGames) throw std::runtime_error("selfplay: no game " + std::to_string(game));
   Draws draws(game_seed(settings_.seed, game));
   GameSummary g;
   g.game = game;
   g.kind = source_kind(game);
+  g.forced = 0;
+  g.finder = 0;
+  if (settings_.second_check_nodes > 0) g.second_check.emplace();
+  g.memory_stops.emplace();
+  // The game's faults in the order found, those that leave its end alone among them.
+  std::vector<std::string> faults;
+  // One search, its counters read (header comment, "The search's own counters").
+  const auto search = [this, game, &g, &faults](const GameState& state, std::uint64_t nodes, const std::string& where) {
+    EndRecord r = ask(state, nodes, game);
+    if (const std::string failed = counted_failures(r.counters); !failed.empty()) {
+      faults.push_back(where + "the search counted a failure of its own: " + failed);
+    }
+    g.memory_stops->generators += r.counters.generators_stopped_by_memory + r.counters.finder_stopped_by_memory;
+    g.memory_stops->detectors += r.counters.detector_stopped_by_memory;
+    return r;
+  };
   int refusals = 0;
   std::optional<StartDraw> drawn;
   EndRecord first;
   std::int64_t started = 0;
   bool faulted = false;
+  // A line of progress (header comment, "Progress"), with the seconds since the start was drawn.
+  const auto say = [this, game, &started](const std::string& what) {
+    if (progress_) progress_("game " + std::to_string(game) + what + ", " + seconds_text(now_ms() - started) + " s");
+  };
   // A verdict at a start that the cross-check contradicts: the game is a FAULT, kept as this
   // game and never drawn again (header comment, "A start refused").
   std::string start_fault;
@@ -536,6 +753,7 @@ GameSummary Player::play(std::uint64_t game) {
       throw std::runtime_error("selfplay: game " + std::to_string(game) + " drew " + st.source + ", which is not a start game");
     }
     started = now_ms();
+    say(" starts: " + st.source + ", N " + std::to_string(st.nodes) + ", " + turn_start_text(st.start_turns, st.state));
     if (!st.fault.empty()) {
       faulted = true;
       break;
@@ -545,11 +763,17 @@ GameSummary Player::play(std::uint64_t game) {
     if (st.start_turns >= settings_.cap_turns || count_boards(st.state) >= settings_.cap_boards) {
       refused = kRefusedAtCap;
     } else {
-      first = ask(st.state, st.nodes, game);
+      const std::string at_start = "game " + std::to_string(game) + " at its start (" + st.source + "): ";
+      first = search(st.state, st.nodes,
+                     "game " + std::to_string(game) + " at turn " + std::to_string(st.start_turns) + ", its start (" + st.source + "): ");
       if (first.kind == fractal::EndKind::Mated || first.kind == fractal::EndKind::Stalemated) {
         const bool mated = first.kind == fractal::EndKind::Mated;
-        if (auto c = cross_check(st.state, mated, game, g)) {
-          start_fault = "game " + std::to_string(game) + " at its start (" + st.source + "): " + *c;
+        say(" at its start: the cross-check begins");
+        const std::optional<std::string> c = cross_check(st.state, mated, game, g);
+        if (g.second_check) say(" at its start: the second check begins");
+        if (auto second = second_check(st.state, mated, game, g)) faults.push_back(at_start + *second);
+        if (c) {
+          start_fault = at_start + *c;
           break;
         }
         refused = mated ? kRefusedMated : kRefusedStalemated;
@@ -559,6 +783,7 @@ GameSummary Player::play(std::uint64_t game) {
     if (st.kind == SourceKind::Plain) {
       throw std::runtime_error("selfplay: game " + std::to_string(game) + " (" + st.source + ") is refused: " + refusal_name(refused));
     }
+    say(std::string("'s start is refused: ") + refusal_name(refused));
     ++g.refused[refused];
     if (++refusals > kMostRefusals) {
       throw std::runtime_error("selfplay: game " + std::to_string(game) + ": " + std::to_string(refusals) + " starts refused");
@@ -576,16 +801,18 @@ GameSummary Player::play(std::uint64_t game) {
   int turns = st.start_turns;
   std::vector<std::vector<Move>> played;
   bool over = false;
-  if (faulted) {
+  // The game ends in a FAULT.
+  const auto end_fault = [&g, &faults, &over](std::string why) {
     g.end = EndKind::Fault;
-    g.fault = st.fault;
+    faults.push_back(std::move(why));
     over = true;
+  };
+  if (faulted) {
+    end_fault(st.fault);
   } else if (!start_fault.empty()) {
     // The start's search ran: it is counted, and the game ends there.
     note_search(g, first);
-    g.end = EndKind::Fault;
-    g.fault = start_fault;
-    over = true;
+    end_fault(start_fault);
   }
   EndRecord rec = first;
   while (!over) {
@@ -600,30 +827,33 @@ GameSummary Player::play(std::uint64_t game) {
         GameState next = state;
         bool unchecked = false;
         if (auto e = play_checked(next, turn, unchecked)) {
-          g.end = EndKind::Fault;
-          g.fault = where + "the engine's turn (" + write_turn(turn) + ") is illegal: " + *e;
-          over = true;
+          end_fault(where + "the engine's turn (" + write_turn(turn) + ") is illegal: " + *e);
           break;
         }
         if (seams_.submission) seams_.submission(game, unchecked);
         if (unchecked) ++g.unchecked_submissions;
         ++g.stack_turns[stack];
         if (count_timelines(next) > before) ++g.stack_created[stack];
+        // Forced: its root's generator had yielded nothing (header comment, "What an undecided root
+        // and a forced turn say").
+        if (rec.root_detector.roots > 0 || rec.counters.finder_root_turns > 0) ++*g.forced;
         state = std::move(next);
         ++turns;
         ++g.engine_turns;
         played.push_back(std::move(turn));
+        say(": " + turn_start_text(turns, state));
         break;
       }
       case fractal::EndKind::Mated:
       case fractal::EndKind::Stalemated: {
         const bool mated = rec.kind == fractal::EndKind::Mated;
         g.end = mated ? EndKind::Mate : EndKind::Stalemate;
-        if (auto c = cross_check(state, mated, game, g)) {
-          g.end = EndKind::Fault;
-          g.fault = where + *c;
-        }
         over = true;
+        say(" at T " + std::to_string(turns) + ": the cross-check begins");
+        const std::optional<std::string> c = cross_check(state, mated, game, g);
+        if (g.second_check) say(" at T " + std::to_string(turns) + ": the second check begins");
+        if (auto second = second_check(state, mated, game, g)) faults.push_back(where + *second);
+        if (c) end_fault(where + *c);
         break;
       }
       case fractal::EndKind::NoTurn: {
@@ -633,33 +863,29 @@ GameSummary Player::play(std::uint64_t game) {
         const bool by_memory = rd.last_stop == BudgetStop::Memory;
         if (!rec.stopped && rd.last_asked && (by_budget || by_memory)) {
           g.end = EndKind::Undecided;
+          g.root_stop = RootStop{rd.last_stop, rd.last_calls, root_generator_stop(rec.counters)};
           if (settings_.recheck) {
-            const t5d::MateResult mr =
-                t5d::detect_mate(state, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(settings_.recheck_nodes));
-            if (mr.verdict == t5d::Outcome::Ongoing) {
-              g.recheck = "a turn exists";
-            } else if (mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate) {
-              g.recheck = std::string("none, proven, ") + (mr.in_check ? "in check" : "not in check");
-            } else {
-              g.recheck = std::string("stopped too, by ") + (mr.stats.stopped_by_memory ? "the memory ceiling" : "its budget");
-            }
+            RecheckSeams seams;
+            if (seams_.recheck_finder) seams.finder = [this, game](FoundTurn& f) { seams_.recheck_finder(game, f); };
+            if (seams_.recheck_detector) seams.detector = [this, game](t5d::MateResult& m) { seams_.recheck_detector(game, m); };
+            say(" at T " + std::to_string(turns) + ": the recheck begins");
+            const Recheck again = recheck_position(state, settings_.recheck_nodes, seams);
+            g.recheck = again.text;
+            if (!again.fault.empty()) faults.push_back(where + again.fault);
           }
+          over = true;
         } else {
-          g.end = EndKind::Fault;
-          g.fault = where + "no turn found and none proven, but not because the root's detector was stopped by its budget on its "
+          end_fault(where + "no turn found and none proven, but not because the root's detector was stopped by its budget on its "
                             "last call (stopped " +
                     (rec.stopped ? std::string("yes") : std::string("no")) + ", last root asked " +
                     (rd.last_asked ? std::string("yes") : std::string("no")) + ", calls " + std::to_string(rd.last_calls) +
-                    ", stopped by " + budget_stop_name(rd.last_stop) + ")";
+                    ", stopped by " + budget_stop_name(rd.last_stop) + ")");
         }
-        over = true;
         break;
       }
       case fractal::EndKind::MidTurn:
       case fractal::EndKind::Failed:
-        g.end = EndKind::Fault;
-        g.fault = where + "the engine answered " + end_kind_name(rec.kind) + ": " + rec.reason;
-        over = true;
+        end_fault(where + "the engine answered " + end_kind_name(rec.kind) + ": " + rec.reason);
         break;
     }
     if (over) break;
@@ -672,14 +898,15 @@ GameSummary Player::play(std::uint64_t game) {
       g.end = EndKind::CapBoards;
       break;
     }
-    rec = ask(state, st.nodes, game);
+    rec = search(state, st.nodes, "game " + std::to_string(game) + " at turn " + std::to_string(turns) + ": ");
   }
   g.turns = turns;
   g.boards = count_boards(state);
   g.timelines = count_timelines(state);
+  g.fault = one_line(fault_text(faults));
   g.milliseconds = now_ms() - started;
-  g.record = "game " + std::to_string(game) + " nodes " + std::to_string(st.nodes) + " | source " + st.source + " | opening " +
-             write_line(st.opening) + " | turns " + write_line(played) + " | end " + end_name(g.end);
+  g.record = record_text(game, st.nodes, st.source, st.opening, played, g.end);
+  say(std::string(" ends: ") + end_name(g.end));
   return g;
 }
 
@@ -693,6 +920,12 @@ std::uint64_t checksum(const std::vector<GameSummary>& games, bool slice_only) {
     h = (h ^ static_cast<unsigned char>('\n')) * kFnvPrime;
   }
   return h;
+}
+
+std::string record_text(std::uint64_t game, std::uint64_t nodes, const std::string& source, const std::vector<std::vector<Move>>& opening,
+                        const std::vector<std::vector<Move>>& turns, EndKind end) {
+  return "game " + std::to_string(game) + " nodes " + std::to_string(nodes) + " | source " + source + " | opening " + write_line(opening) +
+         " | turns " + write_line(turns) + " | end " + end_name(end);
 }
 
 std::string_view game_text(const std::string& record) noexcept {
@@ -754,6 +987,47 @@ std::vector<std::uint64_t> read_csv(std::string_view text, const std::string& li
   return out;
 }
 
+// What stopped a root's detector, as a line of data writes it: one word each.
+const char* detector_stop_word(BudgetStop s) noexcept {
+  switch (s) {
+    case BudgetStop::None: return "none";
+    case BudgetStop::Nodes: return "nodes";
+    case BudgetStop::Positions: return "positions";
+    case BudgetStop::Memory: return "memory";
+  }
+  return "?";
+}
+
+RootStop read_root_stop(std::string_view text, const std::string& line) {
+  std::array<std::string, 3> words;
+  std::istringstream in{std::string(text)};
+  for (std::string& w : words) std::getline(in, w, ',');
+  RootStop r;
+  r.calls = read_u64(words[1], line);
+  bool detector = false;
+  for (const BudgetStop s : {BudgetStop::None, BudgetStop::Nodes, BudgetStop::Positions, BudgetStop::Memory}) {
+    if (words[0] != detector_stop_word(s)) continue;
+    r.detector = s;
+    detector = true;
+  }
+  bool generator = false;
+  for (const GeneratorStop s : {GeneratorStop::Unknown, GeneratorStop::Nodes, GeneratorStop::Positions, GeneratorStop::Memory,
+                                GeneratorStop::Failed, GeneratorStop::Unfit}) {
+    if (words[2] != generator_stop_name(s)) continue;
+    r.generator = s;
+    generator = true;
+  }
+  if (!detector || !generator || !in.eof()) throw std::runtime_error("selfplay: a line of data cannot be read: " + line);
+  return r;
+}
+
+// The fields a line of data may lack, being written before them (header comment, "What was added
+// later, and older files"); and how many it must hold.
+bool optional_field(const std::string& key) {
+  return key == "forced" || key == "finder" || key == "root_stop" || key == "second_check" || key == "memory_stops";
+}
+constexpr std::size_t kFieldsRequired = 23;
+
 // The record against the fields it repeats: it starts "game <game> nodes <nodes> " and ends
 // "| end <end's name>" (play() writes it so). Throws, naming the game and both values, when one
 // differs.
@@ -812,6 +1086,17 @@ std::string data_line(const GameSummary& g) {
   put(s, "ms", std::to_string(g.milliseconds));
   put_text(s, "recheck", g.recheck);
   put_text(s, "fault", g.fault);
+  if (g.forced) put(s, "forced", std::to_string(*g.forced));
+  if (g.finder) put(s, "finder", std::to_string(*g.finder));
+  if (g.root_stop) {
+    put(s, "root_stop", std::string(detector_stop_word(g.root_stop->detector)) + "," + std::to_string(g.root_stop->calls) + "," +
+                            generator_stop_name(g.root_stop->generator));
+  }
+  if (g.second_check) put(s, "second_check", std::to_string(g.second_check->agreed) + "," + std::to_string(g.second_check->undecided));
+  if (g.memory_stops) {
+    put(s, "memory_stops", std::to_string(g.memory_stops->generators) + "," + std::to_string(g.memory_stops->detectors) + "," +
+                               std::to_string(g.memory_stops->checks));
+  }
   s += " record=" + g.record;
   return s;
 }
@@ -822,11 +1107,13 @@ std::optional<GameSummary> parse_data(std::string_view text) {
   GameSummary g;
   std::size_t at = 5;
   std::set<std::string> seen;
+  std::size_t required = 0;
   while (at < text.size()) {
     const std::size_t eq = text.find('=', at);
     if (eq == std::string_view::npos) throw std::runtime_error("selfplay: a line of data cannot be read: " + line);
     const std::string key(text.substr(at, eq - at));
     if (!seen.insert(key).second) throw std::runtime_error("selfplay: a field twice in a line of data: " + line);
+    if (!optional_field(key)) ++required;
     std::size_t vbegin = eq + 1;
     if (key == "record") {
       g.record = std::string(text.substr(vbegin));
@@ -851,7 +1138,8 @@ std::optional<GameSummary> parse_data(std::string_view text) {
       ++at;
     }
     const std::vector<std::uint64_t> list = (key == "depths" || key == "answered" || key == "refused" || key == "stack_turns" ||
-                                             key == "stack_created" || key == "opening" || key == "turns" || key == "roots")
+                                             key == "stack_created" || key == "opening" || key == "turns" || key == "roots" ||
+                                             key == "second_check" || key == "memory_stops")
                                                 ? read_csv(value, line)
                                                 : std::vector<std::uint64_t>{};
     const auto want = [&](std::size_t n) {
@@ -915,13 +1203,172 @@ std::optional<GameSummary> parse_data(std::string_view text) {
       g.recheck = std::string(value);
     } else if (key == "fault") {
       g.fault = std::string(value);
+    } else if (key == "forced") {
+      g.forced = read_u64(value, line);
+    } else if (key == "finder") {
+      g.finder = read_u64(value, line);
+    } else if (key == "root_stop") {
+      g.root_stop = read_root_stop(value, line);
+    } else if (key == "second_check") {
+      want(2);
+      g.second_check = SecondCheck{list[0], list[1]};
+    } else if (key == "memory_stops") {
+      want(3);
+      g.memory_stops = MemoryStops{list[0], list[1], list[2]};
     } else {
       throw std::runtime_error("selfplay: an unknown field in a line of data: " + line);
     }
   }
-  if (seen.count("record") == 0 || seen.size() != 23) throw std::runtime_error("selfplay: a line of data with fields missing: " + line);
+  if (seen.count("record") == 0 || required != kFieldsRequired) {
+    throw std::runtime_error("selfplay: a line of data with fields missing: " + line);
+  }
   hold_record(g, line);
   return g;
+}
+
+bool can_replay(const GameSummary& g, const Sources& sources) noexcept {
+  return source_kind(g.game) != SourceKind::Record || !sources.records.empty();
+}
+
+namespace {
+
+// The turns of a record's line of turns, each played on `state` through the state machine as it is
+// read; `after` is called with the state before and after each. `what` names the line in an error.
+std::vector<std::vector<Move>> replay_line(GameState& state, const std::string& text, const std::string& what,
+                                           const std::function<void(const GameState& before, const GameState& next)>& after) {
+  std::vector<std::vector<Move>> turns;
+  std::vector<Move> turn;
+  GameState mid = state;
+  std::istringstream in(text);
+  for (std::string token; in >> token;) {
+    const std::string where = what + " " + std::to_string(turns.size() + 1);
+    if (token != kSubmitWord) {
+      const ReadResult<Move> m = read_move(mid, token);
+      if (!m.ok()) throw std::runtime_error(where + ": " + m.error);
+      mid.apply(*m.value);
+      turn.push_back(*m.value);
+      continue;
+    }
+    GameState next = state;
+    bool unchecked = false;
+    if (auto e = play_checked(next, turn, unchecked)) throw std::runtime_error(where + " (" + write_turn(turn) + ") is illegal: " + *e);
+    if (after) after(state, next);
+    state = std::move(next);
+    mid = state;
+    turns.push_back(std::move(turn));
+    turn.clear();
+  }
+  if (!turn.empty()) {
+    throw std::runtime_error(what + " " + std::to_string(turns.size() + 1) + " (" + write_turn(turn) + ") is not submitted");
+  }
+  return turns;
+}
+
+// The start a record names, for the game's number: the set-up's, or the record game's at the turn
+// written ("t0db-NNNN turn K"), its K turns played.
+Replay replay_start(const GameSummary& g, const std::string& source, const Sources& sources) {
+  if (source_kind(g.game) != SourceKind::Record) {
+    const auto setup = static_cast<std::size_t>(g.game % static_cast<std::uint64_t>(kSetUps));
+    const std::string want = "set-up " + sources.setup_names.at(setup);
+    if (source != want) throw std::runtime_error("its source is '" + source + "', and its number gives it '" + want + "'");
+    return Replay(sources.setups.at(setup).turn_start);
+  }
+  if (sources.records.empty()) throw std::runtime_error("it starts from a t0database record, and none is loaded");
+  const std::size_t space = source.find(" turn ");
+  for (const RecordGame& rg : sources.records) {
+    if (space == std::string::npos || source.substr(0, space) != rg.name) continue;
+    for (std::size_t k = 0; k < rg.turns.size(); ++k) {  // the final position is no start
+      if (source.substr(space + 6) != std::to_string(k)) continue;
+      Replay r(rg.start);
+      for (std::size_t i = 0; i < k; ++i) {
+        bool unchecked = false;
+        if (auto e = play_checked(r.last, rg.turns[i], unchecked)) {
+          throw std::runtime_error(rg.name + " turn " + std::to_string(i) + " does not replay: " + *e);
+        }
+      }
+      r.start_turns = static_cast<int>(k);
+      return r;
+    }
+  }
+  throw std::runtime_error("its source is '" + source + "', no turn start of the record games loaded");
+}
+
+}  // namespace
+
+Replay replay_record(const GameSummary& g, const Sources& sources) {
+  // The record's five parts, by the marks between them (record_text).
+  const std::array<std::string, 4> marks = {" | source ", " | opening ", " | turns ", " | end "};
+  std::array<std::string, 4> parts;
+  std::size_t from = 0;
+  for (std::size_t i = 0; i < marks.size(); ++i) {
+    const std::size_t at = g.record.find(marks[i], from);
+    if (at == std::string::npos) throw std::runtime_error("its record holds no '" + marks[i] + "'");
+    if (i > 0) parts[i - 1] = g.record.substr(from, at - from);
+    from = at + marks[i].size();
+  }
+  Replay r = replay_start(g, parts[0], sources);
+  r.opening = replay_line(r.last, parts[1], "opening turn", {});
+  r.start_turns += static_cast<int>(r.opening.size());
+  r.boards.push_back(count_boards(r.last));
+  r.turns = replay_line(r.last, parts[2], "engine turn", [&r](const GameState& before, const GameState& next) {
+    const std::size_t stack = stack_of(count_active(before));
+    ++r.stack_turns[stack];
+    if (count_timelines(next) > count_timelines(before)) ++r.stack_created[stack];
+    r.boards.push_back(count_boards(next));
+  });
+  r.timelines = count_timelines(r.last);
+  const std::string text = record_text(g.game, g.nodes, parts[0], r.opening, r.turns, g.end);
+  if (text != g.record) throw std::runtime_error("its record is not written as a run writes the game it replays to: '" + text + "'");
+  return r;
+}
+
+std::optional<std::string> hold_replay(const GameSummary& g, const Replay& r, int cap_turns, int cap_boards) {
+  const auto differs = [](const char* what, const std::string& line, const std::string& replay) {
+    return "its line of data says " + std::string(what) + " " + line + ", and its record replays to " + replay;
+  };
+  const std::size_t engine_turns = r.turns.size();
+  const int turns = r.start_turns + static_cast<int>(engine_turns);
+  const int boards = r.boards.back();
+  const auto number = [](auto v) { return std::to_string(v); };
+  if (g.opening_played != r.opening.size()) return differs("opening turns played", number(g.opening_played), number(r.opening.size()));
+  if (g.start_turns != r.start_turns) return differs("T at its start", number(g.start_turns), number(r.start_turns));
+  if (g.engine_turns != engine_turns) return differs("engine turns", number(g.engine_turns), number(engine_turns));
+  if (g.turns != turns) return differs("T at its end", number(g.turns), number(turns));
+  if (g.boards != boards) return differs("boards", number(g.boards), number(boards));
+  if (g.timelines != r.timelines) return differs("timelines", number(g.timelines), number(r.timelines));
+  if (g.stack_turns != r.stack_turns) return differs("turns by stack", csv(g.stack_turns), csv(r.stack_turns));
+  if (g.stack_created != r.stack_created) return differs("turns creating a timeline by stack", csv(g.stack_created), csv(r.stack_created));
+  if (g.forced.value_or(0) > g.engine_turns) {
+    return "its line of data says " + number(*g.forced) + " of its " + number(g.engine_turns) + " engine turns were forced";
+  }
+  // The caps, tested at every turn start before the engine was asked: turns first when both hold.
+  const bool capped = g.end == EndKind::CapTurns || g.end == EndKind::CapBoards;
+  for (std::size_t i = 0; i < r.boards.size(); ++i) {
+    const bool last = i + 1 == r.boards.size();
+    if (last && g.end == EndKind::Fault) break;  // a start that faulted was not tested
+    const int t = r.start_turns + static_cast<int>(i);
+    const std::string there =
+        "T " + number(t) + " and B " + number(r.boards[i]) + ", the caps " + number(cap_turns) + " and " + number(cap_boards);
+    const bool by_turns = t >= cap_turns;
+    const bool by_boards = r.boards[i] >= cap_boards;
+    if (!last || !capped) {
+      if (by_turns || by_boards) return "it goes on past a turn start at the cap (" + there + ")";
+    } else if (g.end == EndKind::CapTurns ? !by_turns : (by_turns || !by_boards)) {
+      return "its end is '" + std::string(end_name(g.end)) + "', and its record ends at " + there;
+    }
+  }
+  if (capped && engine_turns == 0) return std::string("it ends at the cap at its start, where a run refuses the start");
+  if ((g.end == EndKind::Mate || g.end == EndKind::Stalemate) && t5d::in_check(r.last) != (g.end == EndKind::Mate)) {
+    return "its end is '" + std::string(end_name(g.end)) + "', and the side to move at its record's end is " +
+           (g.end == EndKind::Mate ? "not in check" : "in check");
+  }
+  return std::nullopt;
+}
+
+std::string seconds_text(std::int64_t ms) {
+  std::string frac = std::to_string(ms % 1000);
+  while (frac.size() < 3) frac.insert(frac.begin(), '0');
+  return std::to_string(ms / 1000) + "." + frac;
 }
 
 std::string game_line(const GameSummary& g, const std::vector<std::string>& setup_names) {
@@ -1115,7 +1562,71 @@ std::string tables(const std::vector<GameSummary>& games, const std::vector<std:
     for (std::size_t s = 0; s < kStacks; ++s) cells.push_back(share(created[s], turns[s]));
     out += row(cells, first, 18);
   }
+
+  out += "\ntable 5: of the games whose lines say it (said): the engine's turns that were forced (the one turn its root had), "
+         "forced/turns and a whole percent; roots the turn finder answered; undecided ends by what stopped the root's detector; "
+         "verdicts the second check agreed with and left undecided; the memory ceiling's stops of generators, detector calls and the "
+         "tool's checks\n";
+  out += row({"group", "said", "forced", "finder", "by-nodes", "by-held", "by-memory", "2nd-agreed", "2nd-undec", "mem-gen", "mem-det",
+              "mem-check"},
+             first, 11);
+  for (const Group& grp : gs) {
+    std::uint64_t said = 0;
+    std::uint64_t forced = 0;
+    std::uint64_t turns = 0;
+    std::uint64_t finder = 0;
+    std::array<std::uint64_t, 4> stops{};  // by BudgetStop
+    std::optional<SecondCheck> second;
+    MemoryStops memory;
+    for (const GameSummary* g : grp.games) {
+      if (g->second_check) {
+        if (!second) second.emplace();
+        second->agreed += g->second_check->agreed;
+        second->undecided += g->second_check->undecided;
+      }
+      if (!g->forced) continue;
+      ++said;
+      forced += *g->forced;
+      turns += g->engine_turns;
+      finder += g->finder.value_or(0);
+      if (g->root_stop) ++stops[static_cast<std::size_t>(g->root_stop->detector)];
+      const MemoryStops m = g->memory_stops.value_or(MemoryStops{});
+      memory.generators += m.generators;
+      memory.detectors += m.detectors;
+      memory.checks += m.checks;
+    }
+    const auto cell = [said](std::uint64_t v) { return said == 0 ? std::string("-") : u(v); };
+    out += row({grp.name, u(said), share(forced, turns), cell(finder), cell(stops[static_cast<std::size_t>(BudgetStop::Nodes)]),
+                cell(stops[static_cast<std::size_t>(BudgetStop::Positions)]), cell(stops[static_cast<std::size_t>(BudgetStop::Memory)]),
+                second ? u(second->agreed) : std::string("-"), second ? u(second->undecided) : std::string("-"), cell(memory.generators),
+                cell(memory.detectors), cell(memory.checks)},
+               first, 11);
+  }
   return out;
+}
+
+std::string check_lines(const std::vector<GameSummary>& games) {
+  SecondCheck second;
+  std::uint64_t checked = 0;
+  MemoryStops memory;
+  std::uint64_t counted = 0;
+  for (const GameSummary& g : games) {
+    if (g.second_check) {
+      ++checked;
+      second.agreed += g.second_check->agreed;
+      second.undecided += g.second_check->undecided;
+    }
+    if (g.memory_stops) {
+      ++counted;
+      memory.generators += g.memory_stops->generators;
+      memory.detectors += g.memory_stops->detectors;
+      memory.checks += g.memory_stops->checks;
+    }
+  }
+  const auto of = [&games](std::uint64_t n) { return " (the lines of " + u(n) + " of " + u(games.size()) + " games say)\n"; };
+  return "second check: " + u(second.agreed) + " verdicts agreed by the naive detector, " + u(second.undecided) + " left undecided" +
+         of(checked) + "memory ceiling: " + u(memory.generators) + " generators, " + u(memory.detectors) + " detector calls and " +
+         u(memory.checks) + " checks of a verdict stopped by it" + of(counted);
 }
 
 std::string checksum_lines(const std::vector<GameSummary>& games) {

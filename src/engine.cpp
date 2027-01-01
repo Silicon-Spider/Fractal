@@ -303,6 +303,8 @@ SearchOptions Engine::search_options() const {
   o.eval_cache = static_cast<std::size_t>(d.cache_entries);
   o.table_entries = static_cast<std::size_t>(d.table_entries);
   o.root_detector_retries = retries_;
+  o.turn_finder = turn_finder_;
+  o.quiescence_generator_nodes = quiescence_generator_nodes_;
   // A test seam (EngineSeams::search_options), unset in play.
   if (seams_.search_options) seams_.search_options(o);
   // The engine owns the table's generation (header comment, "The threads"), whatever the seam did.
@@ -377,6 +379,27 @@ std::optional<std::string> Engine::set_root_detector_retries(int retries) {
   }
   if (retries != retries_) dirty_ = true;
   retries_ = retries;
+  return std::nullopt;
+}
+
+std::optional<std::string> Engine::set_turn_finder(TurnFinderUse use) {
+  if (on_search_thread()) return refused_on_search_thread("turn finder");
+  std::lock_guard<std::mutex> j(join_m_);
+  if (auto e = settle("turn finder")) return e;
+  if (use != TurnFinderUse::Off && use != TurnFinderUse::AfterDetector && use != TurnFinderUse::BeforeDetector) {
+    return "turn finder: " + std::to_string(static_cast<int>(use)) + " is none of its uses";
+  }
+  if (use != turn_finder_) dirty_ = true;
+  turn_finder_ = use;
+  return std::nullopt;
+}
+
+std::optional<std::string> Engine::set_quiescence_generator_nodes(std::uint64_t nodes) {
+  if (on_search_thread()) return refused_on_search_thread("quiescence generator nodes");
+  std::lock_guard<std::mutex> j(join_m_);
+  if (auto e = settle("quiescence generator nodes")) return e;
+  if (nodes != quiescence_generator_nodes_) dirty_ = true;
+  quiescence_generator_nodes_ = nodes;
   return std::nullopt;
 }
 

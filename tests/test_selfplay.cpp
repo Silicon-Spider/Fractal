@@ -4,9 +4,9 @@
 // New code, written for Fractal from the spec's text, the fifth delegate's decisions of 5 December
 // 2026 and the session's design brief. It reads the copied engine through its public headers; it
 // implements no rule, and takes no position or test from any other implementation or engine. The
-// games are played by the tool's own library, one engine at a time on one thread, at node limits
-// of tens (20 by default); the engine's searches run on threads of their own, so this suite
-// STARTS THREADS. Every check is made on the test's own thread. One record of a t0database-like
+// games are played by the tool's own library, one engine at a time on one thread (but for the cases of
+// --jobs), at node limits of tens (20 by default); the engine's searches run on threads of their own, so
+// this suite STARTS THREADS. Every check is made on the test's own thread. One record of a t0database-like
 // game is written here by hand (a short game of standard openings, in 5dpgn's text) for the
 // loading case; the repository's split of t0database and its set-up table are read from the
 // source tree (FRACTAL_SOURCE_DIR).
@@ -33,7 +33,8 @@
 //     kept as the game, never redrawn. --combine's budgets for game 23 with one start refused and
 //     with two, against the sets counted here from its stream's raw values.
 //  9. An illegal turn (made so by a seam) is a FAULT and the exit status nonzero: a move that is
-//     not one of the state's, and a turn that leaves a royal piece capturable.
+//     not one of the state's, and a turn that leaves a royal piece capturable. So is an answer of the
+//     engine's that its search failed, said on one line.
 // 10. A verdict the cross-check contradicts (a seam) is a FAULT; agreeing, the game ends in it.
 // 11. An undecided end (the engine's search-options seam, budgets of one node, retries 0) is
 //     counted apart, kept as the game, exits nonzero, its cause checked, and a wrong cause a FAULT;
@@ -85,10 +86,72 @@
 //     letter changed), a records setting of no form, a record with no end marker or two, and (the
 //     checksum lines recomputed by edited_run) a set-up game counting a start refused, a game's
 //     nodes not the budget its file's settings give it (game_budgets), a splice from a 21-node run
-//     and a game with a start refused among them: errors; each of the 16 settings differed in turn
+//     and a game with a start refused among them: errors; each of the 18 settings differed in turn
 //     and named; table 3 by the files' retries; the whole run exits 0, a part of it 1, an
 //     undecided end 1, a run of another seed alone 1; the records compared only between runs that
 //     loaded them.
+// The cases added when the tool was made to say what happened in a game and to check it apart. In
+// each, what a check finds leaves the game's end and its record as they are without the check:
+// 29. The search's own counters: each of the four failures, at a turn and at a start then refused,
+//     is a fault text naming the turn and the counter, the end and record unmoved, NM16's line
+//     counting the game as a fault once; layouts_unfit is none; the memory ceiling's stops counted
+//     over the searches and the checks; the texts of six faults in one game.
+// 30. What stopped an undecided root, against the end record the engine delivered; the generator's
+//     stop read from counters made here, each way.
+// 31. Forced turns, with generators of one node: exactly those where a generator built here at the same
+//     position yields nothing, each the detector's witness; none at the defaults; the turn finder's
+//     turns, asked before the detector and after it; a root it proved has no turn, asked before and after.
+// 32. The second check: the naive detector itself, under its two budgets (its nodes and positions
+//     held equal to a call made here); agreed, undecided and off; contradicted twice over, a fault
+//     text at a verdict and at a start, the mate standing; both checks contradicting.
+// 33. The recheck, as a function of a position: the finder's turn, the finder's proof, the
+//     detector's turn, proof and stop, each with who answered and the nodes, against calls made
+//     here; an end that neither answers; an illegal turn from either is said and is a fault text; whatever throws is in the text
+//     and the game loses nothing.
+// 34. An exception that leaves play() names the game, once.
+// 35. The output: every byte of a game's two lines has reached the stream's buffer's sync before the
+//     next game's first search; a buffer that fails at the settings, at a game's lines, at the last
+//     lines or at the sync alone is an error of the run, exit 2 with a message, in a run, in --combine
+//     and in --help; a closed standard stream's place is held against the files opened later.
+// 36. NM16's lines: an undecided game with an earlier game's text says so; what stopped its root and
+//     its recheck's answer on its line; an undecided game with a fault text a fault and not
+//     undecided.
+// 37. The replay: the games of every kind of start, played here, replay from their records alone to
+//     the state the engine reached, their fields as the engine's turns give them; each field of a
+//     line altered in turn, each named; the caps' rules by hand; a record that names another start,
+//     holds an illegal turn, or is written another way.
+// 38. --combine's replay: a file refused for each altered field, for a kind or a set-up its game's
+//     number does not give, for an illegal turn, each with its checksum lines recomputed; a
+//     t0database start replayed with --records, counted as not replayed without it, and refused when
+//     the records are others; every end's own rule.
+// 39. A file written before the new fields and settings: read, its lines written back exactly, its
+//     tables' new cells "-", and combined with a new one with the settings some file lacks named.
+// 40. The search's settings: the flags reach the engine, the defaults leave a record as it was, a
+//     game undecided without the finder is played on with it; every option of the search named once
+//     in its setting, each of them moving the text.
+// The cases added when the tool was made to run the 1,000 games by itself. What each run prints is held
+// to the bytes of a plain run's, the tool's clock standing still:
+// 41. Lists of games: read, written back by their stretches, fourteen refused; a run of a list that
+//     leaves a game out combined with a run of that game; its range line altered eight ways, each
+//     refused; every flag --help names refused when it is given twice; the flags that would do nothing
+//     with --combine and --recheck refused; a commit or a machine of two lines refused.
+// 42. --jobs: six games on three threads print the bytes of one thread's run; every seam, both streams
+//     and the journal used by one thread at a time; three threads do play; the order games are given
+//     out in, with a journal and without.
+// 43. What throws on two threads: exit 2, the game named, the games given out before it played and
+//     written, the other thread stopped at its next game; two that throw both named; what is no
+//     exception of the library; an output that fails.
+// 44. --journal: each game's line on the disk before the next game's first search and before the
+//     output has it; a journal cut at eleven places, each gone on with to the same bytes with only the
+//     games it lacks played, on three threads too; a run stopped by an error gone on with; two runs at
+//     once on one, no line written over; a journal that cannot be written; twenty-four that are not the
+//     run's refused, the file left as it was.
+// 45. --progress: the output the same bytes with and without; every line of two games against what
+//     their records replay to; each flushed; a recheck, a refused start and a check that is off.
+// 46. --recheck from files: game 7's answer that of play() itself, from an output and from a journal;
+//     the detector under --recheck-nodes; three files with a t0database start and a game that repeats
+//     another's, on one thread and on three; --games; the exit status; a journal's games in another
+//     order; six files refused before any recheck.
 
 #include <algorithm>
 #include <array>
@@ -99,15 +162,28 @@
 #include <filesystem>
 #include <functional>
 #include <fstream>
+#include <new>
 #include <optional>
+#include <ostream>
 #include <set>
 #include <sstream>
+#include <streambuf>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#if defined(__linux__)
+#include <csignal>
+#include <sys/resource.h>
+#endif
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include "engine_helpers.hpp"
 #include "eval_positions.hpp"
@@ -117,6 +193,7 @@
 #include "fractal/notation.hpp"
 #include "fractal/protocol.hpp"
 #include "fractal/search.hpp"
+#include "fractal/turn_finder.hpp"
 #include "own_dir.hpp"
 #include "selfplay.hpp"
 #include "t5d/movegen.hpp"
@@ -850,8 +927,31 @@ TEST(selfplay_illegal_turn_is_a_fault) {
     if (g.end == sp::EndKind::Fault) ++faults;
   }
   CHECK_EQ(faults, 2);
-  std::printf("  game 7 with the engine's turn made illegal by a seam: a move not of the state, and an unsafe turn: %d of 2 "
-              "FAULTS, exit status 1\n",
+  // The engine answering at the third turn that its search failed or cannot start, for a reason of two
+  // lines: a FAULT that says it on one, so that the line of data reads back.
+  for (const fractal::EndKind kind : {fractal::EndKind::Failed, fractal::EndKind::MidTurn}) {
+    sp::Seams seams;
+    seams.end_record = [kind, searches = 0](std::uint64_t, fractal::EndRecord& r) mutable {
+      if (++searches != 3) return;
+      r = fractal::EndRecord{};
+      r.kind = kind;
+      r.reason = "it threw\nat a board";
+    };
+    sp::Player p(small_settings(), setups(), seams);
+    const sp::GameSummary g = p.play(7);
+    CHECK(g.end == sp::EndKind::Fault);
+    CHECK_EQ(g.engine_turns, std::uint64_t{2});
+    CHECK_EQ(g.searches, std::uint64_t{2});  // one that did not run is not counted
+    CHECK_EQ(g.fault, std::string("game 7 at turn 2: the engine answered ") + fractal::end_kind_name(kind) + ": it threw at a board");
+    const std::string line = sp::data_line(g);
+    CHECK(line.find('\n') == std::string::npos);
+    const std::optional<sp::GameSummary> back = sp::parse_data(line);
+    CHECK(back && back->fault == g.fault && sp::data_line(*back) == line);
+    if (g.end == sp::EndKind::Fault && back && back->fault == g.fault) ++faults;
+  }
+  CHECK_EQ(faults, 4);
+  std::printf("  game 7 with the engine's turn made illegal by a seam: a move not of the state, and an unsafe turn; and the engine made to "
+              "answer that it failed: %d of 4 FAULTS, exit status 1\n",
               faults);
 }
 
@@ -890,13 +990,16 @@ TEST(selfplay_contradicted_verdict_is_a_fault) {
 TEST(selfplay_undecided_end) {
   const Watchdog dog("selfplay_undecided_end");
   // The engine's search-options seam: the generator and the detector one node each, retries 0, so
-  // that the root of Very Small's start finds no turn and proves none absent.
+  // that the root of Very Small's start finds no turn and proves none absent. The turn finder is off,
+  // or it would find one.
   sp::Settings st = small_settings();
   st.retries = 0;
+  st.turn_finder = fractal::TurnFinderUse::Off;
   st.recheck = true;
   st.recheck_nodes = 100000;
-  // The cross-check's budget too small to answer here, so that a recheck made under it, not under
-  // its own, says so instead of "a turn exists" (no verdict is cross-checked in this case's games).
+  // The cross-check's budget too small to answer here, so that a recheck whose detector is asked
+  // under it, not under its own, says so instead of "a turn exists" (no verdict is cross-checked in
+  // this case's games). The turn finder's answer is taken away for that, below.
   st.cross_check_nodes = 1;
   REQUIRE(t5d::detect_mate(setups().setups[7].turn_start, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(1)).verdict ==
           t5d::Outcome::Unknown);
@@ -915,7 +1018,13 @@ TEST(selfplay_undecided_end) {
   CHECK_EQ(g.refused[sp::kRefusedAtCap] + g.refused[sp::kRefusedMated] + g.refused[sp::kRefusedStalemated], std::uint64_t{0});
   CHECK(!sp::end_meets_nm16(g.end));
   CHECK_EQ(sp::exit_status({g}), 1);
-  CHECK_EQ(g.recheck, std::string("a turn exists"));
+  CHECK(g.recheck.starts_with("a turn exists, found by the turn finder (one move, after "));
+  {
+    sp::Seams asked = seams;
+    asked.recheck_finder = [](std::uint64_t, fractal::FoundTurn& f) { f = fractal::FoundTurn{}; };
+    sp::Player pd(st, setups(), asked);
+    CHECK(pd.play(7).recheck.starts_with("a turn exists, found by the detector ("));
+  }
   CHECK(g.answered_at == std::vector<std::uint64_t>{0});
   // With retries 4 the same root answers at its fifth call (case 20 of test_engine.cpp): counted so.
   {
@@ -1116,6 +1225,7 @@ TEST(selfplay_checksum_definition) {
   // A recheck on or off leaves the record of an undecided game alone.
   sp::Settings st = small_settings();
   st.retries = 0;
+  st.turn_finder = fractal::TurnFinderUse::Off;
   sp::Seams seams;
   seams.engine.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
@@ -1360,6 +1470,17 @@ sp::GameSummary made_summary(std::uint64_t game, sp::EndKind end, const std::str
   g.nodes = 20;
   g.end = end;
   g.record = "game " + std::to_string(game) + " nodes 20 | source " + tail + " | end " + sp::end_name(end);
+  return g;
+}
+
+// A game of set-up starts ended at its start, no turn played, every field what its record replays
+// to; for a game of 800 or more, a record no record game gives.
+sp::GameSummary made_at_start(std::uint64_t game, sp::EndKind end) {
+  if (game >= sp::kSetUpGames) return made_summary(game, end, "x | opening  | turns ");
+  const auto setup = static_cast<std::size_t>(game % 16);
+  sp::GameSummary g = made_summary(game, end, "set-up " + setups().setup_names[setup] + " | opening  | turns ");
+  g.boards = sp::count_boards(setups().setups[setup].turn_start);
+  g.timelines = sp::count_timelines(setups().setups[setup].turn_start);
   return g;
 }
 
@@ -1739,6 +1860,11 @@ TEST(selfplay_data_line_every_field) {
   g.recheck = "none, proven, in check";
   g.fault = "a fault: with words, and = signs";
   g.milliseconds = 12345;
+  g.forced = 6;
+  g.finder = 7;
+  g.root_stop = sp::RootStop{fractal::BudgetStop::Positions, 5, sp::GeneratorStop::Memory};
+  g.second_check = sp::SecondCheck{8, 9};
+  g.memory_stops = sp::MemoryStops{10, 11, 12};
   g.record = "game 977 nodes 301 | source set-up X | opening a | turns b | end stalemate";
   const std::string line = sp::data_line(g);
   const std::optional<sp::GameSummary> r = sp::parse_data(line);
@@ -1775,8 +1901,13 @@ TEST(selfplay_data_line_every_field) {
   same(r->fault == g.fault);
   same(r->milliseconds == g.milliseconds);
   same(r->record == g.record);
+  same(r->forced == g.forced);
+  same(r->finder == g.finder);
+  same(r->root_stop == g.root_stop);
+  same(r->second_check == g.second_check);
+  same(r->memory_stops == g.memory_stops);
   CHECK_EQ(sp::data_line(*r), line);
-  CHECK_EQ(fields, 27);
+  CHECK_EQ(fields, 32);
   // The end kinds' names, as the record and the tables print them.
   const std::vector<std::pair<sp::EndKind, std::string>> names = {
       {sp::EndKind::CapTurns, "cap turns"}, {sp::EndKind::CapBoards, "cap boards"}, {sp::EndKind::Mate, "mate"},
@@ -1787,7 +1918,7 @@ TEST(selfplay_data_line_every_field) {
     if (sp::end_name(kind) == name) ++named;
   }
   CHECK_EQ(named, 6);
-  std::printf("  a summary with every field set: %d of 27 fields back from its line of data; the six end kinds' names (%d of 6)\n",
+  std::printf("  a summary with every field set: %d of 32 fields back from its line of data; the six end kinds' names (%d of 6)\n",
               fields, named);
 }
 
@@ -1876,9 +2007,34 @@ TEST(selfplay_tables_by_hand) {
   const std::string two = sp::tables(games, setups().setup_names, 2);
   CHECK(two.find("call-3") != std::string::npos);
   CHECK(two.find("call-4") == std::string::npos);
-  CHECK_EQ(rows, 4);
-  std::printf("  four games made here: %d of 4 tables' cells as written by hand (lower median, cap columns, 3 distinct of 4, the "
-              "call columns, the shares)\n",
+  // Table 5: none of the four says, so no figure is given for them.
+  row_is(5, {"0", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-"});
+  // Then two of them say: said, forced of their own engine turns, the finder's roots, the undecided
+  // roots by nodes, positions and memory, the second check's agreed and undecided, the ceiling's stops.
+  games[0].engine_turns = 9;
+  games[0].forced = 3;
+  games[0].finder = 1;
+  games[0].second_check = sp::SecondCheck{1, 2};
+  games[0].memory_stops = sp::MemoryStops{4, 5, 6};
+  games[1].engine_turns = 100;  // its line does not say: not among the turns
+  games[2].engine_turns = 4;
+  games[2].forced = 2;
+  games[2].finder = 0;
+  games[2].root_stop = sp::RootStop{fractal::BudgetStop::Positions, 5, sp::GeneratorStop::Nodes};
+  games[2].memory_stops = sp::MemoryStops{10, 20, 30};
+  const std::string said = sp::tables(games, setups().setup_names, 4);
+  {
+    const std::vector<std::string> got = table_row(said, 5, "all");
+    CHECK(got == (std::vector<std::string>{"2", "5/13", "38%", "1", "0", "1", "0", "1", "2", "14", "25", "36"}));
+    if (got.size() == 12) ++rows;
+  }
+  CHECK_EQ(rows, 6);
+  CHECK_EQ(sp::check_lines(games),
+           std::string("second check: 1 verdicts agreed by the naive detector, 2 left undecided (the lines of 1 of 4 games say)\n"
+                       "memory ceiling: 14 generators, 25 detector calls and 36 checks of a verdict stopped by it (the lines of 2 of 4 games "
+                       "say)\n"));
+  std::printf("  four games made here: %d of 6 rows of the five tables as written by hand (lower median, cap columns, 3 distinct of 4, "
+              "the call columns, the shares, table 5 with no game that says and with two), and the checks' two lines\n",
               rows);
 }
 
@@ -1978,7 +2134,7 @@ TEST(selfplay_program_exit_status) {
       o.generator_nodes = 1;
       o.detector_nodes = 1;
     };
-    const Ran u = program(with({"--games", "6..7", "--retries", "0"}), seams);
+    const Ran u = program(with({"--games", "6..7", "--retries", "0", "--turn-finder", "off"}), seams);
     CHECK_EQ(u.status, 1);
     CHECK(has_line(u.out, "undecided: game 7"));
     CHECK(has_line(u.out, "complete 2 games"));
@@ -2006,6 +2162,8 @@ TEST(selfplay_program_exit_status) {
       {{"--slice", "--games", "0..999"}, "exclude each other"},
       {{"--games", "799..800"}, "need --records"},
       {{"--combine"}, "at least one file"},
+      {{"--games", "0..5", "--combine", "x"}, "--games does not go with --combine"},
+      {{"--slice", "--combine", "x"}, "--slice does not go with --combine"},
   };
   for (const auto& [args, why] : bad) {
     const Ran e = program(args);
@@ -2028,8 +2186,8 @@ TEST(selfplay_program_exit_status) {
     CHECK(!has_line(e.out, "complete "));
     if (e.status == 2) ++errors;
   }
-  CHECK_EQ(errors, 9);
-  if (errors == 9) ++held;
+  CHECK_EQ(errors, 11);
+  if (errors == 11) ++held;
   const Ran help = program({"--help"});
   CHECK_EQ(help.status, 0);
   CHECK(help.out.find("--combine FILE") != std::string::npos);
@@ -2144,10 +2302,11 @@ TEST(selfplay_program_combine) {
     return p.string();
   };
   const std::vector<std::string> small = {"--nodes", "20", "--no-recheck"};
-  // The defaults first, so that a flag of the case's comes later and holds.
+  // The defaults, but for a flag the case gives itself (no flag may be given twice).
   const auto run = [&small](const std::vector<std::string>& a) {
-    std::vector<std::string> all = small;
-    all.insert(all.end(), a.begin(), a.end());
+    std::vector<std::string> all = a;
+    if (std::find(a.begin(), a.end(), small[0]) == a.end()) all.insert(all.end(), {small[0], small[1]});
+    all.push_back(small[2]);
     return program(all);
   };
   const Ran ra = run({"--games", "6..7"});
@@ -2224,6 +2383,7 @@ TEST(selfplay_program_combine) {
   REQUIRE(settings.size() == sp::setting_keys().size());
   error_is(program({"--combine", file("empty.txt", made_output(settings, 6, 7, {}))}), "no game");
   {
+    // The last setting left out, the records: one that every file must hold.
     std::vector<std::string> short_settings = settings;
     short_settings.pop_back();
     error_is(program({"--combine", file("short.txt", made_output(short_settings, 6, 6, {made_summary(6, sp::EndKind::Mate, "x")}))}),
@@ -2397,7 +2557,7 @@ TEST(selfplay_program_combine) {
     CHECK(alone.out.find("not the whole run") != std::string::npos);
     if (alone.status == 1 && std::find(at_default.begin(), at_default.end(), g.nodes) == at_default.end()) ++held;
   }
-  // Every one of the 16 settings, differed in turn from the first run's (games 6..7): through the
+  // Every one of the 18 settings, differed in turn from the first run's (games 6..7): through the
   // program's flag where there is one (game 22 run with it; the nodes, retries and seed runs are
   // those above), by editing the setting line of that run's output where there is none; each
   // refused with the key and both values named.
@@ -2426,6 +2586,8 @@ TEST(selfplay_program_combine) {
         {"hash", at22({"--hash", "65"})},
         {"cross_check_nodes", at22({"--cross-check-nodes", "999"})},
         {"recheck", program({"--games", "22..22", "--nodes", "20"}).out},  // the recheck on: no --no-recheck
+        {"second_check", at22({"--second-check-nodes", "999"})},
+        {"search", at22({"--quiescence-generator-nodes", "50000"})},
     };
     std::set<std::string> refused;
     const auto refuses = [&refused, &file](const std::string& key, const std::string& first, const std::string& a_text,
@@ -2453,7 +2615,7 @@ TEST(selfplay_program_combine) {
             replaced_once(r800.out, loaded800, "setting records 1 record games, FNV-1a 64 1 of their numbers"));
     CHECK_EQ(refused.size(), sp::setting_keys().size());
     for (const std::string& k : sp::setting_keys()) CHECK(refused.count(k) == 1);
-    if (refused.size() == 16) ++held;
+    if (refused.size() == 18) ++held;
   }
   // Table 3's columns are the files' retries, never a flag's.
   {
@@ -2466,10 +2628,12 @@ TEST(selfplay_program_combine) {
   // The whole run, made here in two halves: exit 0; one game undecided: 1; one half alone: 1, not
   // the whole run. The records setting is compared only between runs that loaded records.
   {
+    // Each set-up game stalemated at its set-up's start, which its record replays to (no start of the
+    // sixteen is in check); each t0database start's record names none, and is not replayed.
     std::vector<sp::GameSummary> first_half;
     std::vector<sp::GameSummary> second_half;
     for (std::uint64_t g = 0; g < sp::kGames; ++g) {
-      (g < 500 ? first_half : second_half).push_back(at_budget(made_summary(g, sp::EndKind::Mate, "x | opening  | turns ")));
+      (g < 500 ? first_half : second_half).push_back(at_budget(made_at_start(g, sp::EndKind::Stalemate)));
     }
     std::vector<std::string> loaded = settings;
     loaded.back() = "setting records 464 record games, FNV-1a 64 1 of their numbers";
@@ -2478,6 +2642,7 @@ TEST(selfplay_program_combine) {
     const Ran whole = program({"--combine", h1, h2});
     CHECK_EQ(whole.status, 0);
     CHECK(has_line(whole.out, "nm16: 1000 of 1000 games: 1000 verdicts"));
+    CHECK(has_line(whole.out, "replayed 800 of 1000 games from their records"));
     CHECK(whole.out.find("the whole run; every game played ended in a verdict or at the cap") != std::string::npos);
     CHECK(has_line(whole.out, "setting records 464 record games"));
     CHECK(has_line(whole.out, "slice checksum "));
@@ -2485,7 +2650,7 @@ TEST(selfplay_program_combine) {
     CHECK_EQ(half.status, 1);
     CHECK(half.out.find("not the whole run") != std::string::npos);
     std::vector<sp::GameSummary> undecided = second_half;
-    undecided.back() = at_budget(made_summary(999, sp::EndKind::Undecided, "x | opening  | turns "));
+    undecided.back() = at_budget(made_at_start(999, sp::EndKind::Undecided));
     const Ran u = program({"--combine", h1, file("h2u.txt", made_output(loaded, 500, 999, undecided))});
     CHECK_EQ(u.status, 1);
     CHECK(u.out.find("the whole run; NOT MET") != std::string::npos);
@@ -2495,14 +2660,2498 @@ TEST(selfplay_program_combine) {
     const Ran differ = program({"--combine", h3, h2});
     CHECK_EQ(differ.status, 2);
     CHECK(differ.err.find("records is '463") != std::string::npos);
-    if (whole.status == 0 && half.status == 1 && u.status == 1 && differ.status == 2) ++held;
+    // The two that differ are named, not the file before them that loaded none.
+    const Ran named = program({"--combine", h1, h2, h3});
+    CHECK_EQ(named.status, 2);
+    CHECK(named.err.find("numbers' in " + h2 + " and '463 record games") != std::string::npos);
+    if (whole.status == 0 && half.status == 1 && u.status == 1 && differ.status == 2 && named.status == 2) ++held;
   }
   CHECK_EQ(held, 6);
   std::printf("  two ranges combined: exit 1, not the whole run; %d errors exit 2 (settings named, a game twice, a file missing, a "
               "run unfinished, a game missing twice, lines after the end, no game, a setting missing, a record against its fields "
               "seven times, a checksum line altered and given twice, game 800 with no records three ways and its records setting "
               "two ways not as a run writes it, a records setting of no form, a set-up game counting a start refused, a game's "
-              "nodes not its budget four ways, one with a start refused); each of the 16 settings differed and named; table 3 by "
+              "nodes not its budget four ways, one with a start refused); each of the 18 settings differed and named; table 3 by "
               "the files' retries; the whole run 0, half 1, an undecided end 1; a run of seed 7 alone 1 (%d of 6)\n",
               errors, held);
+}
+
+// ==== The cases added when the tool was made to say what happened, and to check it apart ======
+
+namespace {
+
+sp::GameSummary played(std::uint64_t game, const sp::Settings& st, const sp::Seams& seams = {}) {
+  sp::Player p(st, setups(), seams);
+  return p.play(game);
+}
+
+// The engine's searches made to find nothing: its generators and its root's detector one node each,
+// the root asking once (case 11).
+sp::Seams one_node_searches() {
+  sp::Seams seams;
+  seams.engine.search_options = [](fractal::SearchOptions& o) {
+    o.generator_nodes = 1;
+    o.detector_nodes = 1;
+  };
+  return seams;
+}
+
+sp::Settings no_retries() {
+  sp::Settings st = small_settings();
+  st.retries = 0;
+  st.turn_finder = fractal::TurnFinderUse::Off;  // or it would find the turn that these searches are kept from
+  return st;
+}
+
+// `turn` made one that is no move of the state: its first move's board of the other half-turn.
+std::vector<t5d::Move> made_illegal(std::vector<t5d::Move> turn) {
+  if (turn.empty()) throw std::runtime_error("made_illegal: no move");
+  turn.front().from_half_turn += 1;
+  return turn;
+}
+
+// A game that ended as `was` did, whatever a check outside the record said of it.
+bool same_game(const sp::GameSummary& g, const sp::GameSummary& was) { return g.end == was.end && g.record == was.record; }
+
+// `out` with every line that starts with one of `starts` left out.
+std::string without_lines(const std::string& out, const std::vector<std::string>& starts) {
+  std::string kept;
+  std::istringstream in(out);
+  for (std::string line; std::getline(in, line);) {
+    if (std::none_of(starts.begin(), starts.end(), [&line](const std::string& s) { return line.starts_with(s); })) kept += line + "\n";
+  }
+  return kept;
+}
+
+// A run's output as a build before case 29's fields and settings wrote it.
+std::string as_written_before(const std::string& out) {
+  const std::string text = edited_run(out, [](std::vector<sp::GameSummary>& games) {
+    for (sp::GameSummary& g : games) {
+      g.forced.reset();
+      g.finder.reset();
+      g.root_stop.reset();
+      g.second_check.reset();
+      g.memory_stops.reset();
+    }
+  });
+  return without_lines(text, {"setting second_check ", "setting search ", "second check", "memory ceiling", "search options"});
+}
+
+// A stream buffer that keeps what it is given, and how much of it had come when it was last synced.
+// It takes `room` bytes and no more, and its sync number `bad_sync` (from 1) fails.
+class WatchedBuffer final : public std::streambuf {
+ public:
+  std::string written;
+  std::size_t synced = 0;
+  int syncs = 0;
+  std::optional<std::size_t> room;
+  int bad_sync = 0;
+
+ protected:
+  int_type overflow(int_type c) override {
+    if (traits_type::eq_int_type(c, traits_type::eof())) return traits_type::not_eof(c);
+    if (room && written.size() >= *room) return traits_type::eof();
+    written.push_back(traits_type::to_char_type(c));
+    return c;
+  }
+  std::streamsize xsputn(const char* s, std::streamsize n) override {
+    std::streamsize took = 0;
+    while (took < n && !traits_type::eq_int_type(overflow(traits_type::to_int_type(s[took])), traits_type::eof())) ++took;
+    return took;
+  }
+  int sync() override {
+    if (++syncs == bad_sync) return -1;
+    synced = written.size();
+    return 0;
+  }
+};
+
+}  // namespace
+
+TEST(selfplay_search_counters_are_faults) {
+  const Watchdog dog("selfplay_search_counters_are_faults");
+  const sp::GameSummary was = played(7, small_settings());
+  REQUIRE(was.end == sp::EndKind::Mate && was.fault.empty() && was.engine_turns > 6);
+  struct Counter {
+    std::string name;
+    std::uint64_t fractal::SearchCounters::*at;
+    bool fault;
+  };
+  using C = fractal::SearchCounters;
+  const std::vector<Counter> counters = {{"generators_failed", &C::generators_failed, true},
+                                         {"witnesses_rejected", &C::witnesses_rejected, true},
+                                         {"hints_unmatched", &C::hints_unmatched, true},
+                                         {"finder_failed", &C::finder_failed, true},
+                                         {"layouts_unfit", &C::layouts_unfit, false}};
+  int held = 0;
+  for (const Counter& c : counters) {
+    int searches = 0;
+    sp::Seams seams;
+    seams.end_record = [&searches, &c](std::uint64_t, fractal::EndRecord& r) {
+      if (++searches == 3) r.counters.*c.at = 7;
+    };
+    const sp::GameSummary g = played(7, small_settings(), seams);
+    const std::string want = c.fault ? "game 7 at turn 2: the search counted a failure of its own: " + c.name + " 7" : std::string();
+    CHECK(same_game(g, was));
+    CHECK_EQ(g.fault, want);
+    CHECK_EQ(sp::exit_status({g}), c.fault ? 1 : 0);
+    const std::string lines = sp::nm16_lines({g}, false);
+    CHECK_EQ(lines, c.fault ? "nm16: 1 of 1000 games: 0 verdicts, 0 at the cap, 0 undecided, 1 faults: NOT MET\nfault: game 7: " + want +
+                                  "; its end stands: mate\n"
+                            : std::string("nm16: 1 of 1000 games: 1 verdicts, 0 at the cap, 0 undecided, 0 faults: every game played ended in "
+                                          "a verdict or at the cap\n"));
+    if (same_game(g, was) && g.fault == want) ++held;
+  }
+  CHECK_EQ(held, 5);
+  // At a start that is then refused (game 23's first, a mate both checks are made to confirm).
+  {
+    int searches = 0;
+    sp::Seams seams;
+    seams.end_record = [&searches](std::uint64_t, fractal::EndRecord& r) {
+      if (++searches != 1) return;
+      r.kind = fractal::EndKind::Mated;
+      r.turn.reset();
+      r.counters.generators_failed = 1;
+      r.counters.finder_failed = 2;
+    };
+    int checked = 0;
+    seams.cross_check = [&checked](std::uint64_t, t5d::MateResult& r) {
+      if (++checked != 1) return;
+      r.verdict = t5d::Outcome::Checkmate;
+      r.stats.stopped_by_memory = true;
+    };
+    int second = 0;
+    seams.second_check = [&second](std::uint64_t, t5d::MateResult& r) {
+      if (++second != 1) return;
+      r.verdict = t5d::Outcome::Checkmate;
+      r.stats.stopped_by_memory = true;
+    };
+    const sp::GameSummary g = played(23, small_settings(), seams);
+    CHECK(g.refused[sp::kRefusedMated] >= std::uint64_t{1});
+    CHECK(g.memory_stops == (sp::MemoryStops{0, 0, 2}));  // the refused start's two checks'
+    CHECK(sp::end_meets_nm16(g.end));
+    const int start = nth_start(23, 0, setups(), small_settings()).start_turns;
+    CHECK_EQ(g.fault, "game 23 at turn " + std::to_string(start) +
+                          ", its start (set-up Very Small): the search counted a failure of its own: generators_failed 1, finder_failed 2");
+  }
+  // Six in one game: the first three, how many more, and the last; and a fault that ends the game last.
+  {
+    int searches = 0;
+    sp::Seams seams;
+    seams.end_record = [&searches](std::uint64_t, fractal::EndRecord& r) {
+      if (++searches <= 6) r.counters.hints_unmatched = static_cast<std::uint64_t>(searches);
+    };
+    const auto one = [](int turn) {
+      return "game 7 at turn " + std::to_string(turn) + (turn == 0 ? ", its start (set-up Very Small)" : "") +
+             ": the search counted a failure of its own: hints_unmatched " + std::to_string(turn + 1);
+    };
+    CHECK_EQ(played(7, small_settings(), seams).fault, one(0) + "; " + one(1) + "; " + one(2) + "; (2 more); " + one(5));
+    searches = 0;
+    int turns = 0;
+    seams.engine_turn = [&turns](std::uint64_t, std::vector<t5d::Move>& turn) {
+      if (++turns == 3) turn = made_illegal(turn);
+    };
+    const sp::GameSummary g = played(7, small_settings(), seams);
+    CHECK(g.end == sp::EndKind::Fault);
+    CHECK(g.fault.starts_with(one(0) + "; " + one(1) + "; " + one(2) + "; game 7 at turn 2: the engine's turn ("));
+  }
+  // The memory ceiling's stops: summed over the searches and the two checks, and no fault.
+  {
+    sp::Seams seams;
+    seams.end_record = [](std::uint64_t, fractal::EndRecord& r) {
+      r.counters.generators_stopped_by_memory = 1;
+      r.counters.finder_stopped_by_memory = 3;
+      r.counters.detector_stopped_by_memory = 2;
+    };
+    const auto stopped = [](std::uint64_t, t5d::MateResult& r) {
+      r.verdict = t5d::Outcome::Unknown;
+      r.stats.stopped_by_memory = true;
+    };
+    seams.cross_check = stopped;
+    seams.second_check = stopped;
+    const sp::GameSummary g = played(7, small_settings(), seams);
+    CHECK(same_game(g, was));
+    CHECK(g.fault.empty());
+    CHECK(g.memory_stops == (sp::MemoryStops{4 * g.searches, 2 * g.searches, 2}));
+    CHECK(was.memory_stops == sp::MemoryStops{});
+    CHECK(sp::check_lines({g, was}).ends_with("memory ceiling: " + std::to_string(4 * g.searches) + " generators, " + std::to_string(2 * g.searches) +
+                                              " detector calls and 2 checks of a verdict stopped by it (the lines of 2 of 2 games say)\n"));
+  }
+  std::printf("  game 7 with each of five counters set at its third search: %d of 5 as defined (four fault texts, layouts_unfit none), its "
+              "end and record unmoved; a refused start's two; six in one game; the memory ceiling's stops counted\n",
+              held);
+}
+
+TEST(selfplay_undecided_root_said) {
+  const Watchdog dog("selfplay_undecided_root_said");
+  int held = 0;
+  // The root of Very Small's start with one-node budgets asks its detector `retries` + 1 times: at
+  // retries 0 and 2 it ends undecided, the last call stopped by nodes, as its generator was.
+  for (const int retries : {0, 2}) {
+    sp::Settings st = small_settings();
+    st.retries = retries;
+    st.turn_finder = fractal::TurnFinderUse::Off;
+    fractal::EndRecord last;
+    sp::Seams seams = one_node_searches();
+    seams.end_record = [&last](std::uint64_t, fractal::EndRecord& r) { last = r; };
+    const sp::GameSummary g = played(7, st, seams);
+    REQUIRE(g.end == sp::EndKind::Undecided);
+    REQUIRE(g.root_stop.has_value());
+    CHECK_EQ(last.counters.nodes, std::uint64_t{1});
+    CHECK_EQ(last.counters.generators_stopped_by_nodes, std::uint64_t{1});
+    CHECK(*g.root_stop == (sp::RootStop{fractal::BudgetStop::Nodes, static_cast<std::uint64_t>(retries) + 1, sp::GeneratorStop::Nodes}));
+    if (g.root_stop->calls == last.root_detector.last_calls) ++held;
+  }
+  // The detector stopped by another budget (made so by the seam), and a search of more nodes than
+  // its root, whose counters no longer say what stopped the root's generator.
+  {
+    sp::Seams seams = one_node_searches();
+    seams.end_record = [](std::uint64_t, fractal::EndRecord& r) {
+      r.root_detector.last_stop = fractal::BudgetStop::Memory;
+      r.root_detector.last_calls = 4;
+      r.counters.nodes = 2;
+    };
+    const sp::GameSummary g = played(7, no_retries(), seams);
+    CHECK(g.root_stop == (sp::RootStop{fractal::BudgetStop::Memory, 4, sp::GeneratorStop::Unknown}));
+    if (g.root_stop && g.root_stop->detector == fractal::BudgetStop::Memory) ++held;
+  }
+  // Any other end says nothing of it.
+  CHECK(!played(7, small_settings()).root_stop.has_value());
+  // The generator's stop, from counters made here.
+  using C = fractal::SearchCounters;
+  const std::vector<std::pair<std::uint64_t C::*, sp::GeneratorStop>> ways = {{&C::generators_stopped_by_nodes, sp::GeneratorStop::Nodes},
+                                                                             {&C::generators_stopped_by_positions, sp::GeneratorStop::Positions},
+                                                                             {&C::generators_stopped_by_memory, sp::GeneratorStop::Memory},
+                                                                             {&C::generators_failed, sp::GeneratorStop::Failed},
+                                                                             {&C::layouts_unfit, sp::GeneratorStop::Unfit}};
+  int read = 0;
+  for (const auto& [at, want] : ways) {
+    C c;
+    c.nodes = 1;
+    c.*at = 1;
+    CHECK(sp::root_generator_stop(c) == want);
+    c.nodes = 2;
+    CHECK(sp::root_generator_stop(c) == sp::GeneratorStop::Unknown);
+    c.nodes = 1;
+    c.*at = 0;
+    CHECK(sp::root_generator_stop(c) == sp::GeneratorStop::Unknown);
+    // Its word in a line of data, there and back.
+    sp::GameSummary g = made_summary(8, sp::EndKind::Undecided, "x");
+    g.root_stop = sp::RootStop{fractal::BudgetStop::Nodes, 5, want};
+    const std::string line = sp::data_line(g);
+    CHECK(line.find(std::string(" root_stop=nodes,5,") + sp::generator_stop_name(want) + " ") != std::string::npos);
+    const std::optional<sp::GameSummary> back = sp::parse_data(line);
+    CHECK(back && back->root_stop == g.root_stop);
+    if (back && back->root_stop == g.root_stop) ++read;
+  }
+  CHECK_EQ(read, 5);
+  const std::string line = sp::data_line(made_summary(8, sp::EndKind::Undecided, "x"));
+  for (const std::string bad : {"nodes,5", "nodes,5,nodes,1", "node,5,nodes", "nodes,x,nodes", "nodes,5,node"}) {
+    CHECK(throws_with([&]() { (void)sp::parse_data(replaced_once(line, " record=", " root_stop=" + bad + " record=")); }, "cannot be read"));
+  }
+  CHECK_EQ(held, 3);
+  std::printf("  undecided roots at retries 0 and 2 and one made to stop by the memory ceiling: %d of 3 said as their end records do; "
+              "%d of 5 stops of a generator read from counters and back from a line of data\n",
+              held, read);
+}
+
+TEST(selfplay_forced_turns_counted) {
+  const Watchdog dog("selfplay_forced_turns_counted");
+  // Ten turns of game 7 with generators of one node (and the position's moves), and with no table
+  // turn replayed first and no history, so that a root's generator is the one built here at the same
+  // position: where it yields nothing, the root asked for one turn and had no other.
+  sp::Settings st = small_settings();
+  st.cap_turns = 10;
+  st.retries = 0;
+  const auto starve = [](fractal::SearchOptions& o) {
+    o.generator_nodes = 1;
+    o.hint_replay = false;
+    o.history = false;
+    o.killers = false;
+    o.root_mate_check = false;  // a turn that it proves mates is asked of no generator
+  };
+  fractal::SearchOptions here;
+  starve(here);
+  const fractal::Net net = fractal::bootstrap_net();
+  // What a game's engine turns were at such roots: how many, and how many of them the detector's
+  // witness there.
+  struct Starved {
+    sp::GameSummary g;
+    std::uint64_t none = 0;
+    std::uint64_t witnesses = 0;
+  };
+  const auto play = [&](const sp::Settings& with, std::uint64_t detector_nodes) {
+    Starved out;
+    sp::Seams seams;
+    seams.engine.search_options = [&starve, detector_nodes](fractal::SearchOptions& o) {
+      starve(o);
+      o.detector_nodes = detector_nodes;
+    };
+    t5d::GameState at = setups().setups[7].turn_start;
+    seams.engine_turn = [&](std::uint64_t, std::vector<t5d::Move>& turn) {
+      if (sp::first_turns(at, net, here, 1).empty()) {
+        ++out.none;
+        const t5d::MateResult mr = t5d::detect_mate(at, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(100000));
+        if (mr.verdict == t5d::Outcome::Ongoing && mr.witness == turn) ++out.witnesses;
+      }
+      bool unchecked = false;
+      if (auto e = sp::play_checked(at, turn, unchecked)) throw std::runtime_error(*e);
+    };
+    out.g = played(7, with, seams);
+    return out;
+  };
+  const Starved forced = play(st, 100000);
+  CHECK_EQ(forced.g.engine_turns, std::uint64_t{10});
+  CHECK(forced.none > 1 && forced.none < 10);
+  CHECK_EQ(forced.witnesses, forced.none);
+  CHECK(forced.g.forced == forced.none);
+  CHECK(forced.g.finder == std::uint64_t{0});
+  CHECK_EQ(forced.g.answered_at.size(), static_cast<std::size_t>(forced.none));
+  const sp::GameSummary free = played(7, st);
+  CHECK_EQ(free.engine_turns, std::uint64_t{10});
+  CHECK(free.forced == std::uint64_t{0});
+  // The turn finder's, over the first four turns (all at such roots): asked first, the detector never
+  // is; asked once the detector (one node) has stopped, the detector was asked at each root and
+  // answered at none.
+  int ways = 0;
+  for (const fractal::TurnFinderUse use : {fractal::TurnFinderUse::BeforeDetector, fractal::TurnFinderUse::AfterDetector}) {
+    sp::Settings with = st;
+    with.turn_finder = use;
+    with.cap_turns = 4;
+    const Starved s = play(with, 1);
+    const bool after = use == fractal::TurnFinderUse::AfterDetector;
+    CHECK_EQ(s.g.engine_turns, std::uint64_t{4});
+    CHECK_EQ(s.none, std::uint64_t{4});
+    CHECK(s.g.forced == s.none);
+    CHECK(s.g.finder == s.none);
+    CHECK_EQ(s.g.roots_asked, after ? s.none : std::uint64_t{0});
+    CHECK(s.g.answered_at.empty());
+    if (s.g.forced == s.none && s.g.finder == s.none && s.g.answered_at.empty()) ++ways;
+  }
+  // A root the finder proved has no turn (its end record made by the seam from game 7's mate), after a
+  // detector that stopped, and asked first, the detector never: the finder's, and no call of the
+  // detector answered it. The same root with its detector's own answer is the detector's.
+  for (const auto& [finder, detector] : std::vector<std::pair<bool, bool>>{{true, true}, {true, false}, {false, true}}) {
+    sp::Seams made;
+    made.end_record = [f = finder, d = detector](std::uint64_t, fractal::EndRecord& r) {
+      if (r.kind != fractal::EndKind::Mated) return;
+      if (f) r.counters.finder_proofs = 1;
+      if (d) r.root_detector = fractal::RootDetectorRecord{1, 0, 1, true, 1, f ? fractal::BudgetStop::Nodes : fractal::BudgetStop::None};
+    };
+    const sp::GameSummary g = played(7, small_settings(), made);
+    CHECK(g.end == sp::EndKind::Mate);
+    CHECK_EQ(g.roots_asked, detector ? std::uint64_t{1} : std::uint64_t{0});
+    CHECK(g.finder == (finder ? std::uint64_t{1} : std::uint64_t{0}));
+    CHECK(g.answered_at == (finder ? std::vector<std::uint64_t>{} : std::vector<std::uint64_t>{1}));
+    CHECK(g.forced == std::uint64_t{0});  // a verdict is no turn
+    if (g.finder == (finder ? std::uint64_t{1} : std::uint64_t{0})) ++ways;
+  }
+  // A proof below the root is none of the root's.
+  {
+    sp::Seams made;
+    made.end_record = [](std::uint64_t, fractal::EndRecord& r) {
+      if (r.kind == fractal::EndKind::Turn) r.counters.finder_proofs = 3;
+    };
+    CHECK(played(7, small_settings(), made).finder == std::uint64_t{0});
+  }
+  CHECK_EQ(ways, 5);
+  std::printf("  ten turns of game 7 with generators of one node: %llu forced, each where a generator here yields none and each the "
+              "detector's witness; at the defaults %llu; the finder before and after the detector, and its proof each way: %d of 5 "
+              "counted as defined\n",
+              static_cast<unsigned long long>(forced.g.forced.value_or(99)), static_cast<unsigned long long>(free.forced.value_or(99)), ways);
+}
+
+TEST(selfplay_second_check) {
+  const Watchdog dog("selfplay_second_check");
+  // Game 7's mate and a wider one: the naive detector's own answers, equal to a call made here under the two
+  // budgets; the wider one's stopped by the positions held, which 10,000 would let past. Which game ends in such a
+  // mate moves with the search, so the first that does is looked for.
+  std::uint64_t wide = 0;
+  for (std::uint64_t game = 23; game < 800 && wide == 0; game += 8) {
+    const sp::GameSummary g = played(game, small_settings());
+    if (g.end != sp::EndKind::Mate || !g.second_check || g.second_check->undecided == 0) continue;
+    t5d::SearchBudget more = t5d::SearchBudget::nodes(sp::Settings{}.second_check_nodes);
+    more.max_stored = 10000;
+    if (t5d::detect_mate(sp::replay_record(g, setups()).last, t5d::Detector::Naive, more).stats.stored > sp::kSecondCheckStored + 1) wide = game;
+  }
+  REQUIRE(wide != 0);
+  int asked = 0;
+  std::optional<sp::GameSummary> mate7;
+  for (const std::uint64_t game : {std::uint64_t{7}, wide}) {
+    t5d::MateResult first;
+    t5d::MateResult second;
+    sp::Seams seams;
+    seams.cross_check = [&first](std::uint64_t, t5d::MateResult& r) { first = r; };
+    seams.second_check = [&second](std::uint64_t, t5d::MateResult& r) { second = r; };
+    const sp::GameSummary g = played(game, small_settings(), seams);
+    REQUIRE(g.end == sp::EndKind::Mate);
+    REQUIRE(g.second_check.has_value());
+    CHECK(g.fault.empty());
+    const t5d::GameState last = sp::replay_record(g, setups()).last;
+    t5d::SearchBudget budget = t5d::SearchBudget::nodes(sp::Settings{}.second_check_nodes);
+    budget.max_stored = sp::kSecondCheckStored;
+    const t5d::MateResult here = t5d::detect_mate(last, t5d::Detector::Naive, budget);
+    CHECK(second.verdict == here.verdict);
+    CHECK_EQ(second.stats.nodes, here.stats.nodes);
+    CHECK_EQ(second.stats.stored, here.stats.stored);
+    // The cross-check's was the other detector's.
+    const t5d::MateResult other = t5d::detect_mate(last, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(sp::Settings{}.cross_check_nodes));
+    CHECK_EQ(first.stats.nodes, other.stats.nodes);
+    CHECK(first.stats.nodes != second.stats.nodes);
+    CHECK_EQ(g.second_check->agreed, game == 7 ? std::uint64_t{1} : std::uint64_t{0});
+    if (game == wide) {
+      CHECK(g.second_check->undecided >= std::uint64_t{1});
+      CHECK_EQ(second.stats.stored, sp::kSecondCheckStored + 1);
+      budget.max_stored = 10000;
+      CHECK(t5d::detect_mate(last, t5d::Detector::Naive, budget).stats.stored > sp::kSecondCheckStored + 1);
+    } else {
+      CHECK_EQ(g.second_check->undecided, std::uint64_t{0});
+      mate7 = g;
+    }
+    if (second.stats.nodes == here.stats.nodes && second.stats.stored == here.stats.stored) ++asked;
+  }
+  CHECK_EQ(asked, 2);
+  REQUIRE(mate7.has_value());
+  const std::string at_end = "game 7 at turn " + std::to_string(mate7->turns) + ": the engine said mated, and ";
+  // Its node budget, and none.
+  {
+    sp::Settings st = small_settings();
+    st.second_check_nodes = 3;
+    std::uint64_t nodes = 99;
+    sp::Seams seams;
+    seams.second_check = [&nodes](std::uint64_t, t5d::MateResult& r) { nodes = r.stats.nodes; };
+    const sp::GameSummary g = played(7, st, seams);
+    CHECK(nodes <= 3);
+    CHECK(same_game(g, *mate7));
+    CHECK(g.second_check == (sp::SecondCheck{0, 1}));
+    st.second_check_nodes = 0;
+    nodes = 99;
+    const sp::GameSummary off = played(7, st, seams);
+    CHECK_EQ(nodes, std::uint64_t{99});  // not asked
+    CHECK(same_game(off, *mate7));
+    CHECK(!off.second_check.has_value());
+  }
+  // A contradiction: a fault text, the mate standing.
+  int faults = 0;
+  for (const auto& [verdict, text] : std::vector<std::pair<t5d::Outcome, std::string>>{
+           {t5d::Outcome::Ongoing, "the naive detector found a legal turn ("}, {t5d::Outcome::Stalemate, "the naive detector proved stalemate"}}) {
+    sp::Seams seams;
+    seams.second_check = [v = verdict](std::uint64_t, t5d::MateResult& r) { r.verdict = v; };
+    const sp::GameSummary g = played(7, small_settings(), seams);
+    CHECK(same_game(g, *mate7));
+    CHECK(g.fault.starts_with(at_end + text));
+    CHECK(g.second_check == sp::SecondCheck{});
+    CHECK_EQ(g.cross_check_undecided, std::uint64_t{0});
+    CHECK_EQ(sp::exit_status({g}), 1);
+    if (same_game(g, *mate7) && g.fault.starts_with(at_end + text)) ++faults;
+    // The cross-check contradicting too: that one ends the game, and is told last.
+    seams.cross_check = [](std::uint64_t, t5d::MateResult& r) { r.verdict = t5d::Outcome::Stalemate; };
+    const sp::GameSummary both = played(7, small_settings(), seams);
+    CHECK(both.end == sp::EndKind::Fault);
+    CHECK(both.fault.starts_with(at_end + text));
+    CHECK(both.fault.ends_with("; " + at_end + "the detector proved stalemate"));
+  }
+  CHECK_EQ(faults, 2);
+  // At a start: game 23's first answer made a mate that the cross-check is made to confirm. The
+  // naive detector, left alone, finds a legal turn: a fault text; the start is refused all the same.
+  {
+    const auto with = [](std::uint64_t nodes) {
+      sp::Settings st = small_settings();
+      st.second_check_nodes = nodes;
+      sp::Seams seams;
+      seams.end_record = [searches = 0](std::uint64_t, fractal::EndRecord& r) mutable {
+        if (++searches != 1) return;
+        r.kind = fractal::EndKind::Mated;
+        r.turn.reset();
+      };
+      seams.cross_check = [checked = 0](std::uint64_t, t5d::MateResult& r) mutable {
+        if (++checked == 1) r.verdict = t5d::Outcome::Checkmate;
+      };
+      return played(23, st, seams);
+    };
+    const sp::GameSummary g = with(1000000);
+    CHECK(g.fault.starts_with("game 23 at its start (set-up Very Small): the engine said mated, and the naive detector found a legal turn ("));
+    CHECK(g.refused[sp::kRefusedMated] >= std::uint64_t{1});
+    CHECK(same_game(g, with(0)));
+    CHECK_EQ(sp::exit_status({g}), 1);
+  }
+  std::printf("  the mates of games 7 and %llu put to the naive detector: %d of 2 answers as a call made here gives (one agreed, one stopped "
+              "at %zu held); its node budget, and off; contradicting: %d of 2 fault texts, the mate standing; at a start then refused\n",
+              static_cast<unsigned long long>(wide), asked, sp::kSecondCheckStored, faults);
+}
+
+TEST(selfplay_recheck_of_a_position) {
+  const Watchdog dog("selfplay_recheck_of_a_position");
+  const t5d::GameState& start = setups().setups[7].turn_start;
+  const auto held_none = [](fractal::FoundTurn& f) { f = fractal::FoundTurn{}; };
+  sp::RecheckSeams no_finder;
+  no_finder.finder = held_none;
+  const std::string finder_none = "; the turn finder (its four steps, 0 nodes and 0 dead ends after 0 single moves) found none";
+  t5d::MoveList scratch;
+  const auto found_here = [&scratch](const t5d::GameState& s) {
+    t5d::SearchBudget b = t5d::SearchBudget::nodes(sp::kRecheckFinderNodes + t5d::count_moves(s, scratch));
+    b.max_stored = sp::kRecheckFinderStored;
+    return fractal::find_turn(s, nullptr, b, scratch);
+  };
+  const auto counts = [](const fractal::FoundTurn& f) {
+    const std::string moves = std::to_string(f.tried) + " single moves";
+    const std::string dead_ends = std::to_string(f.conflicts + f.played) + " dead ends";
+    if (f.step == fractal::FinderStep::OneMove) return "after " + moves + ")";
+    if (f.step == fractal::FinderStep::Clauses) return dead_ends + " after " + moves + ")";
+    if (f.step == fractal::FinderStep::Timelines) return std::to_string(f.nodes) + " nodes and " + dead_ends + " after " + moves + ")";
+    return std::to_string(f.nodes) + " nodes after " + moves + " and " + dead_ends + ")";
+  };
+  int held = 0;
+  const auto is = [&held](const sp::Recheck& r, sp::RecheckAnswer answer, const std::string& text, bool fault = false) {
+    CHECK(r.answer == answer);
+    CHECK_EQ(r.text, text);
+    CHECK_EQ(!r.fault.empty(), fault);
+    if (r.answer == answer && r.text == text && !r.fault.empty() == fault) ++held;
+  };
+  // 1. The finder's turn, of one move; 2. the detector's, when the finder is made to find none.
+  const fractal::FoundTurn one = found_here(start);
+  REQUIRE(one.turn && one.step == fractal::FinderStep::OneMove);
+  is(sp::recheck_position(start, 100000), sp::RecheckAnswer::TurnExists,
+     "a turn exists, found by the turn finder (one move, " + counts(one) + ": " + fractal::write_turn(*one.turn));
+  const t5d::MateResult mr = t5d::detect_mate(start, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(100000));
+  REQUIRE(mr.verdict == t5d::Outcome::Ongoing);
+  is(sp::recheck_position(start, 100000, no_finder), sp::RecheckAnswer::TurnExists,
+     "a turn exists, found by the detector (" + std::to_string(mr.stats.nodes) + " nodes): " + fractal::write_turn(mr.witness) + finder_none);
+  // 3 to 6. No turn: game 7's mate and game 73's stalemate, proven by the finder's generator, and by
+  // the detector when the finder is made to find none.
+  for (const auto& [game, check] : std::vector<std::pair<std::uint64_t, std::string>>{{7, "in check"}, {73, "not in check"}}) {
+    const sp::GameSummary g = played(game, small_settings());
+    REQUIRE(g.end == (game == 7 ? sp::EndKind::Mate : sp::EndKind::Stalemate));
+    const t5d::GameState last = sp::replay_record(g, setups()).last;
+    const fractal::FoundTurn none = found_here(last);
+    REQUIRE(none.none);
+    is(sp::recheck_position(last, 1000000), sp::RecheckAnswer::None,
+       "none, proven, " + check + ", by the turn finder (its generator, " + counts(none));
+    const t5d::MateResult proof = t5d::detect_mate(last, t5d::Detector::Hypercuboid, t5d::SearchBudget::nodes(1000000));
+    is(sp::recheck_position(last, 1000000, no_finder), sp::RecheckAnswer::None,
+       "none, proven, " + check + ", by the detector (" + std::to_string(proof.stats.nodes) + " nodes)" + finder_none);
+  }
+  // 7. The detector stopped by its budget; 8. by the memory ceiling (its answer made so); the
+  // finder's generator having thrown (9).
+  is(sp::recheck_position(start, 1, no_finder), sp::RecheckAnswer::Stopped,
+     "stopped too, by its budget of nodes: the detector (1 nodes)" + finder_none);
+  {
+    sp::RecheckSeams memory = no_finder;
+    memory.detector = [](t5d::MateResult& r) {
+      r = t5d::MateResult{};
+      r.stats.stopped_by_budget = true;
+      r.stats.stopped_by_memory = true;
+    };
+    is(sp::recheck_position(start, 100000, memory), sp::RecheckAnswer::Stopped,
+       "stopped too, by the memory ceiling: the detector (0 nodes)" + finder_none);
+    memory.finder = [](fractal::FoundTurn& f) {
+      f = fractal::FoundTurn{};
+      f.failed = true;
+    };
+    is(sp::recheck_position(start, 100000, memory), sp::RecheckAnswer::Stopped,
+       "stopped too, by the memory ceiling: the detector (0 nodes); the turn finder (its four steps, 0 nodes and 0 dead ends after 0 single moves) threw");
+  }
+  // 10, 11. An illegal turn from either; 12, 13. either throwing.
+  const auto refused = [](const std::vector<t5d::Move>& turn) {
+    return " is illegal (move 1 (" + fractal::write_move(turn.front()) + ") is not a move of the state as it stands): " + fractal::write_turn(turn);
+  };
+  {
+    sp::RecheckSeams bad;
+    bad.finder = [](fractal::FoundTurn& f) { f.turn = made_illegal(*f.turn); };
+    is(sp::recheck_position(start, 100000, bad), sp::RecheckAnswer::Failed,
+       "failed: the turn found by the turn finder (one move, " + counts(one) + refused(made_illegal(*one.turn)), true);
+    bad = no_finder;
+    bad.detector = [](t5d::MateResult& r) { r.witness = made_illegal(r.witness); };
+    is(sp::recheck_position(start, 100000, bad), sp::RecheckAnswer::Failed,
+       "failed: the turn found by the detector (" + std::to_string(mr.stats.nodes) + " nodes)" + refused(made_illegal(mr.witness)) + finder_none,
+       true);
+    bad.detector = [](t5d::MateResult&) { throw std::bad_alloc(); };
+    is(sp::recheck_position(start, 100000, bad), sp::RecheckAnswer::Failed, std::string("failed: ") + std::bad_alloc().what());
+    bad.finder = [](fractal::FoundTurn&) { throw std::runtime_error("the finder threw"); };
+    is(sp::recheck_position(start, 100000, bad), sp::RecheckAnswer::Failed, "failed: the finder threw");
+  }
+  // 14. A turn said to be its clause search's: the step and what it cost, dead ends and turns played together.
+  {
+    sp::RecheckSeams clauses;
+    fractal::FoundTurn told;
+    clauses.finder = [&told](fractal::FoundTurn& f) {
+      f.step = fractal::FinderStep::Clauses;
+      f.conflicts = 5;
+      f.played = 2;
+      told = f;
+    };
+    const sp::Recheck r = sp::recheck_position(start, 100000, clauses);
+    is(r, sp::RecheckAnswer::TurnExists,
+       "a turn exists, found by the turn finder (its clause search, 7 dead ends after " + std::to_string(told.tried) +
+           " single moves): " + fractal::write_turn(*one.turn));
+    CHECK(r.text.find(counts(told)) != std::string::npos);
+  }
+  // 15. A turn said to be of its new timelines, one after another: that step, the generator's nodes before it and the dead
+  // ends of both steps that meet them.
+  {
+    sp::RecheckSeams timelines;
+    fractal::FoundTurn told;
+    timelines.finder = [&told](fractal::FoundTurn& f) {
+      f.step = fractal::FinderStep::Timelines;
+      f.stopped = true;
+      f.nodes = 11;
+      f.conflicts = 3;
+      f.played = 4;
+      told = f;
+    };
+    const sp::Recheck r = sp::recheck_position(start, 100000, timelines);
+    is(r, sp::RecheckAnswer::TurnExists,
+       "a turn exists, found by the turn finder (new timelines one after another, 11 nodes and 7 dead ends after " +
+           std::to_string(told.tried) + " single moves): " + fractal::write_turn(*one.turn));
+    CHECK(r.text.find(counts(told)) != std::string::npos);
+  }
+  // 16. Neither answers: a game played on the finder's turns alone (every other search of one node) to where it finds
+  // none. Which games end so moves with the search's order, so the first that does is looked for. The finder's generator
+  // stops past its own budget and within the position's moves on top of it, and the text names the four steps, since the
+  // generator's was not the last of them.
+  {
+    sp::Settings st = no_retries();
+    st.turn_finder = fractal::TurnFinderUse::BeforeDetector;
+    sp::Seams starved;
+    starved.engine.search_options = [](fractal::SearchOptions& o) {
+      o.generator_nodes = 1;
+      o.detector_nodes = 1;
+      o.hint_replay = false;
+      o.history = false;
+      o.killers = false;
+    };
+    std::optional<t5d::GameState> end;
+    fractal::FoundTurn f;
+    for (std::uint64_t game = 16; game < 800 && !end; game += 4) {
+      const sp::GameSummary g = played(game, st, starved);
+      if (g.end != sp::EndKind::Undecided || g.engine_turns == 0) continue;
+      const t5d::GameState at = sp::replay_record(g, setups()).last;
+      f = found_here(at);
+      if (!f.turn && !f.none && f.conflicts + f.played > 0 && f.asked > 0) {
+        std::printf("  the recheck where neither answers: the end of game %llu\n", static_cast<unsigned long long>(game));
+        end.emplace(at);
+      }
+    }
+    REQUIRE(end.has_value());
+    const t5d::GameState& last = *end;
+    const std::uint64_t moves = t5d::count_moves(last, scratch);
+    CHECK(f.nodes > sp::kRecheckFinderNodes && f.nodes <= sp::kRecheckFinderNodes + moves);
+    is(sp::recheck_position(last, 1), sp::RecheckAnswer::Stopped,
+       "stopped too, by its budget of nodes: the detector (1 nodes); the turn finder (its four steps, " +
+           std::to_string(f.nodes) + " nodes and " + std::to_string(f.conflicts + f.played) +
+           " dead ends after " + std::to_string(moves) + " single moves) found none");
+  }
+  CHECK_EQ(held, 16);
+  // In a game: an illegal turn is a fault text and the end stands; whatever throws loses nothing.
+  int games = 0;
+  {
+    const sp::GameSummary was = played(7, no_retries(), one_node_searches());
+    REQUIRE(was.end == sp::EndKind::Undecided && was.recheck.empty());
+    sp::Settings st = no_retries();
+    st.recheck = true;
+    st.recheck_nodes = 100000;
+    sp::Seams seams = one_node_searches();
+    std::uint64_t told = 0;
+    seams.recheck_finder = [&told](std::uint64_t game, fractal::FoundTurn& f) {
+      told = game;
+      f.turn = made_illegal(*f.turn);
+    };
+    const sp::GameSummary bad = played(7, st, seams);
+    CHECK_EQ(told, std::uint64_t{7});
+    CHECK(same_game(bad, was));
+    CHECK(bad.fault.starts_with("game 7 at turn 0: the recheck's turn ("));
+    CHECK(bad.recheck.starts_with("failed: the turn found by the turn finder"));
+    CHECK_EQ(sp::exit_status({bad}), 1);
+    if (same_game(bad, was) && !bad.fault.empty()) ++games;
+    seams.recheck_finder = [](std::uint64_t, fractal::FoundTurn& f) { f = fractal::FoundTurn{}; };
+    seams.recheck_detector = [](std::uint64_t, t5d::MateResult&) { throw std::bad_alloc(); };
+    const sp::GameSummary threw = played(7, st, seams);
+    CHECK(same_game(threw, was));
+    CHECK(threw.fault.empty());
+    CHECK_EQ(threw.recheck, std::string("failed: ") + std::bad_alloc().what());
+    if (same_game(threw, was) && threw.fault.empty()) ++games;
+  }
+  CHECK_EQ(games, 2);
+  std::printf("  the recheck of a start, a mate and a stalemate: %d of 16 answers, each saying who answered and the nodes (the finder's and "
+              "the detector's turns and proofs, two stops, a finder that threw, two illegal turns, two that threw, one that neither answers); in a game, %d of 2 left "
+              "its end and record alone\n",
+              held, games);
+}
+
+TEST(selfplay_exception_names_the_game) {
+  const Watchdog dog("selfplay_exception_names_the_game");
+  const auto thrown = [](const sp::Settings& st, const sp::Seams& seams) {
+    try {
+      (void)played(7, st, seams);
+    } catch (const std::exception& e) {
+      return std::string(e.what());
+    }
+    return std::string("(nothing)");
+  };
+  // The cross-check short of memory; an error that names another game's number; one that names this
+  // game already, left as it is.
+  sp::Seams memory;
+  memory.cross_check = [](std::uint64_t game, t5d::MateResult&) {
+    if (game == 7) throw std::bad_alloc();
+  };
+  int held = 0;
+  const auto is = [&held](const std::string& got, const std::string& want) {
+    CHECK_EQ(got, want);
+    if (got == want) ++held;
+  };
+  is(thrown(small_settings(), memory), std::string("selfplay: game 7: ") + std::bad_alloc().what());
+  sp::Seams other;
+  other.cross_check = [](std::uint64_t, t5d::MateResult&) { throw std::runtime_error("something of game 71"); };
+  is(thrown(small_settings(), other), "selfplay: game 7: something of game 71");
+  sp::Settings full = small_settings();
+  full.cap_boards = 1;
+  is(thrown(full, {}), "selfplay: game 7 (set-up Very Small) is refused: at the cap");
+  // The program: game 6's lines are out, the error names game 7, exit 2, no closing line.
+  const Ran r = program({"--games", "6..7", "--nodes", "20", "--no-recheck"}, memory);
+  CHECK_EQ(r.status, 2);
+  CHECK(games_of(r.out) == std::vector<std::uint64_t>{6});
+  CHECK(!has_line(r.out, "complete "));
+  is(r.err, std::string("fractal-selfplay: selfplay: game 7: ") + std::bad_alloc().what() + "\n");
+  CHECK_EQ(held, 4);
+  std::printf("  what threw while game 7 was played: %d of 4 texts name it once; the program exits 2 with game 6's lines written\n", held);
+}
+
+TEST(selfplay_output_flushed_and_failed_writes) {
+  const Watchdog dog("selfplay_output_flushed_and_failed_writes");
+  // Three games, the tool's clock standing still so that every run prints the same bytes.
+  const std::vector<std::string> args = {"--games", "22..24", "--nodes", "20", "--no-recheck", "--cap-boards", "20"};
+  WatchedBuffer whole;
+  std::ostringstream err;
+  int complete = 0;
+  std::uint64_t last_game = 0;
+  sp::Seams seams;
+  seams.clock_ms = []() { return std::int64_t{0}; };
+  std::uint64_t searched = 0;  // the last game a search was made of
+  seams.end_record = [&](std::uint64_t game, fractal::EndRecord&) {
+    searched = game;
+    if (game == last_game) return;
+    last_game = game;
+    // The first search of `game`: all that was written is synced, and it ends in the game before's
+    // line of data, whole (before the first game: in the range line).
+    CHECK_EQ(whole.synced, whole.written.size());
+    const std::string out = whole.written.substr(0, whole.synced);
+    REQUIRE(out.ends_with("\n"));
+    const std::string line = out.substr(out.rfind('\n', out.size() - 2) + 1, out.size() - 1 - (out.rfind('\n', out.size() - 2) + 1));
+    if (game == 22) {
+      CHECK_EQ(line, std::string("range 22 24 all"));
+      if (line == "range 22 24 all") ++complete;
+    } else {
+      const std::optional<sp::GameSummary> g = sp::parse_data(line);
+      CHECK(g && g->game == game - 1);
+      if (g && g->game == game - 1) ++complete;
+    }
+  };
+  {
+    std::ostream out(&whole);
+    CHECK_EQ(sp::run_program(args, out, err, seams), 0);
+  }
+  CHECK_EQ(complete, 3);
+  CHECK_EQ(whole.synced, whole.written.size());
+  CHECK(has_line(whole.written, "complete 3 games"));
+  CHECK(err.str().empty());
+  // The same with a buffer that fails: full in the settings, in game 23's lines, in the tables and at
+  // the last byte; or whose second sync (game 22's) or last one fails though every byte was taken. The
+  // run is an error, said, and no later game is played.
+  sp::Seams counting;
+  counting.clock_ms = seams.clock_ms;
+  counting.end_record = [&searched](std::uint64_t game, fractal::EndRecord&) { searched = game; };
+  struct Way {
+    std::optional<std::size_t> room;
+    int bad_sync;
+    std::uint64_t last;  // the last game searched
+  };
+  const std::string& text = whole.written;
+  const std::vector<Way> ways = {{100, 0, 0},
+                                 {text.find("\ngame  23") + 20, 0, 23},
+                                 {text.find("\ntable 3"), 0, 24},
+                                 {text.size() - 1, 0, 24},
+                                 {std::nullopt, 2, 22},
+                                 {std::nullopt, whole.syncs, 24}};
+  int failed = 0;
+  for (const Way& w : ways) {
+    WatchedBuffer b;
+    b.room = w.room;
+    b.bad_sync = w.bad_sync;
+    std::ostream out(&b);
+    std::ostringstream why;
+    searched = 0;
+    const int status = sp::run_program(args, out, why, counting);
+    CHECK_EQ(status, 2);
+    CHECK_EQ(why.str(), std::string("fractal-selfplay: cannot write the output\n"));
+    CHECK_EQ(searched, w.last);
+    if (status == 2 && why.str() == "fractal-selfplay: cannot write the output\n" && searched == w.last) ++failed;
+  }
+  CHECK_EQ(failed, 6);
+  // --combine and --help, the same.
+  int others = 0;
+  {
+    const OwnDir dir("fractal-test-selfplay-output");
+    const std::string file = (dir.path() / "run.txt").string();
+    write_file(file, text);
+    for (const std::vector<std::string>& a : {std::vector<std::string>{"--combine", file}, std::vector<std::string>{"--help"}}) {
+      WatchedBuffer good;
+      std::ostream out(&good);
+      std::ostringstream why;
+      CHECK(sp::run_program(a, out, why) != 2);
+      CHECK_EQ(good.synced, good.written.size());
+      WatchedBuffer full;
+      full.room = good.written.size() - 1;
+      std::ostream lost(&full);
+      CHECK_EQ(sp::run_program(a, lost, why), 2);
+      CHECK_EQ(why.str(), std::string("fractal-selfplay: cannot write the output\n"));
+      if (why.str() == "fractal-selfplay: cannot write the output\n") ++others;
+    }
+  }
+  CHECK_EQ(others, 2);
+#if !defined(_WIN32)
+  // Standard output or the error stream closed: its place is held, so that no file opened later has it,
+  // and what is written there is lost, as an error.
+  std::fflush(stdout);
+  for (const int fd : {STDOUT_FILENO, STDERR_FILENO}) {
+    const int kept = ::dup(fd);
+    REQUIRE(kept > STDERR_FILENO);
+    ::close(fd);
+    sp::hold_standard_streams();
+    const int next = ::open("/dev/null", O_WRONLY);
+    const bool lost = ::write(fd, "x", 1) < 0;
+    ::close(next);
+    ::dup2(kept, fd);
+    ::close(kept);
+    CHECK(next > STDERR_FILENO);
+    CHECK(lost);
+  }
+#endif
+  std::printf("  games 22 to 24: %d of 3 first searches made with all before them synced; a buffer failing in six places: %d of 6 runs exit "
+              "2 with a message and play no game more; --combine and --help %d of 2; a closed standard stream's place is held\n",
+              complete, failed, others);
+}
+
+TEST(selfplay_nm16_lines_of_undecided_ends) {
+  // Undecided ends made here, NM16's lines written by hand.
+  const std::string text = "set-up Small | opening a | turns b";
+  sp::GameSummary first = made_summary(536, sp::EndKind::Undecided, text);
+  first.root_stop = sp::RootStop{fractal::BudgetStop::Nodes, 5, sp::GeneratorStop::Nodes};
+  first.recheck = "a turn exists, found by x";
+  const sp::GameSummary repeat = made_summary(632, sp::EndKind::Undecided, text);
+  const sp::GameSummary other = made_summary(8, sp::EndKind::Undecided, "set-up Small | opening a | turns c");
+  sp::GameSummary bad = made_summary(648, sp::EndKind::Undecided, text);
+  bad.fault = "the recheck's turn (z) is illegal";
+  bad.recheck = "failed: y";
+  const sp::GameSummary mate = made_summary(24, sp::EndKind::Mate, "set-up Small | opening d | turns e");
+  const std::string got = sp::nm16_lines({other, mate, first, repeat, bad}, false);
+  const std::string want =
+      "nm16: 5 of 1000 games: 1 verdicts, 0 at the cap, 3 undecided, 1 faults: NOT MET\n"
+      "undecided: game 8 (game 8 nodes 20 | source set-up Small)\n"
+      "undecided: game 536 (game 536 nodes 20 | source set-up Small); the root's detector stopped by nodes after 5 calls, its generator by "
+      "nodes; recheck: a turn exists, found by x\n"
+      "undecided: game 632 (game 632 nodes 20 | source set-up Small); the same game as 536\n"
+      "fault: game 648: the recheck's turn (z) is illegal; it ended undecided (game 648 nodes 20 | source set-up Small); recheck: failed: y; "
+      "the same game as 536\n";
+  CHECK_EQ(got, want);
+  // Three lines say undecided, as the first line counts: a game with a fault text is not among them.
+  int undecided = 0;
+  std::istringstream in(got);
+  for (std::string line; std::getline(in, line);) {
+    if (line.starts_with("undecided: game ")) ++undecided;
+  }
+  CHECK_EQ(undecided, 3);
+  std::printf("  five games made here, two of them the same game as 536: NM16's lines as written by hand, %d undecided\n", undecided);
+}
+
+TEST(selfplay_replay_from_the_record) {
+  const Watchdog dog("selfplay_replay_from_the_record");
+  // One game of each kind of start (and one with an opening of several turns), its turns taken as
+  // the engine gives them; its record alone must give them back.
+  const sp::Sources sources = with_record(6);
+  sp::Settings st = small_settings();
+  st.cap_turns = 12;
+  std::uint64_t record_game = 0;
+  for (std::uint64_t g = sp::kSetUpGames; record_game == 0 && g < sp::kGames; ++g) {
+    if (nth_start(g, 0, sources, st).start_turns == 3) record_game = g;
+  }
+  REQUIRE(record_game != 0);
+  int same = 0;
+  std::optional<sp::GameSummary> opening;
+  for (const std::uint64_t game : {std::uint64_t{7}, std::uint64_t{23}, std::uint64_t{39}, record_game}) {
+    std::vector<std::vector<t5d::Move>> turns;
+    sp::Seams seams;
+    seams.engine_turn = [&turns](std::uint64_t, std::vector<t5d::Move>& turn) { turns.push_back(turn); };
+    sp::Player p(st, sources, seams);
+    const sp::GameSummary g = p.play(game);
+    std::uint64_t refusals = 0;
+    for (const std::uint64_t n : g.refused) refusals += n;
+    const sp::StartDraw start = nth_start(game, static_cast<int>(refusals), sources, st);
+    t5d::GameState s = start.state;
+    std::vector<int> boards = {sp::count_boards(s)};
+    for (const std::vector<t5d::Move>& turn : turns) {
+      for (const t5d::Move& m : turn) s.apply(m);
+      s.submit(t5d::standard_check_ruling());
+      boards.push_back(sp::count_boards(s));
+    }
+    REQUIRE(sp::can_replay(g, sources));
+    const sp::Replay r = sp::replay_record(g, sources);
+    CHECK(r.last == s);
+    CHECK(r.turns == turns);
+    CHECK(r.opening == start.opening);
+    CHECK(r.boards == boards);
+    CHECK_EQ(r.start_turns, start.start_turns);
+    const std::optional<std::string> wrong = sp::hold_replay(g, r, st.cap_turns, st.cap_boards);
+    CHECK_EQ(wrong.value_or(""), std::string());
+    if (r.last == s && r.turns == turns && !wrong) ++same;
+    if (game == 23) opening = g;
+  }
+  CHECK_EQ(same, 4);
+  REQUIRE(opening.has_value());
+  const sp::GameSummary& g = *opening;
+  REQUIRE(g.end == sp::EndKind::Mate && g.opening_played > 0);
+  const sp::Replay r = sp::replay_record(g, sources);
+  // Each field of its line altered, and its end.
+  using G = sp::GameSummary;
+  const std::vector<std::pair<std::string, std::function<void(G&)>>> altered = {
+      {"opening turns played", [](G& x) { ++x.opening_played; }},
+      {"T at its start", [](G& x) { ++x.start_turns; }},
+      {"engine turns 999", [](G& x) { x.engine_turns = 999; }},
+      {"T at its end", [](G& x) { --x.turns; }},
+      {"boards 5000", [](G& x) { x.boards = 5000; }},
+      {"timelines", [](G& x) { ++x.timelines; }},
+      {"turns by stack", [](G& x) { ++x.stack_turns[4]; }},
+      {"turns creating a timeline by stack", [](G& x) { ++x.stack_created[0]; }},
+      {"engine turns were forced", [](G& x) { x.forced = x.engine_turns + 1; }},
+      {"in check", [](G& x) { x.end = sp::EndKind::Stalemate; }},
+      {"its end is 'cap turns'", [](G& x) { x.end = sp::EndKind::CapTurns; }},
+      {"its end is 'cap boards'", [](G& x) { x.end = sp::EndKind::CapBoards; }},
+  };
+  std::size_t named = 0;
+  for (const auto& [what, edit] : altered) {
+    G x = g;
+    edit(x);
+    const std::optional<std::string> wrong = sp::hold_replay(x, r, st.cap_turns, st.cap_boards);
+    CHECK(wrong && wrong->find(what) != std::string::npos);
+    if (wrong && wrong->find(what) != std::string::npos) ++named;
+  }
+  CHECK_EQ(named, altered.size());
+  // The caps, on that game: T and B at its end T1 and B1. At caps just above them it holds; at T1 or
+  // B1 its mate stands where the cap would have ended it; below, it goes on past a cap.
+  const auto held = [&r](const G& x, int turns, int boards) { return sp::hold_replay(x, r, turns, boards).value_or(""); };
+  const int t1 = g.turns;
+  const int b1 = g.boards;
+  G by_turns = g;
+  by_turns.end = sp::EndKind::CapTurns;
+  G by_boards = g;
+  by_boards.end = sp::EndKind::CapBoards;
+  G fault = g;
+  fault.end = sp::EndKind::Fault;
+  int caps = 0;
+  const auto cap_is = [&caps](const std::string& got, const std::string& want) {
+    CHECK(want.empty() ? got.empty() : got.find(want) != std::string::npos);
+    if (want.empty() ? got.empty() : got.find(want) != std::string::npos) ++caps;
+  };
+  cap_is(held(g, t1 + 1, b1 + 1), "");
+  cap_is(held(g, t1, b1 + 1), "it goes on past a turn start at the cap");
+  cap_is(held(g, t1 + 1, b1), "it goes on past a turn start at the cap");
+  cap_is(held(by_turns, t1, b1 + 1), "");
+  cap_is(held(by_turns, t1, b1), "");  // both: turns first
+  cap_is(held(by_boards, t1, b1), "its end is 'cap boards'");
+  cap_is(held(by_boards, t1 + 1, b1), "");
+  cap_is(held(by_turns, t1 - 1, b1 + 1), "it goes on past a turn start at the cap");
+  cap_is(held(by_boards, t1 + 1, b1 - 1), r.boards[r.boards.size() - 2] >= b1 - 1 ? "it goes on past" : "");
+  cap_is(held(fault, t1, b1), "");  // where a fault ended it, no cap was due
+  {
+    G at_start = made_at_start(7, sp::EndKind::CapTurns);
+    cap_is(sp::hold_replay(at_start, sp::replay_record(at_start, sources), 0, 400).value_or(""), "at the cap at its start");
+  }
+  CHECK_EQ(caps, 11);
+  // Records that are no record of the game.
+  int refused = 0;
+  const auto refuses = [&refused, &sources](const G& x, const std::string& why) {
+    const bool so = throws_with([&]() { (void)sp::replay_record(x, sources); }, why);
+    CHECK(so);
+    if (so) ++refused;
+  };
+  const auto record = [](G x, const std::string& from, const std::string& to) {
+    x.record = replaced_once(x.record, from, to);
+    return x;
+  };
+  refuses(record(g, "set-up Very Small", "set-up Small"), "its source is 'set-up Small', and its number gives it 'set-up Very Small'");
+  refuses(record(g, " | turns ", " | turn "), "its record holds no ' | turns '");
+  refuses(record(g, " submit | end ", " | end "), "is not submitted");
+  refuses(record(g, " | turns ", " | turns submit "), "engine turn 1 () is illegal: the turn has no move");
+  refuses(record(g, " | turns ", " | turns  "), "its record is not written as a run writes");
+  refuses(record(g, "game 23 nodes ", "game 23 nodes 0"), "its record is not written as a run writes");
+  // Its first engine turn left out, so that the next is another side's.
+  {
+    const std::string first = fractal::write_turn(r.turns.front()) + " submit ";
+    refuses(record(g, " | turns " + first, " | turns "), "engine turn 1: ");
+  }
+  // A turn of legal moves that leaves a royal piece capturable: the first such single move on the
+  // way, in place of the turn the game played there and all after it.
+  {
+    t5d::GameState s = sp::replay_record(made_at_start(23, sp::EndKind::Undecided), sources).last;
+    bool unchecked = false;
+    for (const std::vector<t5d::Move>& turn : r.opening) REQUIRE(!sp::play_checked(s, turn, unchecked));
+    std::optional<t5d::Move> unsafe;
+    std::size_t k = 0;
+    for (; k < r.turns.size() && !unsafe; ++k) {
+      t5d::MoveList list;
+      t5d::generate_moves(s, list);
+      for (const t5d::Move& m : list) {
+        t5d::GameState t = s;
+        t.apply(m);
+        if (!unsafe && t.obligations_met() && t.submission_status(t5d::standard_check_ruling()) == t5d::SubmitStatus::Unsafe) unsafe = m;
+      }
+      if (!unsafe) REQUIRE(!sp::play_checked(s, r.turns[k], unchecked));
+    }
+    REQUIRE(unsafe.has_value());
+    std::vector<std::vector<t5d::Move>> turns(r.turns.begin(), r.turns.begin() + static_cast<std::ptrdiff_t>(k - 1));
+    turns.push_back({*unsafe});
+    G x = g;
+    x.record = sp::record_text(23, g.nodes, "set-up Very Small", r.opening, turns, g.end);
+    refuses(x, "engine turn " + std::to_string(k) + " (" + fractal::write_move(*unsafe) + ") is illegal: the turn leaves a royal piece capturable");
+  }
+  // A record start: its turn past the last start, another record's name, and no records loaded.
+  {
+    sp::Player p(st, sources);
+    const G from = p.play(record_game);
+    refuses(record(from, "turn 3 |", "turn 6 |"), "no turn start of the record games loaded");
+    refuses(record(from, "t0db-made", "t0db-0001"), "no turn start of the record games loaded");
+    CHECK(!sp::can_replay(from, setups()));
+    CHECK(sp::can_replay(g, setups()));
+    CHECK(throws_with([&from]() { (void)sp::replay_record(from, setups()); }, "none is loaded"));
+  }
+  CHECK_EQ(refused, 10);
+  std::printf("  games 7, 23, 39 and %llu (a t0database start) replayed from their records: %d of 4 to the state and turns the engine "
+              "played; %zu of %zu altered fields named; the caps' rules %d of 11; %d of 10 records of no such game refused\n",
+              static_cast<unsigned long long>(record_game), same, named, altered.size(), caps, refused);
+}
+
+TEST(selfplay_program_combine_replays) {
+  const Watchdog dog("selfplay_program_combine_replays");
+  const OwnDir dir("fractal-test-selfplay-replays");
+  const auto file = [&dir](const std::string& name, const std::string& text) {
+    const std::filesystem::path p = dir.path() / name;
+    write_file(p, text);
+    return p.string();
+  };
+  const Ran ra = program({"--games", "6..7", "--nodes", "20", "--no-recheck"});
+  REQUIRE_EQ(ra.status, 0);
+  {
+    const Ran c = program({"--combine", file("a.txt", ra.out)});
+    CHECK_EQ(c.status, 1);
+    CHECK_EQ(line_of(c.out, "replayed "), std::string("replayed 2 of 2 games from their records, every turn legal and every field a replay shows "
+                                                      "as written"));
+  }
+  // Game 7's line altered, the file's checksum lines recomputed: each refused by name.
+  int refused = 0;
+  int number = 0;
+  const auto refuses = [&](const std::string& out, const std::function<void(sp::GameSummary&)>& edit, const std::string& why) {
+    const Ran r = program({"--combine", file("bad" + std::to_string(++number) + ".txt", edited_run(out, [&edit](std::vector<sp::GameSummary>& g) {
+                                               edit(g.back());
+                                             }))});
+    CHECK_EQ(r.status, 2);
+    CHECK(r.err.find(why) != std::string::npos);
+    CHECK(r.out.empty());
+    if (r.status == 2 && r.err.find(why) != std::string::npos) ++refused;
+  };
+  using G = sp::GameSummary;
+  refuses(ra.out, [](G& g) { g.engine_turns = 999; }, "game 7: its line of data says engine turns 999, and its record replays to ");
+  refuses(ra.out, [](G& g) { g.turns = 777; }, "game 7: its line of data says T at its end 777");
+  refuses(ra.out, [](G& g) { g.boards = 5000; }, "game 7: its line of data says boards 5000");
+  refuses(ra.out, [](G& g) { g.timelines = 900; }, "game 7: its line of data says timelines 900");
+  refuses(ra.out, [](G& g) { g.stack_created[0] += 50; }, "game 7: its line of data says turns creating a timeline by stack");
+  const std::string is7 = ", and its number makes it set-up start and set-up 7";
+  refuses(ra.out, [](G& g) { g.kind = sp::SourceKind::Record; }, "game 7 is given as t0database and set-up 7" + is7);
+  refuses(ra.out, [](G& g) { g.setup = 3; }, "game 7 is given as set-up start and set-up 3" + is7);
+  refuses(ra.out, [](G& g) { g.record = replaced_once(g.record, " submit | end ", " submit submit | end "); }, "is illegal: the turn has no move");
+  refuses(ra.out,
+          [](G& g) {
+            g.end = sp::EndKind::CapTurns;
+            g.record = replaced_once(g.record, "| end mate", "| end cap turns");
+          },
+          "game 7: its end is 'cap turns', and its record ends at T ");
+  // A run at a cap, and its setting's line altered: the caps are the file's own.
+  const Ran capped = program({"--games", "7..7", "--nodes", "20", "--no-recheck", "--cap-turns", "4"});
+  REQUIRE_EQ(capped.status, 0);
+  CHECK_EQ(program({"--combine", file("capped.txt", capped.out)}).status, 1);
+  for (const auto& [cap, why] :
+       std::vector<std::pair<std::string, std::string>>{{"5", "game 7: its end is 'cap turns'"}, {"3", "game 7: it goes on past"}}) {
+    const Ran r = program({"--combine", file("cap" + cap + ".txt", replaced_once(capped.out, "setting cap_turns 4", "setting cap_turns " + cap))});
+    CHECK_EQ(r.status, 2);
+    CHECK(r.err.find(why) != std::string::npos);
+    if (r.status == 2 && r.err.find(why) != std::string::npos) ++refused;
+  }
+  // t0database starts: counted apart without --records, replayed with them (and then held), and
+  // refused when the records given are others than the run's.
+  const std::vector<std::string> records = {"--records", made_records(), "--split", split_file(), "--variants", variants_file()};
+  std::vector<std::string> args = {"--games", "799..801", "--nodes", "20", "--no-recheck", "--cap-turns", "9", "--cap-boards", "60"};
+  args.insert(args.end(), records.begin(), records.end());
+  const Ran rt = program(args);
+  REQUIRE_EQ(rt.status, 0);
+  const std::string t = file("t.txt", rt.out);
+  const Ran without = program({"--combine", t});
+  CHECK_EQ(without.status, 1);
+  CHECK(line_of(without.out, "replayed ").starts_with("replayed 1 of 3 games from their records"));
+  CHECK(line_of(without.out, "replayed ").ends_with("; 2 not replayed: t0database starts, which need --records DIR before --combine"));
+  const auto with_records = [&records](const std::string& f, const std::string& where) {
+    std::vector<std::string> a = records;
+    a[1] = where;
+    a.insert(a.end(), {"--combine", f});
+    return program(a);
+  };
+  const Ran with = with_records(t, made_records());
+  CHECK_EQ(with.status, 1);
+  CHECK(line_of(with.out, "replayed ").starts_with("replayed 3 of 3 games from their records, every turn legal"));
+  {
+    const std::string bad = file("t801.txt", edited_run(rt.out, [](std::vector<sp::GameSummary>& g) { ++g.back().timelines; }));
+    CHECK_EQ(program({"--combine", bad}).status, 1);  // not replayed: the file's own account
+    const Ran r = with_records(bad, made_records());
+    CHECK_EQ(r.status, 2);
+    CHECK(r.err.find("game 801: its line of data says timelines ") != std::string::npos);
+    if (r.status == 2) ++refused;
+    // Ten of the records alone: another load.
+    const OwnDir few("fractal-test-selfplay-few");
+    const std::vector<int> numbers = record_numbers_by_hand();
+    for (std::size_t i = 0; i < 10; ++i) {
+      char name[32];
+      std::snprintf(name, sizeof name, "t0db-%04d.5dpgn", numbers.at(i));
+      std::filesystem::copy_file(std::filesystem::path(made_records()) / name, few.path() / name);
+    }
+    const Ran o = with_records(t, few.path().string());
+    CHECK_EQ(o.status, 2);
+    CHECK(o.err.find("and --records gives '10 record games, FNV-1a 64 ") != std::string::npos);
+    if (o.status == 2) ++refused;
+  }
+  CHECK_EQ(refused, 13);
+  std::printf("  --combine replays its files' records: 2 of 2 as written; %d of 13 altered files refused by the game and what differs (nine "
+              "fields and texts, two caps, a t0database start's, other records); 1 of 3 replayed without --records, 3 of 3 with\n",
+              refused);
+}
+
+TEST(selfplay_older_files_read) {
+  const Watchdog dog("selfplay_older_files_read");
+  // Game 6's line as a build before the new fields wrote it (60 nodes): read, nothing said of what
+  // it does not hold, written back exactly, and its record replays to its fields.
+  const std::string line =
+      "data game=6 kind=0 setup=6 nodes=60 opening=0,0,0 engine_turns=7 turns=0,7 boards=9 timelines=2 end=2 depths=2,2,1,1,1,2,1,1 "
+      "searches=8 roots=0,0 answered=- refused=0,0,0 stack_turns=7,0,0,0,0 stack_created=1,0,0,0,0 cross_check_undecided=0 unchecked=0 ms=42 "
+      "recheck=#0: fault=#0: record=game 6 nodes 60 | source set-up Very Small - Open | opening  | turns (0T1)b1b4 submit (0T1)c4b4 submit "
+      "(0T2)c1a3 submit (0T2)b4b2 submit (0T3)a3b2 submit (0T3)a4b2 submit (0T4)d1(0T2)d2 submit | end mate";
+  const std::optional<sp::GameSummary> old = sp::parse_data(line);
+  REQUIRE(old.has_value());
+  CHECK(!old->forced && !old->finder && !old->root_stop && !old->second_check && !old->memory_stops);
+  CHECK_EQ(sp::data_line(*old), line);
+  CHECK_EQ(sp::hold_replay(*old, sp::replay_record(*old, setups()), 200, 400).value_or(""), std::string());
+  // One of the 23 fields left out is still an error, whatever new ones are there.
+  CHECK(throws_with([&line]() { (void)sp::parse_data(replaced_once(replaced_once(line, " unchecked=0", ""), " record=", " forced=0 record=")); },
+                    "fields missing"));
+  // A file of such lines and without the two settings: combined alone, and with a new one.
+  const OwnDir dir("fractal-test-selfplay-older");
+  const auto file = [&dir](const std::string& name, const std::string& text) {
+    const std::filesystem::path p = dir.path() / name;
+    write_file(p, text);
+    return p.string();
+  };
+  const Ran ra = program({"--games", "6..7", "--nodes", "20", "--no-recheck"});
+  const Ran rb = program({"--games", "22..23", "--nodes", "20", "--no-recheck"});
+  REQUIRE(ra.status == 0 && rb.status == 0);
+  const std::string before = as_written_before(ra.out);
+  CHECK(before.find("forced=") == std::string::npos && before.find("setting search") == std::string::npos);
+  const std::string a = file("a.txt", before);
+  const std::string b = file("b.txt", rb.out);
+  int held = 0;
+  {
+    const Ran c = program({"--combine", a});
+    CHECK_EQ(c.status, 1);
+    CHECK(has_line(c.out, "nm16: 2 of 1000 games: 2 verdicts"));
+    CHECK(has_line(c.out, "replayed 2 of 2 games"));
+    CHECK(table_row(c.out, 5, "all") == (std::vector<std::string>{"0", "-", "-", "-", "-", "-", "-", "-", "-", "-", "-"}));
+    CHECK_EQ(line_of(c.out, "settings not compared"), std::string("settings not compared between every file: second_check (held by 0 of 1), search "
+                                                                  "(held by 0 of 1), as a file written before a setting was does not hold it"));
+    CHECK(!has_line(c.out, "setting search"));
+    if (c.status == 1) ++held;
+  }
+  for (const std::vector<std::string>& order : {std::vector<std::string>{a, b}, std::vector<std::string>{b, a}}) {
+    const Ran c = program({"--combine", order[0], order[1]});
+    CHECK_EQ(c.status, 1);
+    CHECK_EQ(line_of(c.out, "settings not compared"), std::string("settings not compared between every file: second_check (held by 1 of 2), search "
+                                                                  "(held by 1 of 2), as a file written before a setting was does not hold it"));
+    CHECK_EQ(line_of(c.out, "setting search "), line_of(rb.out, "setting search "));  // the one that holds it
+    CHECK(has_line(c.out, "second check: 2 verdicts agreed by the naive detector, 0 left undecided (the lines of 2 of 4 games say)"));
+    if (c.status == 1) ++held;
+  }
+  // Two files that hold them: the settings compared, and no line about it.
+  {
+    const Ran c = program({"--combine", file("c.txt", ra.out), b});
+    CHECK_EQ(c.status, 1);
+    CHECK(!has_line(c.out, "settings not compared"));
+    if (c.status == 1) ++held;
+  }
+  // A new file between two old ones does not hide that it differs from another new one.
+  {
+    const Ran other = program({"--games", "39..39", "--nodes", "20", "--no-recheck", "--turn-finder", "before"});
+    REQUIRE_EQ(other.status, 0);
+    const std::string d = file("d.txt", other.out);
+    const Ran c = program({"--combine", b, a, d});
+    CHECK_EQ(c.status, 2);
+    CHECK(c.err.find("the runs' settings differ: search is '") != std::string::npos);
+    CHECK(c.err.find("' in " + b + " and '") != std::string::npos);
+    if (c.status == 2) ++held;
+  }
+  CHECK_EQ(held, 5);
+  std::printf("  a line of 23 fields read, written back exactly and replayed; a file without the new settings combined alone, before and after "
+              "a new one, and two new ones held to each other past it (%d of 5)\n",
+              held);
+}
+
+TEST(selfplay_search_settings) {
+  const Watchdog dog("selfplay_search_settings");
+  using Use = fractal::TurnFinderUse;
+  // The settings reach the engine; the defaults are the engine's own.
+  {
+    fractal::Engine e;
+    REQUIRE(!e.set_option("Hash", "64"));
+    sp::Settings st = small_settings();
+    st.retries = e.root_detector_retries();
+    const sp::Player plain(st, setups());
+    CHECK_EQ(sp::search_options_text(plain.engine().search_options()), sp::search_options_text(e.search_options()));
+    st.turn_finder = Use::AfterDetector;
+    st.quiescence_generator_nodes = 4321;
+    const sp::Player set(st, setups());
+    CHECK(set.engine().search_options().turn_finder == Use::AfterDetector);
+    CHECK_EQ(set.engine().search_options().quiescence_generator_nodes, std::uint64_t{4321});
+  }
+  // Game 7 undecided at its first root: played on once the finder may be asked.
+  int rescued = 0;
+  for (const Use use : {Use::Off, Use::AfterDetector, Use::BeforeDetector}) {
+    sp::Settings st = no_retries();
+    st.cap_turns = 2;
+    st.turn_finder = use;
+    const sp::GameSummary g = played(7, st, one_node_searches());
+    CHECK(g.end == (use == Use::Off ? sp::EndKind::Undecided : sp::EndKind::CapTurns));
+    CHECK(g.fault.empty());
+    if (g.end == sp::EndKind::CapTurns) ++rescued;
+  }
+  CHECK_EQ(rescued, 2);
+  // The flags: the setting's line and the header's; the defaults given leave every line as it was.
+  const std::vector<std::string> small = {"--games", "7..7", "--nodes", "20", "--no-recheck"};
+  const auto with = [&small](std::vector<std::string> more) {
+    more.insert(more.begin(), small.begin(), small.end());
+    sp::Seams still;
+    still.clock_ms = []() { return std::int64_t{0}; };
+    return program(more, still);
+  };
+  const Ran plain = with({});
+  REQUIRE_EQ(plain.status, 0);
+  CHECK_EQ(with({"--turn-finder", "after", "--quiescence-generator-nodes", "0", "--second-check-nodes", "1000000"}).out, plain.out);
+  CHECK(line_of(plain.out, "setting search ").find(" turn_finder=after turn_finder_nodes=10000 turn_finder_conflicts=2000 quiescence_generator_nodes=0 ") != std::string::npos);
+  CHECK_EQ(line_of(plain.out, "setting second_check "), std::string("setting second_check 1000000 nodes and 5000 positions"));
+  const Ran set = with({"--turn-finder", "before", "--quiescence-generator-nodes", "77", "--second-check-nodes", "0"});
+  CHECK_EQ(set.status, 0);
+  CHECK(line_of(set.out, "setting search ").find(" turn_finder=before turn_finder_nodes=10000 turn_finder_conflicts=2000 quiescence_generator_nodes=77 ") != std::string::npos);
+  CHECK(has_line(set.out, "search options   turn finder before, quiescence generator nodes 77"));
+  CHECK_EQ(line_of(set.out, "setting second_check "), std::string("setting second_check off"));
+  CHECK(has_line(set.out, "second check     none"));
+  const Ran bad = with({"--turn-finder", "both"});
+  CHECK_EQ(bad.status, 2);
+  CHECK(bad.err.find("--turn-finder wants off, after or before, not 'both'") != std::string::npos);
+  // The setting's text: `name=value` words, each name once; each option changed moves its own word
+  // and no other; what shapes no play moves nothing.
+  using O = fractal::SearchOptions;
+  const auto words = [](const O& o) {
+    std::vector<std::string> out;
+    std::istringstream in(sp::search_options_text(o));
+    for (std::string w; in >> w;) out.push_back(w);
+    return out;
+  };
+  const std::vector<std::string> base = words(O{});
+  std::set<std::string> names;
+  for (const std::string& w : base) {
+    CHECK(w.find('=') != std::string::npos);
+    names.insert(w.substr(0, w.find('=')));
+  }
+  CHECK_EQ(names.size(), base.size());
+  const std::vector<std::pair<std::string, std::function<void(O&)>>> options = {
+      {"generator_nodes", [](O& o) { ++o.generator_nodes; }},
+      {"generator_stored", [](O& o) { ++o.generator_stored; }},
+      {"detector_nodes", [](O& o) { ++o.detector_nodes; }},
+      {"detector_stored", [](O& o) { ++o.detector_stored; }},
+      {"root_detector_retries", [](O& o) { --o.root_detector_retries; }},
+      {"turn_finder", [](O& o) { o.turn_finder = Use::BeforeDetector; }},
+      {"turn_finder_nodes", [](O& o) { ++o.turn_finder_nodes; }},
+      {"turn_finder_conflicts", [](O& o) { ++o.turn_finder_conflicts; }},
+      {"quiescence_generator_nodes", [](O& o) { ++o.quiescence_generator_nodes; }},
+      {"candidate_limit", [](O& o) { o.candidate_limit = false; }},
+      {"relation_scope", [](O& o) { o.evaluator.scope = fractal::RelationScope::AttacksAlone; }},
+      {"table_entries", [](O& o) { ++o.table_entries; }},
+      {"hint_replay", [](O& o) { o.hint_replay = false; }},
+      {"aspiration_delta", [](O& o) { ++o.aspiration_delta; }},
+      {"aspiration_depth", [](O& o) { ++o.aspiration_depth; }},
+      {"aspiration_widenings", [](O& o) { ++o.aspiration_widenings; }},
+      {"deepen", [](O& o) { o.deepen = false; }},
+      {"pvs", [](O& o) { o.pvs = false; }},
+      {"quiescence_turns", [](O& o) { ++o.quiescence_turns; }},
+      {"quiescence_captures", [](O& o) { ++o.quiescence_captures; }},
+      {"quiescence_evasions", [](O& o) { ++o.quiescence_evasions; }},
+      {"exchange_test", [](O& o) { o.exchange_test = false; }},
+      {"branches_last_root", [](O& o) { o.branches_last_root = false; }},
+      {"branches_last_below", [](O& o) { o.branches_last_below = false; }},
+      {"neutral_landing", [](O& o) { o.neutral_landing = false; }},
+      {"neutral_optional", [](O& o) { o.neutral_optional = false; }},
+      {"root_mate_check", [](O& o) { o.root_mate_check = false; }},
+      {"root_mate_nodes", [](O& o) { ++o.root_mate_nodes; }},
+      {"root_mate_stored", [](O& o) { ++o.root_mate_stored; }},
+      {"root_mate_total", [](O& o) { ++o.root_mate_total; }},
+      {"history", [](O& o) { o.history = false; }},
+      {"killers", [](O& o) { o.killers = false; }},
+      {"reverse_futility", [](O& o) { o.reverse_futility = false; }},
+      {"null_move", [](O& o) { o.null_move = false; }},
+      {"iir", [](O& o) { o.iir = false; }},
+      {"late_move_caps", [](O& o) { o.late_move_caps = false; }},
+      {"lmr", [](O& o) { o.lmr = false; }},
+      {"rank_pruning", [](O& o) { o.rank_pruning = false; }},
+      {"history_max", [](O& o) { ++o.history_max; }},
+      {"killer_moves", [](O& o) { ++o.killer_moves; }},
+      {"rfp_depth", [](O& o) { ++o.rfp_depth; }},
+      {"rfp_margin", [](O& o) { ++o.rfp_margin; }},
+      {"null_min_depth", [](O& o) { ++o.null_min_depth; }},
+      {"null_base", [](O& o) { ++o.null_base; }},
+      {"null_divisor", [](O& o) { ++o.null_divisor; }},
+      {"null_min_pieces", [](O& o) { ++o.null_min_pieces; }},
+      {"iir_min_depth", [](O& o) { ++o.iir_min_depth; }},
+      {"late_move_cap", [](O& o) { ++o.late_move_cap[3]; }},
+      {"late_move_cap_pv_factor", [](O& o) { ++o.late_move_cap_pv_factor; }},
+      {"rank_after", [](O& o) { ++o.rank_after; }},
+      {"rank_base", [](O& o) { ++o.rank_base; }},
+      {"rank_min_moves", [](O& o) { ++o.rank_min_moves; }},
+      {"lmr_min_depth", [](O& o) { ++o.lmr_min_depth; }},
+      {"lmr_after", [](O& o) { ++o.lmr_after; }},
+      {"lmr_deep_depth", [](O& o) { ++o.lmr_deep_depth; }},
+      {"lmr_deep_after", [](O& o) { ++o.lmr_deep_after; }},
+      {"lmr_r", [](O& o) { ++o.lmr_r; }},
+      {"lmr_deep_r", [](O& o) { ++o.lmr_deep_r; }},
+      {"lmr_pv_less", [](O& o) { ++o.lmr_pv_less; }},
+  };
+  std::size_t moved = 0;
+  for (const auto& [name, change] : options) {
+    O o;
+    change(o);
+    const std::vector<std::string> now = words(o);
+    REQUIRE_EQ(now.size(), base.size());
+    std::vector<std::string> differ;
+    for (std::size_t i = 0; i < base.size(); ++i) {
+      if (now[i] != base[i]) differ.push_back(now[i].substr(0, now[i].find('=')));
+    }
+    CHECK(differ == std::vector<std::string>{name});
+    if (differ == std::vector<std::string>{name}) ++moved;
+  }
+  CHECK_EQ(moved, options.size());
+  CHECK_EQ(options.size(), base.size());
+  {
+    O o;
+    o.eval_cache = 1;
+    o.node_limit = 5;
+    o.new_generation = false;
+    o.evaluator.counting = !o.evaluator.counting;
+    CHECK(words(o) == base);
+  }
+  std::printf("  the finder and the quiescence budget reach the engine; game 7, undecided at its start, played on with the finder after and "
+              "before the detector (%d of 2); the flags and their settings; %zu of %zu options of the search each move their own word\n",
+              rescued, moved, options.size());
+}
+
+// ==== The cases added when the tool was made to run the 1,000 games by itself ==================
+
+namespace {
+
+// The tool's clock standing still, so that every run prints the same bytes.
+sp::Seams still() {
+  sp::Seams seams;
+  seams.clock_ms = []() { return std::int64_t{0}; };
+  return seams;
+}
+
+std::vector<std::string> lines_in(const std::string& text) {
+  std::vector<std::string> lines;
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);) lines.push_back(line);
+  return lines;
+}
+
+std::string read_file(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  std::ostringstream s;
+  s << f.rdbuf();
+  return s.str();
+}
+
+std::vector<std::string> plus(std::vector<std::string> a, const std::vector<std::string>& b) {
+  a.insert(a.end(), b.begin(), b.end());
+  return a;
+}
+
+// Ten of made_records() alone, which load in a moment, as the program's arguments; copied into `dir`.
+std::vector<std::string> few_records(const std::filesystem::path& dir) {
+  const std::vector<int> numbers = record_numbers_by_hand();
+  for (std::size_t i = 0; i < 10; ++i) {
+    char name[32];
+    std::snprintf(name, sizeof name, "t0db-%04d.5dpgn", numbers.at(i));
+    std::filesystem::copy_file(std::filesystem::path(made_records()) / name, dir / name);
+  }
+  return {"--records", dir.string(), "--split", split_file(), "--variants", variants_file()};
+}
+
+// What several threads may only do one at a time: how often one was let in while another was inside.
+class Alone {
+ public:
+  std::atomic<int> overlaps{0};
+  std::atomic<int> entered{0};
+  void visit() {
+    if (inside_.fetch_add(1) != 0) overlaps.fetch_add(1);
+    entered.fetch_add(1);
+    std::this_thread::yield();
+    inside_.fetch_sub(1);
+  }
+
+ private:
+  std::atomic<int> inside_{0};
+};
+
+// A stream's buffer whose every use is a visit.
+class VisitedBuffer final : public std::stringbuf {
+ public:
+  explicit VisitedBuffer(Alone& alone) : alone_(alone) {}
+
+ protected:
+  int_type overflow(int_type c) override {
+    alone_.visit();
+    return std::stringbuf::overflow(c);
+  }
+  std::streamsize xsputn(const char* s, std::streamsize n) override {
+    alone_.visit();
+    return std::stringbuf::xsputn(s, n);
+  }
+  int sync() override {
+    alone_.visit();
+    return 0;
+  }
+
+ private:
+  Alone& alone_;
+};
+
+}  // namespace
+
+TEST(selfplay_lists_of_games) {
+  const Watchdog dog("selfplay_lists_of_games");
+  // A list's games, its words and its range line: written back by its stretches of consecutive games.
+  struct Given {
+    std::string text;
+    std::vector<std::uint64_t> games;
+    std::string words;
+    std::string line;
+  };
+  int read = 0;
+  for (const Given& g : std::vector<Given>{{"6..7,22..23,40", {6, 7, 22, 23, 40}, "6..7,22..23,40", "range list 6..7,22..23,40"},
+                                           {"40", {40}, "40..40", "range 40 40 all"},
+                                           {"3..5", {3, 4, 5}, "3..5", "range 3 5 all"},
+                                           {"3,4..5", {3, 4, 5}, "3..5", "range 3 5 all"},
+                                           {"0,1,3..3,5,6", {0, 1, 3, 5, 6}, "0..1,3,5..6", "range list 0..1,3,5..6"},
+                                           {"998,999", {998, 999}, "998..999", "range 998 999 all"}}) {
+    const sp::GameRange r = sp::game_list(g.text);
+    CHECK(r.games == g.games);
+    CHECK_EQ(r.words, g.words);
+    CHECK_EQ(r.line, g.line);
+    if (r.games == g.games && r.words == g.words && r.line == g.line) ++read;
+  }
+  CHECK_EQ(read, 6);
+  int refused = 0;
+  // Arrays of literals, here and below: a vector of pairs of strings built in the loop's head is refused by
+  // g++ 16.2 on Windows (a false free-nonheap-object under -Werror).
+  struct Refused {
+    const char* text;
+    const char* why;
+  };
+  const Refused lists[] = {
+      {"", "a whole number from 0 to 999, not ''"},
+      {"6,", "not ''"},
+      {",6", "not ''"},
+      {"6,,7", "not ''"},
+      {"6..", "not ''"},
+      {"6...8", "not '.8'"},
+      {"6 ,7", "not '6 '"},
+      {"999..1000", "not '1000'"},
+      {"1000", "not '1000'"},
+      {"5..3", "A must not be above B in A..B, as in '5..3'"},
+      {"7,6", "'6' after game 7: the games must be in ascending order, "
+               "each once"},
+      {"6..8,8", "'8' after game 8"},
+      {"6..8,7..9", "'7..9' after game 8"},
+      {"6,6", "'6' after game 6"}};
+  for (const auto& [text, why] : lists) {
+    const std::string list = text;
+    const bool so = throws_with([&list]() { (void)sp::game_list(list); }, why);
+    CHECK(so);
+    CHECK_EQ(program({"--games", text}).status, 2);
+    if (so) ++refused;
+  }
+  CHECK_EQ(refused, 14);
+  // A run of a list: its games alone, its range line, and its output combined, with the games it
+  // leaves out from another run.
+  const std::vector<std::string> small = {"--nodes", "20", "--no-recheck"};
+  const Ran list = program(plus({"--games", "6,22..23"}, small), still());
+  CHECK_EQ(list.status, 0);
+  CHECK(games_of(list.out) == (std::vector<std::uint64_t>{6, 22, 23}));
+  CHECK(has_line(list.out, "range list 6,22..23"));
+  CHECK(has_line(list.out, "games            6,22..23 (3 games)"));
+  CHECK(has_line(list.out, "complete 3 games"));
+  const OwnDir dir("fractal-test-selfplay-lists");
+  const auto file = [&dir](const std::string& name, const std::string& text) {
+    write_file(dir.path() / name, text);
+    return (dir.path() / name).string();
+  };
+  const std::string a = file("list.txt", list.out);
+  int combined = 0;
+  {
+    const Ran seven = program(plus({"--games", "7"}, small), still());
+    CHECK(has_line(seven.out, "range 7 7 all"));
+    const Ran c = program({"--combine", file("seven.txt", seven.out), a});
+    CHECK_EQ(c.status, 1);
+    CHECK(has_line(c.out, "file " + a + ": 3 games, 6,22..23"));
+    CHECK(has_line(c.out, "nm16: 4 of 1000 games: 4 verdicts"));
+    if (has_line(c.out, "nm16: 4 of 1000 games: 4 verdicts")) ++combined;
+  }
+  // Its range line altered: another list, one that cannot be read, one a run does not write.
+  const Refused lines[] = {
+      {"range list 6,22..24", "its range names 4 games, its closing line 3"},
+      {"range list 6,22,24", "game 23 where its range has game 24"},
+      {"range list 6,22..", "a range line that cannot be read: 'range list 6,22..'"},
+      {"range list 6,22,23", "a range line not written as a run writes it: 'range list 6,22,23', for 'range list 6,22..23'"},
+      {"range list 6..23", "a range line not written as a run writes it: 'range list 6..23', for 'range 6 23 all'"},
+      {"range list 6,22..23\nrange list 6,22..23", "two range lines"},
+      {"range list 6,22..23\nrange 6 23 all", "two range lines"},
+      {"range 6 23 all\nrange list 6,22..23", "two range lines"},
+  };
+  for (const auto& [line, why] : lines) {
+    const Ran c = program({"--combine", file("altered.txt", replaced_once(list.out, "range list 6,22..23", line))});
+    CHECK_EQ(c.status, 2);
+    CHECK(c.err.find(why) != std::string::npos);
+    if (c.status == 2 && c.err.find(why) != std::string::npos) ++combined;
+  }
+  CHECK_EQ(combined, 9);
+  // A flag given twice is refused, every one that --help names; the files after --combine and
+  // --recheck hold no flag.
+  const std::vector<std::vector<std::string>> flags = {{"--games", "6"},
+                                                       {"--slice"},
+                                                       {"--jobs", "1"},
+                                                       {"--journal", (dir.path() / "never").string()},
+                                                       {"--progress"},
+                                                       {"--records", "x"},
+                                                       {"--split", "x"},
+                                                       {"--variants", "x"},
+                                                       {"--seed", "1"},
+                                                       {"--nodes", "20"},
+                                                       {"--cap-turns", "9"},
+                                                       {"--cap-boards", "9"},
+                                                       {"--retries", "0"},
+                                                       {"--hash", "64"},
+                                                       {"--evalfile", "x"},
+                                                       {"--cross-check-nodes", "9"},
+                                                       {"--recheck-nodes", "9"},
+                                                       {"--no-recheck"},
+                                                       {"--second-check-nodes", "9"},
+                                                       {"--turn-finder", "off"},
+                                                       {"--quiescence-generator-nodes", "9"},
+                                                       {"--commit", "x"},
+                                                       {"--machine", "x"}};
+  std::set<std::string> named;
+  for (const std::string& line : lines_in(program({"--help"}).out)) {
+    if (line.starts_with("  --")) named.insert(line.substr(2, line.find(' ', 2) - 2));
+  }
+  for (const std::vector<std::string>& flag : flags) {
+    const Ran twice = program(plus(plus(flag, {"--machine", "x"}), flag));
+    const std::string why = "fractal-selfplay: " + flag[0] + " is given twice\n";
+    CHECK_EQ(twice.status, 2);
+    CHECK_EQ(twice.err, why);
+    CHECK(twice.out.empty());
+    if (twice.err == why) named.erase(flag[0]);
+  }
+  CHECK(!std::filesystem::exists(dir.path() / "never"));
+  CHECK(named == (std::set<std::string>{"--combine", "--recheck"}));
+  for (const std::string mode : {"--combine", "--recheck"}) {
+    const Ran r = program({mode, a, "--games", "6"});
+    CHECK_EQ(r.err, "fractal-selfplay: " + mode + ": every argument after it is a file; put --games before it\n");
+    if (r.status == 2) named.erase(mode);
+  }
+  // A flag that would do nothing there is refused with --combine and --recheck.
+  for (const std::string flag : {"--jobs", "--journal", "--progress"}) {
+    const std::vector<std::string> with = flag == "--progress" ? std::vector<std::string>{flag} : std::vector<std::string>{flag, "1"};
+    const Ran r = program(plus(with, {"--combine", a}));
+    CHECK_EQ(r.err, "fractal-selfplay: " + flag + " does not go with --combine, which plays nothing\n");
+  }
+  for (const std::string flag : {"--nodes", "--seed", "--journal", "--cap-boards"}) {
+    const Ran r = program({flag, "64", "--recheck", a});
+    CHECK_EQ(r.err, "fractal-selfplay: " + flag + " does not go with --recheck, whose files say what was played\n");
+  }
+  CHECK(named.empty());
+  // A text of two lines, which would be read back as other lines, is no commit and no machine.
+  for (const std::string flag : {"--commit", "--machine"}) {
+    for (const std::string text : {"58fb3b7\nsetting nodes 5", "58fb3b7\r"}) {
+      const Ran r = program({"--games", "6", flag, text});
+      CHECK_EQ(r.status, 2);
+      CHECK_EQ(r.err, "fractal-selfplay: " + flag + " wants one line of text\n");
+    }
+  }
+  std::printf("  %d lists read and written back, %d refused; a run of 6,22..23 combined with one of 7, and its range line altered 8 ways (%d "
+              "of 9); each of %zu flags given twice refused\n",
+              read, refused, combined, flags.size());
+}
+
+TEST(selfplay_jobs) {
+  const Watchdog dog("selfplay_jobs");
+  // Games of three set-ups and a t0database start, on one thread and on three: the same bytes; every
+  // use of the seams, the streams and the journal alone; three threads at play.
+  const OwnDir records("fractal-test-selfplay-jobs-records");
+  const std::vector<std::string> args =
+      plus({"--games", "6..7,22..23,39,800", "--nodes", "20", "--no-recheck", "--cap-turns", "24"}, few_records(records.path()));
+  const Ran one = program(args, still());
+  REQUIRE_EQ(one.status, 0);
+  CHECK(one.err.empty());
+  CHECK(games_of(one.out) == (std::vector<std::uint64_t>{6, 7, 22, 23, 39, 800}));
+  CHECK_EQ(program(plus(args, {"--jobs", "1"}), still()).out, one.out);
+  const OwnDir dir("fractal-test-selfplay-jobs");
+  int same = 0;
+  std::size_t threads = 0;
+  int entered = 0;
+  // Three threads take the first three games unless one of them is held up while the others play
+  // everything, so it is tried again until they do.
+  for (int i = 0; i < 50 && (i < 2 || threads < 3); ++i) {
+    Alone alone;
+    std::set<std::thread::id> ids;  // guarded by the run's lock
+    sp::Seams seams;
+    const auto visit = [&alone]() { alone.visit(); };
+    seams.clock_ms = [visit]() {
+      visit();
+      return std::int64_t{0};
+    };
+    seams.engine.on_thread = [visit](int) { visit(); };
+    seams.engine.on_thread_end = [visit](int) { visit(); };
+    seams.engine.search_options = [visit](fractal::SearchOptions&) { visit(); };
+    seams.engine_turn = [visit](std::uint64_t, std::vector<t5d::Move>&) { visit(); };
+    seams.submission = [visit](std::uint64_t, bool&) { visit(); };
+    seams.cross_check = [visit](std::uint64_t, t5d::MateResult&) { visit(); };
+    seams.second_check = [visit](std::uint64_t, t5d::MateResult&) { visit(); };
+    seams.journal = [visit](std::uint64_t, std::ostream&) { visit(); };
+    seams.end_record = [visit, &ids](std::uint64_t, fractal::EndRecord&) {
+      visit();
+      ids.insert(std::this_thread::get_id());
+    };
+    VisitedBuffer to_out(alone);
+    VisitedBuffer to_err(alone);
+    std::ostream out(&to_out);
+    std::ostream err(&to_err);
+    const std::string journal = (dir.path() / ("j" + std::to_string(i))).string();
+    const int status = sp::run_program(plus(args, {"--jobs", "3", "--progress", "--journal", journal}), out, err, seams);
+    CHECK_EQ(status, 0);
+    CHECK_EQ(to_out.str(), one.out);
+    CHECK_EQ(alone.overlaps.load(), 0);
+    CHECK(ids.size() <= 3);
+    if (status == 0 && to_out.str() == one.out && alone.overlaps.load() == 0) ++same;
+    threads = std::max(threads, ids.size());
+    entered = alone.entered.load();
+  }
+  CHECK(same >= 2);
+  CHECK_EQ(threads, std::size_t{3});
+  // More threads than games.
+  CHECK_EQ(program(plus({"--games", "22", "--nodes", "20", "--no-recheck"}, {"--jobs", "8"}), still()).out,
+           program({"--games", "22", "--nodes", "20", "--no-recheck"}, still()).out);
+  for (const std::string bad : {"0", "257", "x"}) {
+    const Ran r = program({"--jobs", bad});
+    CHECK_EQ(r.err, "fractal-selfplay: --jobs wants a whole number from 1 to 256, not '" + bad + "'\n");
+  }
+  // The order the games are given out in, by the lines of progress: of four games on two threads the
+  // third and the fourth start after one and after two have ended. Without a journal in game order; with
+  // one, the set-ups of more pieces first (Small, Very Small twice, Very Small - Open).
+  const auto ends_before = [](const std::string& err, const std::string& start) {
+    int ends = 0;
+    for (const std::string& line : lines_in(err)) {
+      if (line.starts_with("progress: " + start)) return ends;
+      if (line.find(" ends: ") != std::string::npos) ++ends;
+    }
+    return -1;
+  };
+  const std::vector<std::string> four = {"--games",      "6..8,23", "--nodes", "20", "--no-recheck",
+                                         "--cap-boards", "20",      "--jobs",  "2",  "--progress"};
+  const Ran in_order = program(four, still());
+  REQUIRE_EQ(in_order.status, 0);
+  CHECK(ends_before(in_order.err, "game 8 starts") >= 1);
+  CHECK(ends_before(in_order.err, "game 23 starts") >= 2);
+  const Ran large_first = program(plus(four, {"--journal", (dir.path() / "order").string()}), still());
+  REQUIRE_EQ(large_first.status, 0);
+  CHECK_EQ(large_first.out, in_order.out);
+  CHECK(ends_before(large_first.err, "game 23 starts") >= 1);
+  CHECK(ends_before(large_first.err, "game 6 starts") >= 2);
+  std::printf("  games 6, 7, 22, 23, 39 and 800 on three threads, %d runs: the bytes of the run on one; %d uses of the seams and streams in the "
+              "last, never two at once; %zu threads played; the third and fourth of four games given out as defined\n",
+              same, entered, threads);
+}
+
+TEST(selfplay_jobs_and_what_throws) {
+  const Watchdog dog("selfplay_jobs_and_what_throws");
+  const std::vector<std::string> args = {"--games",      "6..7,22..23,38..39,54..55", "--nodes", "20", "--no-recheck",
+                                         "--cap-boards", "20",                        "--jobs",  "2"};
+  const Ran whole = program(args, still());
+  REQUIRE_EQ(whole.status, 0);
+  // Game 22's check throws: exit 2 with it named, games 6 and 7 (given out before it) played to their
+  // ends and written, no closing line.
+  int stopped = 0;
+  bool few = false;
+  for (int i = 0; i < 50 && (i < 2 || !few); ++i) {
+    std::set<std::uint64_t> searched;
+    sp::Seams seams = still();
+    seams.end_record = [&searched](std::uint64_t game, fractal::EndRecord&) {
+      searched.insert(game);
+      if (game == 22) throw std::runtime_error("made to fail");
+    };
+    const Ran r = program(args, seams);
+    CHECK_EQ(r.status, 2);
+    CHECK_EQ(r.err, std::string("fractal-selfplay: selfplay: game 22: made to fail\n"));
+    CHECK(games_of(r.out) == (std::vector<std::uint64_t>{6, 7}));
+    CHECK(whole.out.starts_with(r.out));
+    CHECK(!has_line(r.out, "complete "));
+    if (r.status == 2 && games_of(r.out).size() == 2) ++stopped;
+    // The other thread stops at its next game (a thread held up between the throw and its being noted
+    // may let one more go out, so once is enough).
+    few = searched.size() <= 4;
+  }
+  CHECK(stopped >= 2);
+  CHECK(few);
+  // With a journal: every game begun but game 22 is played to its end and kept there.
+  const OwnDir dir("fractal-test-selfplay-throws");
+  {
+    std::set<std::uint64_t> searched;
+    sp::Seams seams = still();
+    seams.end_record = [&searched](std::uint64_t game, fractal::EndRecord&) {
+      if (game == 22) throw std::runtime_error("made to fail");
+      searched.insert(game);
+    };
+    const std::string journal = (dir.path() / "kept").string();
+    CHECK_EQ(program(plus(args, {"--journal", journal}), seams).status, 2);
+    const std::vector<std::uint64_t> kept = games_of(read_file(journal));
+    CHECK(!kept.empty() && std::set<std::uint64_t>(kept.begin(), kept.end()) == searched && kept.size() == searched.size());
+  }
+  // Two that throw, both named, in the order they did; the same reason twice said once.
+  int both = 0;
+  for (int i = 0; i < 50 && both == 0; ++i) {
+    sp::Seams seams = still();
+    seams.end_record = [](std::uint64_t game, fractal::EndRecord&) {
+      if (game < 8) throw std::runtime_error("made to fail");
+    };
+    const Ran r = program(args, seams);
+    CHECK_EQ(r.status, 2);
+    CHECK(games_of(r.out).empty());
+    const std::string six = "selfplay: game 6: made to fail";
+    const std::string seven = "selfplay: game 7: made to fail";
+    if (r.err == "fractal-selfplay: " + six + "; and " + seven + "\n" || r.err == "fractal-selfplay: " + seven + "; and " + six + "\n") {
+      ++both;
+    } else {
+      CHECK(r.err == "fractal-selfplay: " + six + "\n" || r.err == "fractal-selfplay: " + seven + "\n");
+    }
+  }
+  CHECK_EQ(both, 1);
+  // What is no std::exception, and an output that fails, on two threads as on one.
+  {
+    sp::Seams seams = still();
+    seams.end_record = [](std::uint64_t, fractal::EndRecord&) { throw 7; };
+    const std::string no_exception = "something that is no exception of the standard library was thrown\n";
+    CHECK_EQ(program({"--games", "22", "--nodes", "20", "--no-recheck"}, seams).err, "fractal-selfplay: selfplay: game 22: " + no_exception);
+    sp::Seams outside = still();  // of the game, where the thread alone can catch it
+    outside.journal = [](std::uint64_t, std::ostream&) { throw 7; };
+    const Ran r = program(plus(args, {"--journal", (dir.path() / "outside").string()}), outside);
+    CHECK_EQ(r.status, 2);
+    CHECK(r.err.ends_with("\nfractal-selfplay: " + no_exception));
+    WatchedBuffer b;
+    b.room = whole.out.find("\ngame   7") + 20;
+    std::ostream out(&b);
+    std::ostringstream err;
+    CHECK_EQ(sp::run_program(args, out, err, still()), 2);
+    CHECK_EQ(err.str(), std::string("fractal-selfplay: cannot write the output\n"));
+  }
+  std::printf("  game 22 of eight throws on two threads: %d runs exit 2, name it, and write games 6 and 7 alone; two games that throw are both "
+              "named; an output that fails is said once\n",
+              stopped);
+}
+
+TEST(selfplay_journal) {
+  const Watchdog dog("selfplay_journal");
+  const OwnDir dir("fractal-test-selfplay-journal");
+  const std::string path = (dir.path() / "run.journal").string();
+  const std::vector<std::string> args = {"--games", "6,22..23", "--nodes", "20", "--no-recheck"};
+  const std::vector<std::string> with = plus(args, {"--journal", path});
+  const Ran plain = program(args, still());
+  REQUIRE_EQ(plain.status, 0);
+  // A run that is not stopped: the journal is its settings, then its lines of data; each on the disk
+  // before the next game's first search and before the output has it.
+  std::string journal;
+  int on_disk = 0;
+  {
+    WatchedBuffer output;
+    std::set<std::uint64_t> searched;
+    sp::Seams seams = still();
+    std::string want;
+    for (const std::string& line : setting_lines_of(plain.out)) want += line + "\n";
+    seams.end_record = [&](std::uint64_t game, fractal::EndRecord&) {
+      if (!searched.insert(game).second) return;
+      if (game != 6) want += line_of(plain.out, "data game=" + std::to_string(game == 22 ? 6 : 22) + " ") + "\n";
+      if (read_file(path) == want) ++on_disk;
+    };
+    int first = 0;
+    seams.journal = [&](std::uint64_t game, std::ostream&) {
+      if (output.written.find("data game=" + std::to_string(game) + " ") == std::string::npos) ++first;
+    };
+    std::ostream out(&output);
+    std::ostringstream err;
+    CHECK_EQ(sp::run_program(with, out, err, seams), 0);
+    CHECK_EQ(output.written, plain.out);
+    CHECK_EQ(err.str(), "fractal-selfplay: the journal " + path + " holds 0 of the run's 3 games\n");
+    CHECK_EQ(first, 3);
+    CHECK_EQ(on_disk, 3);
+    journal = read_file(path);
+    CHECK_EQ(journal, want + line_of(plain.out, "data game=23 ") + "\n");
+  }
+  // Cut at every kind of place, and gone on with: the same bytes, only the games it lacks played, and
+  // the journal at the end what it was.
+  const std::size_t games_at = journal.find("data game=6 ");
+  const std::size_t second = journal.find("data game=22 ");
+  const std::size_t third = journal.find("data game=23 ");
+  const std::size_t settings = sp::setting_keys().size();
+  REQUIRE(games_at != std::string::npos && second != std::string::npos && third != std::string::npos && settings > 0);
+  struct Cut {
+    std::size_t at;
+    int held;  // the games left in it
+    bool torn;  // a line of data cut
+  };
+  const std::vector<Cut> cuts = {{0, 0, false},                                    // before the first line
+                                 {journal.find("setting nodes ") + 14, 0, false},  // in a setting
+                                 {journal.find("setting nodes "), 0, false},       // after one
+                                 {games_at - 1, 0, false},                         // the last setting whole but for its newline
+                                 {games_at, 0, false},                             // before the first game
+                                 {games_at + 3, 0, true},                          // in its line
+                                 {second - 1, 0, true},                            // its line whole but for the newline
+                                 {second, 1, false},                               // after it
+                                 {third - 30, 1, true},                            // in the second game's
+                                 {journal.size() - 1, 2, true},
+                                 {journal.size(), 3, false}};
+  std::size_t resumed = 0;
+  const auto resumes = [&](const std::string& text, int held, std::size_t torn, const std::vector<std::string>& more) {
+    write_file(path, text);
+    std::set<std::uint64_t> searched;
+    sp::Seams seams = still();
+    seams.end_record = [&searched](std::uint64_t game, fractal::EndRecord&) { searched.insert(game); };
+    const Ran r = program(plus(with, more), seams);
+    CHECK_EQ(r.status, 0);
+    CHECK_EQ(r.out, plain.out);
+    CHECK_EQ(searched.size() + static_cast<std::size_t>(held), std::size_t{3});
+    std::string said = "fractal-selfplay: the journal " + path + " holds " + std::to_string(held) + " of the run's 3 games";
+    if (torn > 0) said += "; its last line, cut after " + std::to_string(torn) + " bytes, is dropped";
+    CHECK_EQ(r.err, said + "\n");
+    return r.status == 0 && r.out == plain.out && r.err == said + "\n" && searched.size() + static_cast<std::size_t>(held) == 3;
+  };
+  for (const Cut& c : cuts) {
+    const std::string text = journal.substr(0, c.at);
+    const std::size_t torn = c.torn ? c.at - (text.rfind('\n') + 1) : 0;
+    const bool so = resumes(text, c.held, torn, {});
+    CHECK_EQ(read_file(path), journal);
+    if (so && read_file(path) == journal) ++resumed;
+  }
+  CHECK_EQ(resumed, cuts.size());
+  // On three threads, the games of the journal in any order: the last game alone in it.
+  CHECK(resumes(journal.substr(0, games_at) + journal.substr(third), 1, 0, {"--jobs", "3"}));
+  {
+    std::vector<std::string> was = lines_in(journal);
+    std::vector<std::string> now = lines_in(read_file(path));
+    std::sort(was.begin(), was.end());
+    std::sort(now.begin(), now.end());
+    CHECK(was == now);
+  }
+  // Stopped by an error in game 22: games 6 and 23's lines are kept, whichever was first, and the run
+  // goes on from there.
+  std::filesystem::remove(path);
+  {
+    sp::Seams seams = still();
+    seams.end_record = [](std::uint64_t game, fractal::EndRecord&) {
+      if (game == 22) throw std::runtime_error("made to fail");
+    };
+    const Ran r = program(with, seams);
+    CHECK_EQ(r.status, 2);
+    CHECK_EQ(read_file(path), journal.substr(0, second));
+    CHECK(resumes(read_file(path), 1, 0, {}));
+  }
+  // Two runs at once on one journal, the second begun and ended while the first plays game 6: neither
+  // writes over the other's lines, and what they leave is refused, each game being there twice.
+  std::filesystem::remove(path);
+  {
+    std::string left;
+    sp::Seams seams = still();
+    seams.end_record = [&](std::uint64_t, fractal::EndRecord&) {
+      if (!left.empty()) return;
+      CHECK_EQ(program(with, still()).out, plain.out);
+      left = read_file(path);
+    };
+    CHECK_EQ(program(with, seams).out, plain.out);
+    CHECK_EQ(left, journal);
+    CHECK_EQ(read_file(path), journal + journal.substr(games_at));
+    const Ran r = program(with, still());
+    CHECK_EQ(r.status, 2);
+    CHECK(r.err.find("not a run's journal: game 6 appears twice") != std::string::npos);
+  }
+  // A journal that cannot be written: at the start, and at game 22's line, which the output then does
+  // not have either.
+  int unwritten = 0;
+  {
+    const std::string nowhere = (dir.path() / "none" / "run.journal").string();
+    const Ran r = program(plus(args, {"--journal", nowhere}), still());
+    CHECK_EQ(r.status, 2);
+    CHECK_EQ(r.err, "fractal-selfplay: cannot write the journal " + nowhere + "\n");
+    CHECK(r.out.empty());
+    if (r.status == 2) ++unwritten;
+    const Ran d = program(plus(args, {"--journal", dir.path().string()}), still());
+    CHECK_EQ(d.err, "fractal-selfplay: the journal " + dir.path().string() + " is not a file\n");
+    if (d.status == 2) ++unwritten;
+    std::filesystem::remove(path);
+    sp::Seams seams = still();
+    seams.journal = [](std::uint64_t game, std::ostream& s) {
+      if (game == 22) s.setstate(std::ios::badbit);
+    };
+    const Ran f = program(with, seams);
+    CHECK_EQ(f.status, 2);
+    CHECK(f.err.ends_with("fractal-selfplay: cannot write the journal " + path + "\n"));
+    CHECK(games_of(f.out) == std::vector<std::uint64_t>{6});
+    if (f.status == 2 && games_of(f.out).size() == 1) ++unwritten;
+  }
+  // A buffer in place of a file's own that takes 100 bytes and then fails.
+  struct ShortOf : std::streambuf {
+    std::streambuf* file = nullptr;
+    std::streamsize room = 100;
+    std::streamsize xsputn(const char* s, std::streamsize n) override {
+      const std::streamsize put = file->sputn(s, std::min(n, room));
+      room -= put;
+      return put;
+    }
+    int_type overflow(int_type) override { return traits_type::eof(); }
+    int sync() override { return file->pubsync(); }
+  };
+  // A line of which only the start could be written is taken back out, and the games other threads are
+  // still playing go in: here the first to end. Given again, the run plays what
+  // the journal lacks. (The line is offered to ShortOf; and on Linux to the file under a limit on its size, as a disk that
+  // is full for a while.)
+  const auto cut_short = [&](const std::function<void(std::ostream&, bool)>& fail, const std::function<void()>& after) {
+    std::size_t kept = 0;
+    // The first game to end fails, and no game is given out after it. All three are given out unless one ends
+    // before the last thread has begun, so this is tried until the others were still being played.
+    for (int attempt = 0; attempt < 20 && kept == 0; ++attempt) {
+      std::filesystem::remove(path);
+      std::set<std::uint64_t> played;
+      sp::Seams seams = still();
+      seams.end_record = [&played](std::uint64_t game, fractal::EndRecord&) { played.insert(game); };
+      bool failed = false;
+      seams.journal = [&](std::uint64_t, std::ostream& s) {
+        fail(s, !failed);
+        failed = true;
+      };
+      const Ran f = program(plus({"--jobs", "3"}, with), seams);
+      after();
+      CHECK_EQ(f.status, 2);
+      CHECK(f.err.ends_with("fractal-selfplay: cannot write the journal " + path + "\n"));
+      const std::string left = read_file(path);
+      CHECK(left.starts_with(journal.substr(0, games_at)));
+      CHECK(left.ends_with("\n"));
+      kept = games_of(left).size();
+      CHECK_EQ(kept + 1, played.size());
+      CHECK_EQ(program(with, still()).out, plain.out);
+    }
+    CHECK(kept > 0);
+    if (kept > 0) ++unwritten;
+  };
+  {
+    ShortOf short_of;
+    cut_short(
+        [&short_of](std::ostream& s, bool now) {
+          if (now) {
+            short_of.room = 100;
+            short_of.file = s.rdbuf(&short_of);
+          } else if (s.rdbuf() == &short_of) {
+            s.rdbuf(short_of.file);
+          }
+        },
+        [] {});
+  }
+#if defined(__linux__)
+  {
+    // The limit and the signal's handler are put back whatever is thrown.
+    struct Limit {
+      rlimit was{};
+      bool read = getrlimit(RLIMIT_FSIZE, &was) == 0;
+      void (*handler)(int) = std::signal(SIGXFSZ, SIG_IGN);
+      Limit() = default;
+      Limit(const Limit&) = delete;
+      Limit& operator=(const Limit&) = delete;
+      ~Limit() {
+        lift();
+        std::signal(SIGXFSZ, handler);
+      }
+      bool lift() const { return !read || setrlimit(RLIMIT_FSIZE, &was) == 0; }
+    } limit;
+    REQUIRE(limit.read);
+    cut_short(
+        [&](std::ostream&, bool now) {
+          if (!now) {
+            CHECK(limit.lift());
+            return;
+          }
+          rlimit r = limit.was;
+          r.rlim_cur = static_cast<rlim_t>(std::filesystem::file_size(path) + 100);
+          CHECK(setrlimit(RLIMIT_FSIZE, &r) == 0);
+        },
+        [&] { CHECK(limit.lift()); });
+  }
+  {
+    // Where it cannot be taken back (here the journal was moved away and a directory stands in its place),
+    // no later game's line joins it.
+    const std::string moved = path + ".moved";
+    std::size_t games = 0;
+    for (int attempt = 0; attempt < 20 && games < 2; ++attempt) {
+      std::filesystem::remove(path);
+      ShortOf short_of;
+      std::set<std::uint64_t> played;
+      sp::Seams seams = still();
+      seams.end_record = [&played](std::uint64_t game, fractal::EndRecord&) { played.insert(game); };
+      bool failed = false;
+      seams.journal = [&](std::uint64_t, std::ostream& s) {
+        if (!failed) {
+          std::filesystem::rename(path, moved);
+          std::filesystem::create_directory(path);
+          short_of.file = s.rdbuf(&short_of);
+          failed = true;
+        } else if (s.rdbuf() == &short_of) {
+          s.rdbuf(short_of.file);
+        }
+      };
+      CHECK_EQ(program(plus({"--jobs", "3"}, with), seams).status, 2);
+      games = played.size();
+      CHECK_EQ(read_file(moved).size(), games_at + 100);
+      std::filesystem::remove(path);
+      std::filesystem::rename(moved, path);
+      CHECK_EQ(program(with, still()).out, plain.out);
+    }
+    CHECK(games >= 2);
+    if (games >= 2) ++unwritten;
+  }
+  CHECK_EQ(unwritten, 6);
+#else
+  CHECK_EQ(unwritten, 4);
+#endif
+  // One of which less, or more, was read than its size (here a file of Linux's own, whose size is said
+  // to be 0): an error, for what was not read would be cut off.
+  if (std::filesystem::exists("/proc/version")) {
+    const Ran r = program(plus(args, {"--journal", "/proc/version"}), still());
+    CHECK_EQ(r.status, 2);
+    CHECK_EQ(r.err, std::string("fractal-selfplay: cannot read the whole of the journal /proc/version\n"));
+  }
+  // Refused, the file left as it was and nothing played or printed.
+  const std::string line6 = line_of(journal, "data game=6 ") + "\n";
+  const std::string line22 = line_of(journal, "data game=22 ") + "\n";
+  const std::string line23 = line_of(journal, "data game=23 ") + "\n";
+  const std::string head = journal.substr(0, games_at);
+  struct Bad {
+    std::string text;
+    std::vector<std::string> args;
+    std::string why;
+  };
+  const auto other = [&](const std::string& flag, const std::string& value) {
+    std::vector<std::string> a = {"--games", "6,22..23", "--no-recheck", "--journal", path, flag, value};
+    if (flag != "--nodes") a = plus(a, {"--nodes", "20"});
+    return a;
+  };
+  const std::string seven = line_of(program({"--games", "7", "--nodes", "20", "--no-recheck"}, still()).out, "data game=7 ") + "\n";
+  const std::vector<Bad> bad = {
+      {journal, other("--nodes", "21"), "a journal of other settings: nodes is '20' there and '21' in this run"},
+      {journal, other("--commit", "x"), "a journal of other settings: commit is '(not given)' there and 'x' in this run"},
+      {head, other("--cap-turns", "9"), "a journal of other settings: cap_turns is '200' there and '9' in this run"},
+      {journal.substr(0, 100), other("--commit", "x"), "a journal of other settings: commit is '(not given)' there and 'x' in this run"},
+      {journal + line6, with, "not a run's journal: game 6 appears twice"},
+      {head + seven, with, "a journal with game 7, which is not among this run's games, 6,22..23"},
+      {head + line6 + "nonsense\n" + line22, with, "a line that is neither a setting nor a game's line of data: 'nonsense'"},
+      {head + line6 + "nonsense\n", with, "a line that is neither a setting nor a game's line of data: 'nonsense'"},
+      {head + line6.substr(0, 60) + "\n" + line22, with, "a line of data cannot be read: data game=6 "},
+      {head + line6 + "\n" + line22, with, "a line that is neither a setting nor a game's line of data: ''"},
+      {head + line6 + head, with, "a setting after a game: 'setting commit"},
+      {head + "setting nodes 20\n" + line6, with, "the setting 'nodes' twice"},
+      {head + "setting pace 20\n" + line6, with, "an unknown setting 'pace'"},
+      {replaced_once(head, "setting seed 20261205\n", "") + line6, with, "no setting 'seed'"},
+      {replaced_once(head, line_of(head, "setting search ") + "\n", "") + line6, with, "a journal with no setting 'search', which this run has"},
+      {head + replaced_once(line6, " boards=", " boards=1"), with, "game 6: its line of data says boards 1"},
+      {head + replaced_once(line6, " setup=6", " setup=5"), with, "game 6 is given as set-up start and set-up 5"},
+      {head + replaced_once(replaced_once(line6, " nodes=20", " nodes=21"), "record=game 6 nodes 20", "record=game 6 nodes 21"), with,
+       "game 6 was searched at 21 nodes"},
+      {head + replaced_once(line6, " ms=", " ms=0"), with, "game 6's line is not written as a run writes it"},
+      {head + replaced_once(line6, "| end mate", "| end undecided"), with, "its record disagrees with its line of data"},
+      {"my notes", with, "not a run's journal: it ends in 'my notes'"},
+      {"my notes\n", with, "a line that is neither a setting nor a game's line of data: 'my notes'"},
+      {journal.substr(0, journal.find("setting seed ")) + "my notes", with, "not a run's journal: it ends in 'my notes'"},
+      {plain.out, with, "a line that is neither a setting nor a game's line of data: 'fractal-selfplay: NM16's"},
+  };
+  std::size_t refused = 0;
+  for (const Bad& b : bad) {
+    write_file(path, b.text);
+    bool searched = false;
+    sp::Seams seams = still();
+    seams.end_record = [&searched](std::uint64_t, fractal::EndRecord&) { searched = true; };
+    const Ran r = program(b.args, seams);
+    CHECK_EQ(r.status, 2);
+    CHECK(r.err.starts_with("fractal-selfplay: " + path + ": "));
+    CHECK(r.err.find(b.why) != std::string::npos);
+    CHECK(r.out.empty() && !searched);
+    CHECK_EQ(read_file(path), b.text);
+    if (r.status == 2 && r.err.find(b.why) != std::string::npos && !searched && read_file(path) == b.text) ++refused;
+  }
+  CHECK_EQ(refused, bad.size());
+  std::printf("  a journal of games 6, 22 and 23: on the disk as each game ends (%d of 3), cut at %zu places and gone on with to the same bytes "
+              "(%zu), from one game on three threads too; %d that cannot be written, a line's start taken back out among them; %zu of %zu that are not the run's refused, the file "
+              "left alone\n",
+              on_disk, cuts.size(), resumed, unwritten, refused, bad.size());
+}
+
+TEST(selfplay_progress) {
+  const Watchdog dog("selfplay_progress");
+  // The lines of progress of game 7 (from the start) and of game 23 (after its opening) against the
+  // games' own lines of data, the clock at 1.5 s after the first read of each game.
+  const std::vector<std::string> args = {"--games", "7,23", "--nodes", "20", "--no-recheck"};
+  const Ran without = program(args, still());
+  REQUIRE_EQ(without.status, 0);
+  CHECK(without.err.empty());
+  const Ran with = program(plus(args, {"--progress"}), still());
+  CHECK_EQ(with.status, 0);
+  CHECK_EQ(with.out, without.out);
+  const auto lines_of_game = [](const std::string& err, std::uint64_t game) {
+    std::vector<std::string> mine;
+    for (const std::string& line : lines_in(err)) {
+      const std::string name = "progress: game " + std::to_string(game);
+      if (line.starts_with(name) && (line[name.size()] == ' ' || line[name.size()] == ':' || line[name.size()] == '\'')) mine.push_back(line);
+    }
+    return mine;
+  };
+  int games = 0;
+  std::size_t all = 0;
+  for (const std::uint64_t game : {std::uint64_t{7}, std::uint64_t{23}}) {
+    const sp::GameSummary g = *sp::parse_data(line_of(without.out, "data game=" + std::to_string(game) + " "));
+    REQUIRE(g.end == sp::EndKind::Mate);
+    const std::string name = "progress: game " + std::to_string(game);
+    const sp::Replay r = sp::replay_record(g, setups());
+    // Each turn's timelines, from the record's turns played again here.
+    t5d::GameState s = sp::replay_record(made_at_start(game, sp::EndKind::Undecided), setups()).last;
+    const auto play = [&s](const std::vector<t5d::Move>& turn) {
+      for (const t5d::Move& m : turn) s.apply(m);
+      s.submit(t5d::standard_check_ruling());
+    };
+    for (const std::vector<t5d::Move>& turn : r.opening) play(turn);
+    const auto where = [&s](int turns) {
+      return "T " + std::to_string(turns) + ", boards " + std::to_string(sp::count_boards(s)) + ", timelines " +
+             std::to_string(sp::count_timelines(s));
+    };
+    std::vector<std::string> want = {name + " starts: set-up Very Small, N " + std::to_string(g.nodes) + ", " + where(g.start_turns) + ", 0.000 s"};
+    int turns = g.start_turns;
+    for (const std::vector<t5d::Move>& turn : r.turns) {
+      play(turn);
+      want.push_back(name + ": " + where(++turns) + ", 0.000 s");
+    }
+    want.push_back(name + " at T " + std::to_string(turns) + ": the cross-check begins, 0.000 s");
+    want.push_back(name + " at T " + std::to_string(turns) + ": the second check begins, 0.000 s");
+    want.push_back(name + " ends: mate, 0.000 s");
+    CHECK(lines_of_game(with.err, game) == want);
+    if (lines_of_game(with.err, game) == want) ++games;
+    all += want.size();
+  }
+  CHECK_EQ(games, 2);
+  CHECK_EQ(lines_in(with.err).size(), all);
+  // Flushed line by line, the seconds since the start was drawn: a clock that moves on 1,500 ms at each
+  // read, on an error stream that says what had reached it at each search.
+  {
+    WatchedBuffer b;
+    std::ostream err(&b);
+    std::ostringstream out;
+    sp::Seams seams;
+    std::int64_t now = 1000000;
+    seams.clock_ms = [&now]() { return now += 1500; };
+    int whole = 0;
+    int searches = 0;
+    seams.end_record = [&](std::uint64_t, fractal::EndRecord&) {
+      ++searches;
+      if (b.synced == b.written.size() && b.written.ends_with(" s\n")) ++whole;
+    };
+    CHECK_EQ(sp::run_program(plus(args, {"--progress"}), out, err, seams), 0);
+    CHECK_EQ(whole, searches);
+    CHECK_EQ(b.synced, b.written.size());
+    const std::vector<std::string> seven = lines_of_game(b.written, 7);
+    REQUIRE(seven.size() > 2);
+    CHECK(seven[0].ends_with(", 1.500 s"));
+    CHECK(seven[1].ends_with(", 3.000 s"));
+  }
+  // Without --progress no clock is read for it: twice a game and twice a run.
+  {
+    int reads = 0;
+    sp::Seams seams;
+    seams.clock_ms = [&reads]() {
+      ++reads;
+      return std::int64_t{0};
+    };
+    CHECK_EQ(program(args, seams).out, without.out);
+    CHECK_EQ(reads, 6);
+  }
+  // An undecided end's recheck, and none without it; a start refused, and the one drawn after it; no
+  // second check when it is off.
+  int others = 0;
+  {
+    sp::Seams seams = one_node_searches();
+    seams.clock_ms = []() { return std::int64_t{0}; };
+    const std::vector<std::string> seventh = {"--games", "7", "--nodes", "20", "--retries", "0", "--turn-finder", "off", "--progress"};
+    const Ran u = program(plus(seventh, {"--recheck-nodes", "1000"}), seams);
+    CHECK_EQ(u.err, std::string("progress: game 7 starts: set-up Very Small, N 20, T 0, boards 1, timelines 1, 0.000 s\n"
+                                "progress: game 7 at T 0: the recheck begins, 0.000 s\n"
+                                "progress: game 7 ends: undecided, 0.000 s\n"));
+    if (u.err.find("the recheck begins") != std::string::npos) ++others;
+    CHECK(program(plus(seventh, {"--no-recheck"}), seams).err.find("recheck") == std::string::npos);
+    // Game 23's first start made mated: refused, and drawn again.
+    sp::Seams refused = still();
+    int searches = 0;
+    refused.end_record = [&searches](std::uint64_t, fractal::EndRecord& e) {
+      if (++searches > 1) return;
+      e.kind = fractal::EndKind::Mated;
+      e.turn.reset();
+    };
+    refused.cross_check = [&searches](std::uint64_t, t5d::MateResult& m) {
+      if (searches == 1) m.verdict = t5d::Outcome::Unknown;
+    };
+    const Ran again = program({"--games", "23", "--nodes", "20", "--no-recheck", "--second-check-nodes", "0", "--cap-turns", "12", "--progress"},
+                              refused);
+    const std::vector<std::string> said = lines_of_game(again.err, 23);
+    REQUIRE(said.size() > 4);
+    CHECK(said[0].starts_with("progress: game 23 starts: set-up Very Small, N "));
+    CHECK_EQ(said[1], std::string("progress: game 23 at its start: the cross-check begins, 0.000 s"));
+    CHECK_EQ(said[2], std::string("progress: game 23's start is refused: mated at the start, 0.000 s"));
+    CHECK(said[3].starts_with("progress: game 23 starts: set-up Very Small, N "));
+    CHECK(again.err.find("second check") == std::string::npos);
+    if (said[2].find("is refused") != std::string::npos) ++others;
+  }
+  CHECK_EQ(others, 2);
+  std::printf("  games 7 and 23: the output is the same bytes with --progress, and its %zu lines are the start, each turn, the two checks and the "
+              "end as the records give them (%d of 2); an undecided end's recheck and a refused start are said (%d of 2)\n",
+              all, games, others);
+}
+
+TEST(selfplay_recheck_from_files) {
+  const Watchdog dog("selfplay_recheck_from_files");
+  // Games 7 and 23 at one-node budgets are undecided at Very Small's start (23's opening finds no turn,
+  // so it is game 7 again), game 6 is played to its end, game 800 is undecided at a record's turn.
+  sp::Seams seams = one_node_searches();
+  seams.clock_ms = []() { return std::int64_t{0}; };
+  const OwnDir dir("fractal-test-selfplay-recheck");
+  const auto file = [&dir](const std::string& name, const std::string& text) {
+    write_file(dir.path() / name, text);
+    return (dir.path() / name).string();
+  };
+  const std::vector<std::string> small = {"--nodes", "20", "--retries", "0", "--turn-finder", "off"};
+  const OwnDir ten("fractal-test-selfplay-recheck-records");
+  const std::vector<std::string> records = few_records(ten.path());
+  const std::string journal = (dir.path() / "seven.journal").string();
+  // play()'s own recheck, and the same run without one, its output and its journal.
+  const Ran own = program(plus({"--games", "7", "--recheck-nodes", "100000"}, small), seams);
+  const Ran seven = program(plus({"--games", "7", "--no-recheck", "--journal", journal}, small), seams);
+  const Ran more = program(plus(plus({"--games", "23,800", "--no-recheck"}, small), records), seams);
+  const Ran ended = program({"--games", "6", "--nodes", "20", "--no-recheck"}, still());
+  REQUIRE(own.status == 1 && seven.status == 1 && more.status == 1 && ended.status == 0);
+  const std::string answer = sp::parse_data(line_of(own.out, "data game=7 "))->recheck;
+  REQUIRE(answer.starts_with("a turn exists, found by the turn finder ("));
+  const std::string f7 = file("seven.txt", seven.out);
+  const std::string f7own = file("own.txt", own.out);
+  const std::string rest = file("rest.txt", more.out);
+  const std::string f6 = file("six.txt", ended.out);
+  int held = 0;
+  const auto is = [&held](const Ran& r, int status, const std::string& line, const std::string& last) {
+    const std::vector<std::string> lines = lines_in(r.out);
+    CHECK_EQ(r.status, status);
+    REQUIRE(!lines.empty());
+    CHECK_EQ(line_of(r.out, "recheck: "), line);
+    CHECK_EQ(lines.back(), last);
+    if (r.status == status && line_of(r.out, "recheck: ") == line && lines.back() == last) ++held;
+  };
+  const std::string where7 = " (game 7 nodes 20 | source set-up Very Small), T 0, boards 1, timelines 1: ";
+  const std::string stop7 = "; 0.000 s; the root's detector stopped by nodes after 1 calls, its generator by nodes";
+  const std::string one = "rechecked 1 games: 1 have a turn, 0 proven to have none, 0 stopped too, 0 failed";
+  is(program({"--recheck", f7}, still()), 0, "recheck: game 7 of " + f7 + where7 + answer + stop7, one);
+  is(program({"--recheck", journal}, still()), 0, "recheck: game 7 of " + journal + where7 + answer + stop7, one);
+  is(program({"--recheck", f7own}, still()), 0, "recheck: game 7 of " + f7own + where7 + answer + stop7 + "; the file's own recheck: " + answer, one);
+  // A game undecided after some turns (its sixth search made to end so): its last position, not its start.
+  {
+    sp::Seams late = still();
+    int searches = 0;
+    late.end_record = [&searches](std::uint64_t, fractal::EndRecord& e) {
+      if (++searches < 6) return;
+      e.kind = fractal::EndKind::NoTurn;
+      e.turn.reset();
+      e.stopped = false;
+      e.root_detector.roots = 1;
+      e.root_detector.last_asked = true;
+      e.root_detector.last_calls = 1;
+      e.root_detector.last_stop = fractal::BudgetStop::Nodes;
+    };
+    const Ran played = program(plus({"--games", "7"}, small), late);
+    const sp::GameSummary g = *sp::parse_data(line_of(played.out, "data game=7 "));
+    REQUIRE(g.end == sp::EndKind::Undecided && g.engine_turns == 5);
+    CHECK(g.recheck != answer);
+    const std::string f = file("late.txt", played.out);
+    const std::string line = line_of(program({"--recheck", f}, still()).out, "recheck: ");
+    const std::string want = "recheck: game 7 of " + f + " (game 7 nodes 20 | source set-up Very Small), T 5, boards " + std::to_string(g.boards) +
+                             ", timelines " + std::to_string(g.timelines) + ": " + g.recheck + "; 0.000 s";
+    CHECK(line.starts_with(want));
+    if (line.starts_with(want) && g.recheck != answer) ++held;
+  }
+  // A journal of games 7 and 800 whose lines are in the order the games ended, 800 first: the lines in
+  // game order.
+  {
+    const std::string path = (dir.path() / "both.journal").string();
+    REQUIRE_EQ(program(plus(plus({"--games", "7,800", "--no-recheck", "--journal", path}, small), records), seams).status, 1);
+    const std::string both = read_file(path);
+    const std::string at7 = line_of(both, "data game=7 ") + "\n";
+    const std::string turned = file("turned.journal", replaced_once(both, at7, "") + at7);
+    std::vector<std::string> games;
+    for (const std::string& line : lines_in(program(plus(records, {"--recheck", turned}), still()).out)) {
+      if (line.starts_with("recheck: ")) games.push_back(line.substr(0, line.find(" of ")));
+    }
+    CHECK(games == (std::vector<std::string>{"recheck: game 7", "recheck: game 800"}));
+    if (games.size() == 2 && games.front() == "recheck: game 7") ++held;
+  }
+  // The journal cut in a line of data: what it holds whole.
+  CHECK_EQ(program({"--recheck", file("cut.journal", read_file(journal) + "data game=23 kind=1")}, still()).status, 0);
+  // The detector, under --recheck-nodes: the finder's answer taken away, against the function's own.
+  {
+    sp::Seams asked = still();
+    asked.recheck_finder = [](std::uint64_t game, fractal::FoundTurn& f) {
+      if (game == 7) f = fractal::FoundTurn{};
+    };
+    sp::RecheckSeams steps;
+    steps.finder = [](fractal::FoundTurn& f) { f = fractal::FoundTurn{}; };
+    const t5d::GameState& start = setups().setups[7].turn_start;
+    const sp::Recheck found = sp::recheck_position(start, 100000, steps);
+    const sp::Recheck stopped = sp::recheck_position(start, 1, steps);
+    REQUIRE(found.answer == sp::RecheckAnswer::TurnExists && stopped.answer == sp::RecheckAnswer::Stopped);
+    const Ran a = program({"--recheck-nodes", "100000", "--recheck", f7}, asked);
+    is(a, 0, "recheck: game 7 of " + f7 + where7 + found.text + stop7, one);
+    CHECK(has_line(a.out, "rechecks         by the turn finder, then by the detector under 100000 nodes"));
+    is(program({"--recheck-nodes", "1", "--recheck", f7}, asked), 1, "recheck: game 7 of " + f7 + where7 + stopped.text + stop7,
+       "rechecked 1 games: 0 have a turn, 0 proven to have none, 1 stopped too, 0 failed");
+    sp::Seams failing = asked;
+    failing.recheck_detector = [](std::uint64_t, t5d::MateResult&) { throw std::runtime_error("made\nto fail"); };  // on one line, below
+    is(program({"--recheck", f7}, failing), 1, "recheck: game 7 of " + f7 + where7 + "failed: made to fail" + stop7,
+       "rechecked 1 games: 0 have a turn, 0 proven to have none, 0 stopped too, 1 failed");
+  }
+  CHECK_EQ(held, 8);
+  // Several files, a t0database start among them, on one thread and on three: a line a game in the
+  // files' order, game 23 given game 7's answer, asked once. Then --games.
+  int several = 0;
+  std::string first;
+  for (const std::string jobs : {"1", "3"}) {
+    std::vector<std::uint64_t> asked;
+    int elsewhere = 0;  // asked on another thread than the test's
+    sp::Seams counting = still();
+    counting.recheck_finder = [&asked, &elsewhere, here = std::this_thread::get_id()](std::uint64_t game, fractal::FoundTurn&) {
+      asked.push_back(game);
+      if (std::this_thread::get_id() != here) ++elsewhere;
+    };
+    const Ran r = program(plus(plus(records, {"--jobs", jobs, "--progress"}), {"--recheck", f6, f7, rest}), counting);
+    CHECK_EQ(r.status, 0);
+    std::sort(asked.begin(), asked.end());
+    CHECK(asked == (std::vector<std::uint64_t>{7, 800}));
+    CHECK_EQ(elsewhere, jobs == "1" ? 0 : 2);
+    if (first.empty()) first = r.out;
+    CHECK_EQ(r.out, first);
+    const std::vector<std::string> lines = lines_in(r.out);
+    REQUIRE_EQ(lines.size(), std::size_t{9});
+    CHECK_EQ(lines[0], std::string("fractal-selfplay --recheck: 3 files, 4 games, 3 undecided, 3 to recheck"));
+    CHECK_EQ(lines[1], "file " + f6 + ": 1 games, 6..6, 0 undecided");
+    CHECK_EQ(lines[3], "file " + rest + ": 2 games, 23,800, 2 undecided");
+    CHECK(lines[5].starts_with("recheck: game 7 of " + f7 + where7 + answer));
+    CHECK(lines[6].starts_with("recheck: game 23 of " + rest + " (game 23 nodes "));
+    CHECK(lines[6].find(answer + "; the answer of game 7 of " + f7 + ", the same game; the root's") != std::string::npos);
+    CHECK(lines[7].starts_with("recheck: game 800 of " + rest + " (game 800 nodes "));
+    CHECK_EQ(lines[8], std::string("rechecked 3 games: 3 have a turn, 0 proven to have none, 0 stopped too, 0 failed"));
+    CHECK(has_line(r.err, "progress: game 7 of " + f7 + ": the recheck begins"));
+    CHECK(has_line(r.err, "progress: game 7 of " + f7 + ": the recheck ends: " + answer + ", 0.000 s"));
+    CHECK(has_line(r.err, "progress: game 800 of " + rest + ": the recheck ends: a turn exists, found by "));
+    CHECK_EQ(lines_in(r.err).size(), std::size_t{4});
+    // Game 800's position is the record's at that turn: the answer of the function there.
+    const sp::GameSummary g800 = *sp::parse_data(line_of(more.out, "data game=800 "));
+    sp::Sources sources = setups();
+    sp::load_records(sources, ten.path().string(), split_file(), variants_file());
+    const sp::Recheck there = sp::recheck_position(sp::replay_record(g800, sources).last, 100000);
+    CHECK(lines[7].find(": " + there.text + "; 0.000 s") != std::string::npos);
+    if (r.status == 0 && lines[7].find(there.text) != std::string::npos) ++several;
+  }
+  CHECK_EQ(several, 2);
+  {
+    // Without --records: refused for game 800, and not when --games leaves it out.
+    const Ran no = program({"--recheck", rest}, still());
+    CHECK_EQ(no.status, 2);
+    CHECK_EQ(no.err, "fractal-selfplay: " + rest + ": game 800 starts from a t0database record: --records DIR is needed, before --recheck\n");
+    const Ran only = program({"--games", "0..799", "--recheck", f7, rest}, still());
+    CHECK_EQ(only.status, 0);
+    CHECK(has_line(only.out, "fractal-selfplay --recheck: 2 files, 3 games, 3 undecided, 2 to recheck (of 0..799)"));
+    const Ran none = program({"--games", "6", "--recheck", f7}, still());
+    CHECK_EQ(none.status, 0);
+    CHECK(none.out.ends_with("\nrechecked 0 games: 0 have a turn, 0 proven to have none, 0 stopped too, 0 failed\n"));
+    CHECK(!has_line(none.out, "recheck: "));
+    if (no.status == 2 && only.status == 0 && none.status == 0) ++several;
+  }
+  CHECK_EQ(several, 3);
+  // A file refused, before any recheck: a field its record contradicts, a run that did not finish, a
+  // journal's line altered, records other than the run's, a file that is not there.
+  int refused = 0;
+  const auto refuses = [&refused](const std::vector<std::string>& args, const std::string& why) {
+    bool asked = false;
+    sp::Seams s = still();
+    s.recheck_finder = [&asked](std::uint64_t, fractal::FoundTurn&) { asked = true; };
+    const Ran r = program(args, s);
+    CHECK_EQ(r.status, 2);
+    CHECK(r.err.find(why) != std::string::npos);
+    CHECK(r.out.empty() && !asked);
+    if (r.status == 2 && r.err.find(why) != std::string::npos && r.out.empty() && !asked) ++refused;
+  };
+  const std::string altered = file("altered.txt", edited_run(more.out, [](std::vector<sp::GameSummary>& g) { g.at(0).boards = 2; }));
+  refuses({"--games", "23", "--recheck", f7, altered}, altered + ": game 23: its line of data says boards 2, and its record replays to 1");
+  const std::string unfinished = file("unfinished.txt", seven.out.substr(0, seven.out.find("\ncomplete ") + 1));
+  refuses({"--recheck", unfinished}, unfinished + ": not one whole run's output: no closing line");
+  const std::string damaged = file("damaged.journal", replaced_once(read_file(journal), " timelines=1 ", " timelines=2 "));
+  refuses({"--recheck", damaged}, damaged + ": game 7: its line of data says timelines 2");
+  const std::string one_record = "setting records 1 record games, FNV-1a 64 1 of their numbers";
+  const std::string other = file("other.txt", replaced_once(more.out, line_of(more.out, "setting records "), one_record));
+  refuses(plus(records, {"--recheck", other}), other + ": its records are '1 record games");
+  refuses({"--recheck", (dir.path() / "none.txt").string()}, "cannot open");
+  // A journal that holds a t0database start and says no records were loaded: whose they were is not known.
+  {
+    const std::string path = (dir.path() / "eight.journal").string();
+    REQUIRE_EQ(program(plus(plus({"--games", "800", "--no-recheck", "--journal", path}, small), records), seams).status, 1);
+    const std::string text = read_file(path);
+    const std::string none = file("eight-none.journal", replaced_once(text, line_of(text, "setting records "), "setting records none"));
+    refuses(plus(records, {"--recheck", none}),
+            none + ": not a run's journal: its range holds game 800, a t0database start, but its setting records is 'none'");
+  }
+  CHECK_EQ(refused, 6);
+  std::printf("  game 7's recheck from its run's output, its journal and a run with its own: play()'s answer; the detector's answer, stop and "
+              "failure under --recheck-nodes, a game's of five turns, and a journal's lines in game order (%d of 8); "
+              "three files on one thread and on three, a t0database start and a repeated game among "
+              "them, and --games (%d of 3); %d of 6 files refused before any recheck\n",
+              held, several, refused);
 }

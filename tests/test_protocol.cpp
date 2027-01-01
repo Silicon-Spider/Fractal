@@ -1602,6 +1602,7 @@ TEST(protocol_no_turn) {
   seams.search_options = [](fractal::SearchOptions& o) {
     o.generator_nodes = 1;
     o.detector_nodes = 1;
+    o.turn_finder = fractal::TurnFinderUse::Off;  // or the root would have its turn before a retry
   };
   seams.on_thread = [&self](int i) {
     fractal::Engine* e = self.load();
