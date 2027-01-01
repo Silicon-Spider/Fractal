@@ -61,6 +61,8 @@ On 1 January 2027 the owner was shown what the note's ideas gain and asked what 
 - **Clang before 19** doesn't declare the sized form of operator delete, which the allocator's test calls. The test declares it itself there.
 - **The divided sanitiser jobs** had no place for the two new suites. `test_relation_scan.cpp` and `test_evaluator_parts.cpp` run beside `test_evaluator.cpp` and `test_relations.cpp`: in the scalar pass's first half, and in the thread job for the suites that start no thread. The four halves' inventories are recorded again by `--write-inventory` with the jobs' own options. The two suites take about 3 seconds in a plain build.
 
+**Its second run** (`5aaae60`) stopped the address sanitiser at a fault of the base branch's own, which fails there too (run 53069480338): a test of `test_search_neutral.cpp` gave a scorer ordering values that were gone before it read them. The mend is the one of `399d42f` on `phase-1c-mate-check`, the test file alone, so the two branches merge alike.
+
 ## What this doesn't show
 
 - **Strength.** The search is the same, so at equal nodes it plays the same. What the time is worth on the clock wasn't played.
