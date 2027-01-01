@@ -532,7 +532,8 @@ jobs:
     # named in neither job would run in both. tests/test_search_order.cpp, the suite of the
     # order of branching moves (docs/gates/G1c-turn-order.md), joined them on 1 January 2027.
     # tests/test_search_neutral.cpp, the suite of the boards that no piece moves from
-    # (docs/gates/G1c-travel-and-checks.md), came the same day and runs in the first of the two.
+    # (docs/gates/G1c-travel-and-checks.md), came the same day and runs in the first of the two, as do
+    # tests/test_relation_scan.cpp and tests/test_evaluator_parts.cpp (docs/gates/G1c-safe-speedups.md).
     #
     # Each of the two jobs names the other's suites with tools/run_tests.py --skip-suite and is
     # held to an inventory of its own (tools/inventory/fractal-tests-scalar-first.tsv and
@@ -645,7 +646,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           FRACTAL_SIMD: scalar
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_capi_game.cpp --skip-suite test_engine.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_legality.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_search_driver.cpp --skip-suite test_search_neutral.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_selfplay.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_threads.cpp --skip-suite test_timeman.cpp --skip-suite test_tt.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-scalar-second.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_capi_game.cpp --skip-suite test_engine.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_evaluator_parts.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_legality.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_pool.cpp --skip-suite test_protocol.cpp --skip-suite test_relation_scan.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_search_driver.cpp --skip-suite test_search_neutral.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_selfplay.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_threads.cpp --skip-suite test_timeman.cpp --skip-suite test_tt.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-scalar-second.tsv
       - name: Sanitiser reports
         if: always()
         run: |
@@ -738,7 +739,7 @@ jobs:
         run: build/engine/fractal-tests kernels_report_the_paths
       - name: Fractal's suites that start threads, held to this job's inventory
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_search_order.cpp --skip-suite test_search_neutral.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
+        run: $PY tools/run_tests.py --exe build/engine/fractal-tests --tests-dir tests --skip-suite test_search_driver.cpp --skip-suite test_tt.cpp --skip-suite test_search_quiescence.cpp --skip-suite test_mates_in_one.cpp --skip-suite test_search_heuristics.cpp --skip-suite test_evalshare.cpp --skip-suite test_search_order.cpp --skip-suite test_search_neutral.cpp --skip-suite test_capi_game.cpp --skip-suite test_eval.cpp --skip-suite test_evaluator.cpp --skip-suite test_evaluator_parts.cpp --skip-suite test_features.cpp --skip-suite test_kernels.cpp --skip-suite test_net_file.cpp --skip-suite test_notation.cpp --skip-suite test_relation_scan.cpp --skip-suite test_relations.cpp --skip-suite test_search_base.cpp --skip-suite test_small_words.cpp --skip-suite test_symmetry.cpp --skip-suite test_timeman.cpp --skip-suite test_turn_state.cpp --inventory tools/inventory/fractal-tests-thread-threads.tsv
       - name: Sanitiser reports
         if: always()
         run: |

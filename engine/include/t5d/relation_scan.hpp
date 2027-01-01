@@ -296,7 +296,7 @@ class RelationScan {
       hop<2, -1>(knights, home, sink);
       hop<-1, -2>(knights, home, sink);
       hop<-2, -1>(knights, home, sink);
-      for (const auto [dl, dt] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+      for (const auto& [dl, dt] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
         if (const Target t = at(dl, dt); t.board != nullptr) {
           hop<2, 0>(knights, t, sink);
           hop<-2, 0>(knights, t, sink);
@@ -310,7 +310,7 @@ class RelationScan {
           hop<0, -1>(knights, t, sink);
         }
       }
-      for (const auto [dl, dt] : {std::pair{1, 2}, {1, -2}, {-1, 2}, {-1, -2}, {2, 1}, {2, -1}, {-2, 1}, {-2, -1}}) {
+      for (const auto& [dl, dt] : {std::pair{1, 2}, {1, -2}, {-1, 2}, {-1, -2}, {2, 1}, {2, -1}, {-2, 1}, {-2, -1}}) {
         if (const Target t = at(dl, dt); t.board != nullptr) hop<0, 0>(knights, t, sink);
       }
     }

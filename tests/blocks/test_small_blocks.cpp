@@ -31,6 +31,11 @@
 
 namespace sb = fractal::small_blocks;
 
+#ifndef __cpp_sized_deallocation
+// Clang before 19 leaves the sized form undeclared unless it is asked for it. The programs' own is there all the same.
+void operator delete(void* p, std::size_t n) noexcept;
+#endif
+
 namespace {
 
 void* (*volatile take)(std::size_t) = [](std::size_t n) { return ::operator new(n); };

@@ -55,6 +55,12 @@ On 1 January 2027 the owner was shown what the note's ideas gain and asked what 
 
 **`graft/`.** In the worktree, the harness's boundary check reports 142 problems, all in `graft/`, an index that a tool of the owner's keeps there and that isn't committed. The rows above for the harness come from a clean copy without that folder.
 
+**What CI's first run found** (pull request 20, commit `b75ba05`), all three mended in the commit after it. None was in what the code does.
+
+- **Linux's gcc** refused two loops of the scan that copied a pair a step, where a warning is an error. They read it in place now.
+- **Clang before 19** doesn't declare the sized form of operator delete, which the allocator's test calls. The test declares it itself there.
+- **The divided sanitiser jobs** had no place for the two new suites. `test_relation_scan.cpp` and `test_evaluator_parts.cpp` run beside `test_evaluator.cpp` and `test_relations.cpp`: in the scalar pass's first half, and in the thread job for the suites that start no thread. The four halves' inventories are recorded again by `--write-inventory` with the jobs' own options. The two suites take about 3 seconds in a plain build.
+
 ## What this doesn't show
 
 - **Strength.** The search is the same, so at equal nodes it plays the same. What the time is worth on the clock wasn't played.
