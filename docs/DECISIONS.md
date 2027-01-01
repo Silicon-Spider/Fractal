@@ -2,7 +2,7 @@
 
 1 November 2026 · the owner
 
-109 decisions (68 committed, 41 provisional), plus 34 arms, 13 refusals and 9 predictions, for the [design spec](SPEC.md). Revised on 15 November 2026 after G0: IDs kept their meaning, new rows took new IDs, and `docs/gates/G0-rulings.md` gives the evidence for every change. Revised again on 27 November 2026 on the rulings in `docs/gates/G1a-rulings.md`, a third time on 28 November 2026 on the rulings in `docs/gates/ideas-2026-11-27-rulings.md`, and a fourth time the same day on the rulings in `docs/gates/G1a-rulings-2026-11-28.md`, a fifth time on 29 November 2026 on the rulings in `docs/gates/G1a-rulings-2026-11-29.md`, a sixth time the same day on the rulings in `docs/gates/G1a-rulings-corpus-and-item-1.md`, a seventh time on 2 December 2026, after the corpus change was recorded, by a delegated agent under the owner's standing instruction of that day (`docs/gates/G1a-spec-revision-7.md`), and an eighth time on 3 December 2026, after the reports on t0database's labels, on the copy check of NR8 and on item 1, by a delegated agent under the same instruction (`docs/gates/G1a-spec-revision-8.md`), and a ninth time the same day, after the fix to the harness's corpus check and G1a's closing report, by a delegated agent under the same instruction (`docs/gates/G1a-spec-revision-9.md`), and a tenth time the same day, after G1b's closing report, by a delegated agent under the same instruction (`docs/gates/G1b-spec-revision-10.md`), and an eleventh time on 4 December 2026 on the rulings in `docs/gates/G1c-rulings-2026-12-04.md`, by a delegated agent at the owner's request of that day, in the same way. (The rewrite of 7 November renumbered the IDs, so references older than that don't carry over.)
+109 decisions (68 committed, 41 provisional), plus 35 arms, 13 refusals and 9 predictions, for the [design spec](SPEC.md). Revised on 15 November 2026 after G0: IDs kept their meaning, new rows took new IDs, and `docs/gates/G0-rulings.md` gives the evidence for every change. Revised again on 27 November 2026 on the rulings in `docs/gates/G1a-rulings.md`, a third time on 28 November 2026 on the rulings in `docs/gates/ideas-2026-11-27-rulings.md`, and a fourth time the same day on the rulings in `docs/gates/G1a-rulings-2026-11-28.md`, a fifth time on 29 November 2026 on the rulings in `docs/gates/G1a-rulings-2026-11-29.md`, a sixth time the same day on the rulings in `docs/gates/G1a-rulings-corpus-and-item-1.md`, a seventh time on 2 December 2026, after the corpus change was recorded, by a delegated agent under the owner's standing instruction of that day (`docs/gates/G1a-spec-revision-7.md`), and an eighth time on 3 December 2026, after the reports on t0database's labels, on the copy check of NR8 and on item 1, by a delegated agent under the same instruction (`docs/gates/G1a-spec-revision-8.md`), and a ninth time the same day, after the fix to the harness's corpus check and G1a's closing report, by a delegated agent under the same instruction (`docs/gates/G1a-spec-revision-9.md`), and a tenth time the same day, after G1b's closing report, by a delegated agent under the same instruction (`docs/gates/G1b-spec-revision-10.md`), and an eleventh time on 4 December 2026 on the rulings in `docs/gates/G1c-rulings-2026-12-04.md`, by a delegated agent at the owner's request of that day, in the same way, and a twelfth time on 1 January 2027 on the rulings in `docs/gates/quiet-filter-2027-01-01-rulings.md`. (The rewrite of 7 November renumbered the IDs, so references older than that don't carry over.)
 
 - **Status:** committed rows hold unless a gate or test match overturns them; provisional rows wait on the gate named.
 - **Class:** committed-class decisions get expensive to change once code depends on them; retrofittable ones can change later.
@@ -96,12 +96,12 @@ Twenty-three rows: 9 committed and 14 provisional.
 
 | ID | Decision | Status | Class | Gate | Spec |
 | --- | --- | --- | --- | --- | --- |
-| ND1 | Records store games (start plus turns) with a score, flags and result per searched position, never features; each searched position has room for a list of search-tree samples, empty in gen 1 | Committed | Committed-class | — | §9.1 |
+| ND1 | Records store games (start plus turns) with a score, quiescence's score, flags and result per searched position, never features; each searched position has room for a list of search-tree samples, empty in gen 1 | Committed | Committed-class | — | §9.1 |
 | ND2 | Gen 1: bootstrap self-play, at least 10M quiet-filter positions from at least 250,000 games, more if the learning curve is still falling | Provisional | Retrofittable | G2 | §9 |
 | ND3 | Gen 2 on: self-play with the latest net, training on a growing window | Provisional | Retrofittable | G4 | §9 |
 | ND4 | Starts: own opening generator for every variant, plus t0database's start games played on Turn Zero; the timeline mix is steered and reported | Provisional | Retrofittable | G2 | §9.2 |
 | ND5 | Labels in win-probability space; λ is the weight on the score, 0.2 in gen 1 and chosen by test after | Provisional | Retrofittable | G2 | §9.3 |
-| ND6 | Quiet positions only, filtered at load | Provisional | Retrofittable | NX5 | §9.4 |
+| ND6 | Quiet positions only, by a test of the position and not of the turn, filtered at load | Provisional | Retrofittable | NX5 | §9.4 |
 | ND7 | Provenance on every game, including the machine or runner and its CPU model | Committed | Committed-class | — | §9 |
 | ND8 | Validation split by game: a twentieth of each generation for the offline gate; a held-out third of t0database as a sanity check | Committed | Retrofittable | — | §9.4 |
 | ND9 | Rescore stored positions with each newly promoted net | Provisional | Retrofittable | G4 | §9 |
@@ -154,7 +154,7 @@ Twenty-five rows: 23 committed and 2 provisional.
 
 ## Arms
 
-Thirty-four arms, all prototype; NX16 is retired. Input, network and data arms are screened offline before any match, at G2, or at G4 for NX31 and NX33; search arms run as matches after G3, bucketed by active timelines (P5, NM8). Spec §15.1 gives the order.
+Thirty-five arms, all prototype; NX16 is retired. Input, network and data arms are screened offline before any match, at G2, or at G4 for NX31, NX33 and NX51; search arms run as matches after G3, bucketed by active timelines (P5, NM8). Spec §15.1 gives the order. The numbers between NX34 and NX51 belong to arms proposed in `docs/gates/` and not ruled on.
 
 | ID | Arm | Tests against | Spec |
 | --- | --- | --- | --- |
@@ -162,7 +162,7 @@ Thirty-four arms, all prototype; NX16 is retired. Input, network and data arms a
 | NX2 | Unweighted rule-fact counts as extra inputs; the fallback if relations fail NQ2 | NI8 | §7.5 |
 | NX3 | Reach: moves onto empty squares across boards | NI3 | §7.3 |
 | NX4 | Attacks only: drop defence relations | NI3 | §7.3 |
-| NX5 | All positions instead of quiet ones, or quiescence leaves | ND6 | §9.4 |
+| NX5 | Four loads of the same games: the quiet filter; no capture in the best turn as well; quiescence leaves; every position not in check | ND6 | §9.4 |
 | NX6 | Futility pruning | NA3 | §6.4 |
 | NX7 | Correction history | NA1 | §6.4 |
 | NX8 | Move-prior head for turn order | NT3, NT4 | §15.1 |
@@ -184,7 +184,7 @@ Thirty-four arms, all prototype; NX16 is retired. Input, network and data arms a
 | NX24 | A mixing layer on each head board before pooling | NN5, NN6 | §15.1 |
 | NX25 | Branch priority as two inputs to the head | NI8 | §15.1 |
 | NX26 | Cross-timeline attack rows split by whether the capture would branch | NI4 | §15.1 |
-| NX27 | Sample weights by search surprise | ND11 | §9.5 |
+| NX27 | Sample weights by search surprise; or a steeper loss | ND11, ND5 | §9.5 |
 | NX28 | A second output-stack key: queen presence or a piece-count class | NN7 | §15.1 |
 | NX29 | Piece rows in 8 bits | NN1, NN11 | §15.1 |
 | NX30 | Facing pawns on relation rows of their own | NI3, NI8 | §15.1 |
@@ -192,6 +192,7 @@ Thirty-four arms, all prototype; NX16 is retired. Input, network and data arms a
 | NX32 | Decided positions thinned at load | ND6 | §15.1 |
 | NX33 | A wider teacher of Fractal's own behind the scores | ND5, ND9 | §15.1 |
 | NX34 | Quiet order from the relation scan | NT4 | §15.1 |
+| NX51 | Games started from positions the last net misjudged | ND4 | §15.1 |
 
 ## Refusals
 
@@ -250,12 +251,15 @@ Nine predictions, written down before their tests run.
 - **NX2's list of counts,** written before G3.
 - **Auxiliary targets:** which to train first (NL8).
 - **Browser build:** WASM through Emscripten, threads, and the net budget (NE3).
-- **The owner's living docs:** all eleven revisions were made in the repository, so they need the same changes before the next export.
+- **The owner's living docs:** all twelve revisions were made in the repository, so they need the same changes before the next export.
 
 ## Reversals log
 
 | Date | Was | Now | Why |
 | --- | --- | --- | --- |
+| 2027-01-01 | Quiet: not in check, no capture or promotion in the best turn, and the search score within K/8 of the static eval (ND6) | Quiet: not in check, and quiescence's score within K/8 of the static eval (ND6; §9.4) | Ruling 1 on `docs/gates/quiet-filter-2027-01-01.md`: the old filter kept 36% of self-play positions and 5% of those with three or more active timelines. Its third test had replaced the first draft's, quiescence near the static eval, in the revision of 15 November 2026, which did not record it |
+| 2027-01-01 | A searched position's annotation: score, depth, nodes, best turn, static eval, flags and room for tree samples | The same, with quiescence's score (ND1; §9.1) | Ruling 2: the filter reads it, and the record's writer is not built yet |
+| 2027-01-01 | NX5 eighteenth among the screens and NX27 last but one; G2 requires the first four | NX5 first and NX27 last; G2 requires NX5 and the four after it (§15.1, §14) | Rulings 3 and 5: every other net screen trains on what the filter lets through |
 | 2026-12-04 | A node whose generator stopped or failed with no turn had two ends: the detector's turn, searched, or a flagged static eval. A verdict came from an exhausted generator alone (NT5, NA6) | A third end: a detector that terminates having found no legal turn gives the node's verdict as an exhausted generator would, and `in_check` decides mated or stalemate (NT5, NA6; §5.4, §6.3) | G1c ruling 1, confirming a delegate's decision: §5.4 named a turn or a stop as the detector's two outcomes, and a terminated search that found no turn is neither. Not met once on t0database's turn starts; the tests force it (`docs/gates/G1c-base-search.md`) |
 | 2026-12-01 | GPL-3.0 (NE5) | AGPL-3.0 (NE5) | The owner's request: whoever runs a modified engine as a network service must offer its users the source. Temporal-5D changed the same day (`docs/gates/licence-2026-12-01.md`) |
 | 2026-11-29 | Item 6's target: construction 18 or fewer, the eight-turn node 51 or fewer | Construction 18 or fewer; the eight-turn node 95 or fewer when item 6 is done, 51 or fewer when item 1 is done (§3.3 item 6) | Item 6b report, ruling 1: what is left above 51 is mostly successor states, which item 1's storage serves |
