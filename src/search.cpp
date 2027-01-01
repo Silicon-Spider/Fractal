@@ -923,29 +923,35 @@ std::optional<Move> Search::lone_mate(const GameState& root, RootMateReport& did
         return std::nullopt;
       }
       ++did.moves;
-      // The move alone, on a copy: a legal turn when the obligations are met (T5) and no royal is left capturable (C4).
-      GameState after = root;
-      after.apply(m);
-      if (!after.obligations_met() || after.submission_status() != t5d::SubmitStatus::Safe) continue;
-      after.submit();
-      ++did.turns;
-      if (!seams_.in_check(after)) continue;
-      const std::uint64_t left = options_.root_mate_total - std::min(options_.root_mate_total, did.spent());
-      if (left == 0) {
-        did.end = RootMateEnd::Limit;
-        return std::nullopt;
+      try {
+        // The move alone, on a copy: a legal turn when the obligations are met (T5) and no royal is left capturable (C4).
+        GameState after = root;
+        after.apply(m);
+        if (!after.obligations_met() || after.submission_status() != t5d::SubmitStatus::Safe) continue;
+        after.submit();
+        ++did.turns;
+        if (!seams_.in_check(after)) continue;
+        const std::uint64_t left = options_.root_mate_total - std::min(options_.root_mate_total, did.spent());
+        if (left == 0) {
+          did.end = RootMateEnd::Limit;
+          return std::nullopt;
+        }
+        ++did.checks;
+        const t5d::MateResult mr =
+            seams_.detect_mate(after, t5d::Detector::Hypercuboid, budget(std::min(options_.root_mate_nodes, left), options_.root_mate_stored));
+        did.detector_nodes += mr.stats.nodes;
+        // In check, by the one function every verdict asks, and no legal turn, by a search that ran to its end: mated.
+        const bool none = mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate;
+        if (none && mr.stats.exhaustive && !mr.stats.stopped_by_budget) {
+          did.end = RootMateEnd::Mate;
+          return m;
+        }
+        if (mr.verdict == t5d::Outcome::Unknown) ++did.undecided;
+      } catch (const std::exception&) {
+        // Out of memory, say. It proves nothing of this move, as a generator that throws proves nothing of its node, and
+        // the search after the check must not lose its turn to it.
+        ++did.undecided;
       }
-      ++did.checks;
-      const t5d::MateResult mr =
-          seams_.detect_mate(after, t5d::Detector::Hypercuboid, budget(std::min(options_.root_mate_nodes, left), options_.root_mate_stored));
-      did.detector_nodes += mr.stats.nodes;
-      // In check, by the one function every verdict asks, and no legal turn, by a search that ran to its end: mated.
-      const bool none = mr.verdict == t5d::Outcome::Checkmate || mr.verdict == t5d::Outcome::Stalemate;
-      if (none && mr.stats.exhaustive && !mr.stats.stopped_by_budget) {
-        did.end = RootMateEnd::Mate;
-        return m;
-      }
-      if (mr.verdict == t5d::Outcome::Unknown) ++did.undecided;
     }
   }
   did.end = RootMateEnd::NoMate;

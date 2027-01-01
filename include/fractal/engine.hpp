@@ -73,12 +73,16 @@
 // at most N + t: the sum passes the cap by at most the thread count.
 //
 // THE ROOT'S MATE CHECK (search.hpp) comes before the main thread's first root. It enters no node, so
-// no node cap bounds it and its own limit does (SearchOptions::root_mate_total). Before each move it
-// asks SearchSeams::told_to_stop, which the engine answers from the stop flag, the halt and the wall
-// clock's hard limit (halted()) and not through a poll: a poll takes one node from the shared count, and
-// the check would spend a small cap before the search began. Told to stop, the check ends and the
-// first root is entered, so the engine still has a legal turn. The search of a mate it proves is over
-// at once: 0 nodes on the main thread, one info record of depth 1, and the helpers are halted.
+// no node cap bounds it and its own limit does (SearchOptions::root_mate_total) - not even where the
+// helpers use up a cap that the threads share, and so halt the run, while the main thread is checking.
+// Before each move it asks SearchSeams::told_to_stop, which the engine answers from the stop flag and
+// the wall clock's hard limit alone (told_to_stop()) and not through a poll: a poll takes one node from
+// the shared count, and the check would spend a small cap before the search began. Told to stop, the
+// check ends and the first root is entered: the engine then has a turn where that root's generator
+// yields one or its detector finds one at the first call. The retries after that call are the stop's and
+// the clock's to end, as they are without the check (above), and the check may have used some of that
+// time. The search of a mate it proves is over at once: 0 nodes on the main thread, one info record of
+// depth 1, and the helpers are halted.
 //
 // THE ROOT'S DETECTOR RETRIES (search.hpp, "The stop predicate"; base ruling 2). A root whose
 // generator yielded no turn asks its detector again, its budgets doubled, up to forty times.
@@ -513,9 +517,10 @@ class Engine {
  private:
   struct Run;
 
-  // stop() called, the run halted, or the wall clock's hard limit passed (which halts it): nothing is counted.
-  bool halted();
-  // A thread's stop predicate: halted(), or the node cap that several threads share, of which it takes one node.
+  // stop() called, or the wall clock's hard limit passed (which halts the run): nothing is counted.
+  bool told_to_stop();
+  // A thread's stop predicate: the run halted, told_to_stop(), or the node cap that several threads share, of which
+  // it takes one node.
   bool poll(int thread);
   void on_iteration(const IterationReport& it);
   void main_thread(Run* run);

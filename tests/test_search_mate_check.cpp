@@ -16,12 +16,14 @@
 //  - a move that stalemates is no mate (C5, C6), and the search goes on as with the check off;
 //  - a check that a quiet move on another board answers is no mate; without that piece it is one;
 //  - a move that is no turn by itself is dropped: another board left unplayed (T5), a pinned piece (C4);
+//  - a mate by a move onto an inactive timeline, where no other move mates;
 //  - over the turn starts of random games on small boards, the check's answer is the first, travelling moves
 //    first, of the one-move mates that generators alone find, and there is none where they find none;
-//  - where it proves no mate the search is the one with the check off, node for node;
+//  - where it proves no mate the search is the one with the check off, node for node, and stays so when one search is kept
+//    through a game;
 //  - NM15's second half: no mate that the engine's search claims with the check on is refuted by plain minimax;
 //  - the detector's budgets, a move's and the whole's, the whole's to the node;
-//  - what a detector must say to be believed: planted answers;
+//  - what a detector must say to be believed: planted answers, one that throws among them;
 //  - told to stop between two moves, by either seam, and the search that follows;
 //  - the node limit does not bind it.
 // The engine's side (one thread of several runs it; it looks at the clock; it takes nothing from a node cap that
@@ -32,6 +34,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -275,11 +278,15 @@ TEST(mate_check_a_mate_on_one_board_is_the_answer) {
     CHECK_EQ(text(run.out.turn->front()), std::string("(0T1)b1b7"));
     CHECK(told == run.out.iterations);
   }
-  // Nothing goes into the table: a second search over the same one, with the check off, finds it empty.
+  // Without deepening, one search at the depth asked, the check answers all the same.
+  SearchOptions flat = full(true);
+  flat.deepen = false;
+  check_answer("the mate in one, not deepening", s, run_search(boot(), s, 3, flat));
+  // Nothing goes into the table.
   Search search(boot(), full(true));
   const SearchOutcome out = search.run(s, 2);
   CHECK(out.turn_from == RootTurn::MateCheck);
-  CHECK(!search.table()->probe(s.zobrist()).has_value());
+  CHECK_EQ(search.table()->occupied(), std::size_t{0});
   // With the check off the search finds the same mate itself, exact, from its nodes.
   const Run off = run_search(boot(), s, 1, full(false));
   CHECK(off.out.result == (SearchResult{fractal::mating_at(1), Bound::Exact, true}));
@@ -411,6 +418,30 @@ std::optional<std::vector<Move>> one_move_mates(const GameState& s, std::size_t 
   return out;
 }
 
+TEST(mate_check_a_move_onto_an_inactive_timeline_mates) {
+  // Every board where it is White's or Black's turn can be landed on, an inactive timeline's too (an inactive timeline is left
+  // out of the present and of nothing else). At the last turn start of each of these seeded games that is where every mate by one
+  // move lands.
+  struct Game {
+    const char* variant;
+    std::uint64_t seed;
+    int turns;
+  };
+  std::string found;
+  for (const Game& g : {Game{"Very Small - Open", 313, 7}, Game{"Very Small", 124, 8}, Game{"Very Small", 191, 10}}) {
+    std::vector<Pos> starts;
+    add_seeded_game(starts, g.variant, g.seed, g.turns);
+    const Pos& p = starts.back();
+    REQUIRE(!p.state.inactive_timelines().empty());
+    const Run run = run_search(boot(), p.state, 1, check_alone());
+    check_answer(p.name, p.state, run);
+    REQUIRE(run.out.turn.has_value());
+    CHECK(!p.state.active(run.out.turn->front().to_timeline));
+    found += (found.empty() ? "" : ", ") + text(run.out.turn->front());
+  }
+  std::printf("  three positions whose only mates by one move land on an inactive timeline, each found: %s\n", found.c_str());
+}
+
 TEST(mate_check_finds_exactly_the_one_move_mates_that_generators_find) {
   std::size_t compared = 0;
   std::size_t with_mate = 0;
@@ -486,6 +517,61 @@ TEST(mate_check_with_no_mate_proven_the_search_is_the_same) {
   CHECK(checks > 0);
 }
 
+TEST(mate_check_a_search_kept_through_a_game_stays_the_same) {
+  // The engine keeps one search from turn to turn, with its table and its history. So two are kept here over the turn starts
+  // of whole games, one with the check on and one with it off, and every search of theirs is the same until the check mates:
+  // it leaves nothing behind that a later turn could read, and takes nothing away. The history is compared as well.
+  const auto make = [](bool check) {
+    SearchOptions o = full(check);
+    o.node_limit = 300;
+    return std::make_unique<Search>(boot(), o);
+  };
+  std::unique_ptr<Search> on;
+  std::unique_ptr<Search> off;
+  std::size_t games = 0;
+  std::size_t searches = 0;
+  std::size_t checks = 0;
+  std::size_t remembered = 0;
+  bool taken = false;
+  std::size_t game = 0;
+  for (const Pos& p : random_starts()) {
+    if (p.name.ends_with(", turn 1")) {
+      taken = game++ % (every_position() ? 12 : 3) == 0;
+      if (taken) {
+        ++games;
+        on = make(true);
+        off = make(false);
+      }
+    }
+    if (!taken) continue;
+    const SearchOutcome a = on->run(p.state, 3);
+    const SearchOutcome b = off->run(p.state, 3);
+    if (a.mate_check.end == RootMateEnd::Mate) {
+      taken = false;  // the game would be over
+      continue;
+    }
+    ++searches;
+    checks += a.mate_check.checks;
+    bool history = true;
+    t5d::MoveList moves;
+    t5d::generate_moves(p.state, moves);
+    for (const Move& m : moves) {
+      const int kept = off->history().value(p.state.to_move(), m);
+      history = history && on->history().value(p.state.to_move(), m) == kept;
+      remembered += kept != 0 ? 1 : 0;
+    }
+    if (!same(a, b) || !history) {
+      fail(p.name + ": the search kept from turn to turn is not the one with the check off" + (history ? "" : ", nor its history"));
+      taken = false;
+    }
+  }
+  std::printf("  %zu games, %zu searches with the table and history carried on: equal with the check on and off, %zu checks answered on the way, %zu moves with a history\n", games, searches, checks,
+              remembered);
+  CHECK(searches > 0);
+  CHECK(remembered > 0);
+  CHECK(checks > 0);
+}
+
 TEST(mate_check_nm15_no_mate_claimed_that_plain_minimax_refutes) {
   // NM15's second half: with the pruning, the reductions, the null move, the candidate limit and the check on, a proven win is
   // a win of plain minimax at least as soon, and a proven loss a loss. Plain minimax takes its verdicts from a generator run to
@@ -543,6 +629,15 @@ MateResult logging_detector(const GameState& s, Detector d, const SearchBudget& 
   g_log->budgets.push_back(b);
   g_log->spent.push_back(r.stats.nodes);
   g_log->hypercuboid = g_log->hypercuboid && d == Detector::Hypercuboid;
+  return r;
+}
+
+// Spends all it is given and decides nothing.
+MateResult spends_all(const GameState&, Detector, const SearchBudget& b) {
+  MateResult r;
+  r.verdict = Outcome::Unknown;
+  r.stats.stopped_by_budget = true;
+  r.stats.nodes = b.max_nodes;
   return r;
 }
 
@@ -615,6 +710,17 @@ TEST(mate_check_the_budgets_of_a_move_and_of_the_whole) {
   CHECK(undecided.out.mate_check.checks > 0);
   CHECK_EQ(undecided.out.mate_check.undecided, undecided.out.mate_check.checks);
   check_same_search(chosen->name + ", one node a call", boot(), s, 1, starved);
+  // What an undecided call spent counts towards the whole as well: four calls of 300 pass a limit of 1,000.
+  SearchOptions spending = full(true);
+  spending.root_mate_nodes = 300;
+  spending.root_mate_total = 1000;
+  SearchSeams spender;
+  spender.detect_mate = &spends_all;
+  const Run limited = run_search(boot(), s, 1, spending, spender);
+  CHECK(limited.out.mate_check.end == RootMateEnd::Limit);
+  CHECK(limited.out.mate_check.checks >= 3 && limited.out.mate_check.checks <= 4);
+  CHECK_EQ(limited.out.mate_check.undecided, limited.out.mate_check.checks);
+  CHECK(limited.out.mate_check.spent() <= 1000);
   std::printf("  %s: the mate took %llu (%llu moves, %llu checks): found with that much, not with one less; under 777 a call and 900 in all, %llu calls%s\n", chosen->name.c_str(),
               static_cast<unsigned long long>(spent), static_cast<unsigned long long>(whole.out.mate_check.moves), static_cast<unsigned long long>(whole.out.mate_check.checks),
               static_cast<unsigned long long>(r.checks), capped ? ", one of them given what was left" : "");
@@ -633,6 +739,7 @@ MateResult says_mate_stopped(const GameState&, Detector, const SearchBudget&) { 
 MateResult says_unknown(const GameState&, Detector, const SearchBudget&) { return planted(Outcome::Unknown, false, true); }
 MateResult says_ongoing(const GameState&, Detector, const SearchBudget&) { return planted(Outcome::Ongoing, false, false); }
 MateResult says_stalemate(const GameState&, Detector, const SearchBudget&) { return planted(Outcome::Stalemate, true, false); }
+MateResult throws(const GameState&, Detector, const SearchBudget&) { throw std::bad_alloc(); }
 bool never_in_check(const GameState&) { return false; }
 
 TEST(mate_check_what_a_detector_must_say_to_be_believed) {
@@ -645,7 +752,8 @@ TEST(mate_check_what_a_detector_must_say_to_be_believed) {
   };
   // Only a search that ran to its end proves that there is no legal turn; with check status asked of in_check, its own split
   // between checkmate and stalemate is not read (as at a node: search.hpp, "The budget rule").
-  for (const Plant& p : {Plant{"checkmate, not exhaustive", &says_mate_unfinished, false, false}, Plant{"checkmate, stopped by its budget", &says_mate_stopped, false, false},
+  // One that throws, out of memory say, proves nothing either, and doesn't cost the search its answer.
+  for (const Plant& p : {Plant{"one that throws", &throws, false, true}, Plant{"checkmate, not exhaustive", &says_mate_unfinished, false, false}, Plant{"checkmate, stopped by its budget", &says_mate_stopped, false, false},
                          Plant{"unknown", &says_unknown, false, true}, Plant{"a legal turn", &says_ongoing, false, false}, Plant{"no legal turn, called a stalemate", &says_stalemate, true, false}}) {
     SearchSeams seams;
     seams.detect_mate = p.detect;
@@ -663,7 +771,7 @@ TEST(mate_check_what_a_detector_must_say_to_be_believed) {
   CHECK(none.out.mate_check.end == RootMateEnd::NoMate);
   CHECK_EQ(none.out.mate_check.checks, std::uint64_t{0});
   CHECK(none.out.mate_check.turns > 0);
-  std::printf("  an answer of checkmate that is unfinished or stopped, unknown, and a legal turn: no mate, the same search as with the check off; no legal turn in check: "
+  std::printf("  a throw, an answer of checkmate that is unfinished or stopped, unknown, and a legal turn: no mate, the same search as with the check off; no legal turn in check: "
               "a mate; not in check: not asked\n");
 }
 

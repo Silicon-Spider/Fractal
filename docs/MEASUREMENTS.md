@@ -2388,6 +2388,12 @@ undecided: game 556 (game 556 nodes 258 | source set-up Misc - Timeline Battlegr
 
 860 of the 1,000 games end in a verdict, where 857 did; 139 at the cap, where 141 did; and 1 undecided, where 2 did. 823 end in mate, where 816 did. No game had a fault. **So the clause is not met, by 1 game of 1,000:** game 556, which was undecided before too. Game 484, the other one then, now ends: mate.
 
+### The undecided game
+
+| Game | Start | N | Opening | Engine turns | T | Boards | Timelines | Alone, with the recheck on (the detector under 102,400,000 nodes) |
+| ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 556 | set-up Misc - Timeline Battleground | 258 | 4 of 6 | 8 | 12 | 143 | 16 | A legal turn exists |
+
 ### What the check costs
 
 A scratch program ran the check alone, with no limit on the whole of it, at the 15,371 start positions and at the 1,902 turn starts of NM16's every 25th game. What it spent is one for each move played, plus the detector's nodes.
@@ -2395,9 +2401,29 @@ A scratch program ran the check alone, with no limit on the whole of it, at the 
 | Turn starts | Median | 90% | 99% | 99.9% | Most |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Start positions with no mate found (14,917): spent | 109 | 345 | 1,672 | 8,843 | 19,091 |
-| The same: microseconds | 74 | 235 | 6,609 | 11,900 | 72,176 |
 | Start positions with a mate found (454): spent | 267 | 2,745 | 15,305 | 210,458 | 210,458 |
 | Self-play with no mate found (1,881): spent | 33 | 178 | 689 | 4,643 | 7,102 |
-| The same: microseconds | 57 | 148 | 645 | 3,663 | 10,244 |
 
-The means are 363 and 94 microseconds. The times are from a busy machine; what was spent is exact. All 454 mates were confirmed by a turn generator run to its end, in at most 10,808 nodes. 429 of them are among the 475 that the enumeration knows, and 25 are at positions that it can't decide.
+The time, in microseconds: the least of five runs at each position, with the limits as built.
+
+| Turn starts | Median | 90% | 99% | 99.9% | Most | Mean |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Start positions, no mate (14,917) | 62 | 159 | 610 | 3,769 | 37,732 | 103 |
+| Start positions, a mate (453) | 94 | 922 | 24,985 | 96,438 | 96,438 | 1,148 |
+| Start position at the limit (1) | 320,688 | 320,688 | 320,688 | 320,688 | 320,688 | 320,688 |
+| Self-play, no mate (1,881) | 32 | 101 | 569 | 2,301 | 3,227 | 62 |
+| Self-play, a mate (21) | 45 | 475 | 1,115 | 1,115 | 1,115 | 167 |
+
+At the 1,881 self-play positions a search of 300 nodes with the check off took 40,332 at the median, 109,124 at 90% and 102,205 on average, so the check is 0.06% of the two together.
+
+All 454 mates were confirmed by a turn generator run to its end, in at most 10,808 nodes. 429 of them are among the 475 that the enumeration knows, and 25 are at positions that it can't decide.
+
+### A match, the check on against off
+
+A scratch match, not a test under §12.3: this search against itself with the check off, one thread and 300 nodes a turn each, both with the engine's own budgets and the bootstrap net. 400 turn starts of the start games, each played twice with the colours exchanged. A game ends at a proven mate, at mate or stalemate, or as a draw at 200 turns or 150 boards.
+
+| Won | Lost | Drawn | Elo (95%, by pairs) |
+| ---: | ---: | ---: | ---: |
+| 374 | 231 | 195 | +62.8 (50.0 to 75.7) |
+
+The two sides play the same moves until the check finds a mate that the other search misses, so this shows the size of the gain.

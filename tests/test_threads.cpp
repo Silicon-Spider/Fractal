@@ -57,7 +57,9 @@
 // 17. The root's mate check (search.hpp) takes no node of a cap that threads share: with more looks
 //     than the cap has nodes, the nodes still pass the cap.
 // 18. The main thread alone runs it: on a mate in one the helper enters a node.
-// 19. NM16's count of mates in one under `--jobs` (tools/bench/mates_in_one.hpp): three threads print what one prints.
+// 19. It goes on where a helper has used up the cap they share, which halts the run: the mate is found.
+// 20. NM16's count of mates in one under `--jobs` (tools/bench/mates_in_one.hpp): three threads print what one prints,
+//     in whatever order they finish.
 //
 // Cases 10 to 13 hold what a helper did, and whether a helper gets to search, or to poll, before
 // the main thread ends the go is thread timing's choice (a helper that starts after the run has
@@ -960,16 +962,55 @@ TEST(threads_the_mate_check_is_the_main_threads_alone) {
   std::printf("  a mate in one with two threads (go %d of at most 20): the main thread's answer with no node of its own, while the helper searched\n", tries);
 }
 
+TEST(threads_the_mate_check_goes_on_past_a_cap_that_the_helpers_use_up) {
+  const Watchdog dog("threads_the_mate_check_goes_on_past_a_cap_that_the_helpers_use_up");
+  // A mate in one, two threads, and a cap of 20 nodes that they share. The main thread is held at its looks until the helper
+  // has ended, which it does by using up the cap: that halts the run, and every poll then says stop. The check enters no node,
+  // so it goes on to the mate all the same. (Whether the helper starts in time is thread timing's choice: at most 20 tries.)
+  int tries = 0;
+  bool used_up = false;
+  for (; tries < 20 && !used_up; ++tries) {
+    std::atomic<int> main_reads{0};
+    std::atomic<bool> helper_ended{false};
+    fractal::EngineSeams seams;
+    seams.on_thread = [](int i) { tl_search_thread = i; };
+    seams.on_thread_end = [&helper_ended](int i) {
+      if (i == 1) helper_ended.store(true);
+    };
+    seams.clock_us = [&]() -> std::int64_t {
+      if (tl_search_thread == 0 && main_reads.fetch_add(1) >= 1) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!helper_ended.load() && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+      }
+      return 0;
+    };
+    Engine e(seams);
+    setup(e, 2);
+    REQUIRE(!e.set_position(position_of_state(mate_in_one())));
+    Collector c;
+    GoLimits l = nodes_limit(20);
+    l.movetime = 100000;  // a hard limit, so that every look reads the clock
+    REQUIRE_EQ(run_go(e, c, l), std::size_t{1});
+    const EndRecord& r = c.ends.back();
+    REQUIRE_EQ(r.kind, EndKind::Turn);
+    CHECK(r.turn_from == fractal::RootTurn::MateCheck);
+    REQUIRE_EQ(r.thread_nodes.size(), std::size_t{2});
+    used_up = r.thread_nodes[1] > 20;
+  }
+  REQUIRE(used_up);
+  std::printf("  the helper used up a cap of 20 nodes while the main thread was checking, and the mate was found (go %d of at most 20)\n", tries);
+}
+
 namespace {
 
 // The text of `fractal-searchcheck --mates all` over `set` under `jobs` jobs, its lines with seconds left out; the exit status.
-std::pair<int, std::string> mates_mode(const std::vector<t5d::GameState>& set, int jobs) {
+std::pair<int, std::string> mates_mode(const std::vector<t5d::GameState>& set, int jobs, const fractal_mates::Seams& seams = {}) {
   const fractal_test::OwnDir dir("mates_mode");
   const std::string path = (dir.path() / "text.txt").string();
   std::FILE* out = std::fopen(path.c_str(), "w");
   if (out == nullptr) throw std::runtime_error("cannot write " + path);
   const int status = fractal_mates::run_program({"--mates", "all", "--records", dir.path().string(), "--jobs", std::to_string(jobs)},
-                                                [&set](const std::string&) { return set; }, out);
+                                                [&set](const std::string&) { return set; }, out, seams);
   std::fclose(out);
   std::ifstream in(path);
   std::string text;
@@ -995,6 +1036,17 @@ TEST(threads_the_mates_mode_side_by_side_prints_the_same) {
   CHECK_EQ(three.first, 0);
   CHECK_EQ(three.second, one.second);
   CHECK(one.second.find("found at depth one: 1\n") != std::string::npos);
+  // The same where a position begun first is finished after three others: the verdicts are taken in the positions' order.
+  std::atomic<int> looked{0};
+  fractal_mates::Seams late;
+  late.on_outcome = [&looked](fractal::SearchOutcome&) {
+    if (looked.fetch_add(1) != 0) return;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (looked.load() < 4 && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+  };
+  const auto disordered = mates_mode(set, 3, late);
+  CHECK_EQ(disordered.first, 0);
+  CHECK_EQ(disordered.second, one.second);
   // A search that throws, here at a position in the middle of a turn, is an error of the run under either: exit 2.
   set.push_back(mid_turn_of(position_of("Very Small")).state);
   CHECK_EQ(mates_mode(set, 1).first, 2);

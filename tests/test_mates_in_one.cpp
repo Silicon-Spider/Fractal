@@ -1850,10 +1850,31 @@ TEST(mates_a_second_judge_confirms_or_refutes_the_detectors_mate) {
     }
   }
   REQUIRE(checking.has_value());
+  // The naive detector's word on the same three, and nothing where it does not finish.
+  CHECK(fm::naive_word(fractal_test::hand_built_checkmate(), b) == std::optional<bool>(true));
+  CHECK(fm::naive_word(fractal_test::hand_built_stalemate(), b) == std::optional<bool>(false));
+  CHECK(fm::naive_word(s, b) == std::optional<bool>(false));
+  fm::Budgets starved;
+  starved.detector_nodes = 1;
+  CHECK(!fm::naive_word(fractal_test::hand_built_checkmate(), starved).has_value());
+  // It overrules the generator, which shares its search with the other detector, and its silence changes nothing.
+  CHECK(fm::weigh(fm::Judge::NoTurn, false) == fm::Judge::Refuted);
+  CHECK(fm::weigh(fm::Judge::NoTurn, true) == fm::Judge::NoTurn);
+  CHECK(fm::weigh(fm::Judge::NoTurn, std::nullopt) == fm::Judge::NoTurn);
+  CHECK(fm::weigh(fm::Judge::Unfinished, true) == fm::Judge::Unfinished);
   // One node does not bring the generator to its end.
   fm::Budgets one;
   one.generator_nodes = 1;
   CHECK(fm::judge_mate(fractal_test::hand_built_checkmate(), one) == fm::Judge::Unfinished);
+  // Left so, the claim stands on the detector's word, and is counted as unfinished and not as confirmed.
+  fm::Examiner hurried(boot(), program_search(), one);
+  const fm::Verdict left = hurried.examine(one_board());
+  CHECK(left.look.judge == fm::Judge::Unfinished);
+  CHECK(left.look.turn_check == fm::TurnCheck::Mates);
+  fm::Tally unfinished;
+  fm::add(unfinished, {one_board(), "here", 1}, left);
+  CHECK_EQ(unfinished.judged_unfinished, std::size_t{1});
+  CHECK_EQ(unfinished.judged_no_turn, std::size_t{0});
   // Through the examination: a search that claims that checking turn mates, and a detector that says so too. The detector's
   // word alone would count it found; the judge makes it a false mate, and a finding.
   fm::Seams lying;
@@ -1866,7 +1887,7 @@ TEST(mates_a_second_judge_confirms_or_refutes_the_detectors_mate) {
   CHECK(v.look.judge == fm::Judge::Refuted);
   CHECK(v.look.turn_check == fm::TurnCheck::NotMate);
   CHECK(v.cls == fm::Class::FalseMate);
-  CHECK(fm::finding_line({s, "here", 1}, v).find("a turn generator refutes it") != std::string::npos);
+  CHECK(fm::finding_line({s, "here", 1}, v).find("the second judge refutes it") != std::string::npos);
   fm::Tally t;
   fm::add(t, {s, "here", 1}, v);
   CHECK_EQ(t.judged_refuted, std::size_t{1});
@@ -1875,7 +1896,7 @@ TEST(mates_a_second_judge_confirms_or_refutes_the_detectors_mate) {
   Records r;
   const Ran ran = program(r, r.base());
   CHECK_EQ(ran.status, 0);
-  CHECK(has(ran.text, "run to its end, without the detector: 1 confirmed, 0 refuted, 0 not finished"));
+  CHECK(has(ran.text, "run to its end: 1 confirmed (1 of them by the naive detector too, which shares no search with it), 0 refuted, 0 not finished"));
   std::printf("  checkmate confirmed, a stalemate and an answered check refuted, one node unfinished; a mate that the search and a lying detector agree on is a false mate\n");
 }
 

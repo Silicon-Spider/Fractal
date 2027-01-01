@@ -473,7 +473,8 @@
 //    submitted, and unless t5d::in_check then says that the opponent is in check it is no mate. Else the
 //    depth-first detector is asked of that position, with at most root_mate_nodes nodes and
 //    root_mate_stored positions held. A terminated search that found no legal turn there proves the mate
-//    (check status is in_check's, as at every verdict); a stopped one proves nothing.
+//    (check status is in_check's, as at every verdict); one that stops, or throws, proves nothing, and
+//    the next move is tried.
 //  - THE FIRST MATE PROVEN IS THE ANSWER: the move is the outcome's turn (RootTurn::MateCheck) and its
 //    whole line, and the result is (mating_at(1), LOWER, proven) - LOWER because the other turns were
 //    not searched, as at a node that skipped a turn; a proven win needs one legal turn that reaches a
@@ -486,9 +487,10 @@
 //    count and never a clock, so a node-limited search stays deterministic. The node limit does not bind
 //    the check, which enters no node.
 //  - TOLD TO STOP. Before each move it asks SearchSeams::told_to_stop, or where that is not set the stop
-//    predicate. Told to stop, it ends with no mate; the first root is entered as always, and is stopped
-//    in its turn, with a legal turn in hand. (Those questions to the stop predicate are beyond the count
-//    of THE STOP PREDICATE, above; RootMateReport::looks counts them.)
+//    predicate. Told to stop, it ends with no mate; the first root is entered as always, and stopped in
+//    its turn, the first turn its generator yields in hand. A detector call, once made, is not
+//    interrupted. (Those questions to the stop predicate are beyond the count of THE STOP PREDICATE,
+//    above.)
 //  - IT ALONE, AND ONLY AT THE ROOT, plays a move to find out whether it is legal, and asks the detector
 //    where no generator stopped, playing the turn that the detector proves to mate. Everywhere else a
 //    turn is the generator's, the detector's witness, or a hint replayed whole.
@@ -1760,7 +1762,7 @@ struct SearchSeams {
   /// was exhausted having yielded no turn, or whose detector's terminated search proved there is
   /// none. At a q-node with turns left, asked for its check status unless the royal flag spares
   /// the call (header comment, "The horizon", and flag_covers_check). The root's mate check asks
-  /// it, and the detector below, of the position that each of its turns reaches.
+  /// it of the position that each of its turns reaches, and the detector below where it says check.
   bool (*in_check)(const t5d::GameState&) = &t5d::in_check;
   /// The depth-first detector, always given a budget.
   t5d::MateResult (*detect_mate)(const t5d::GameState&, t5d::Detector, const t5d::SearchBudget&) = &t5d::detect_mate;
@@ -1815,11 +1817,11 @@ const char* root_mate_end_name(RootMateEnd e) noexcept;
 /// the counters.
 struct RootMateReport {
   RootMateEnd end = RootMateEnd::NotRun;
-  std::uint64_t looks = 0;           // times it asked whether to stop
+  std::uint64_t looks = 0;           // moves before which it asked whether to stop (a seam set or not)
   std::uint64_t moves = 0;           // moves played on a copy
   std::uint64_t turns = 0;           // ... that were legal turns by themselves
   std::uint64_t checks = 0;          // ... that gave check: detector calls
-  std::uint64_t undecided = 0;       // ... that the detector's budget stopped
+  std::uint64_t undecided = 0;       // moves left undecided: the detector's budget stopped it, or the trial threw
   std::uint64_t detector_nodes = 0;  // summed over the calls
 
   /// What it spent of root_mate_total.

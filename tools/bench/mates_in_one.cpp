@@ -196,6 +196,18 @@ Judge judge_mate(const GameState& mated, const Budgets& b, const Seams& seams) {
   }
 }
 
+std::optional<bool> naive_word(const GameState& mated, const Budgets& b) {
+  try {
+    const t5d::MateResult r = t5d::detect_mate(mated, t5d::Detector::Naive, detector_budget(b));
+    if (r.verdict == t5d::Outcome::Unknown) return std::nullopt;
+    return r.verdict == t5d::Outcome::Checkmate;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+Judge weigh(Judge generator, std::optional<bool> naive) noexcept { return naive == std::optional<bool>(false) ? Judge::Refuted : generator; }
+
 // ---- the class ---------------------------------------------------------------------------------
 
 Class classify(const Enumeration& e, const SearchLook& look) noexcept {
@@ -299,6 +311,11 @@ SearchLook Examiner::look(const GameState& s, const std::optional<GameState>& wi
       // The mate judged again without the detector (header comment, "The second judge").
       if (lk.turn_check == TurnCheck::Mates) {
         lk.judge = judge_mate(*after, budgets_, seams_);
+        if (lk.judge != Judge::Refuted) {
+          const std::optional<bool> naive = naive_word(*after, budgets_);
+          lk.naive_confirmed = naive == std::optional<bool>(true);
+          lk.judge = weigh(lk.judge, naive);
+        }
         if (lk.judge == Judge::Refuted) lk.turn_check = TurnCheck::NotMate;
       }
     }
@@ -366,7 +383,7 @@ std::string finding_line(const Position& p, const Verdict& v) {
   std::string s = std::string(class_name(v.cls)) + " at " + p.where + " (" + std::to_string(p.boards) + " boards): " + existence_name(e.existence);
   if (e.existence == Existence::Mate) s += ", witness " + fractal::write_turn(e.witness);
   s += "; the search: " + result_text(k.result) + ", depth " + std::to_string(k.depth) + ", " + turn_check_name(k.turn_check) +
-       (k.judge == Judge::Refuted ? " (the detector says it does, a turn generator refutes it)" : "") + ", turn " +
+       (k.judge == Judge::Refuted ? " (the detector says it does, the second judge refutes it)" : "") + ", turn " +
        (k.turn ? fractal::write_turn(*k.turn) : std::string("none")) + "; root " + fractal::node_end_name(k.root_end) +
        (k.root_skipped ? " (skipped a turn)" : "") + ", " + std::to_string(k.root_yielded) + " turns yielded, " + std::to_string(k.root_searched) +
        " searched, its generator stopped by " + fractal::budget_stop_name(k.root_generator_stop);
@@ -420,6 +437,7 @@ void add(Tally& t, const Position& p, const Verdict& v) {
   t.witness_rejected += e.witness_rejected;
   t.search_nodes += v.look.counters.nodes;
   if (v.look.judge == Judge::NoTurn) ++t.judged_no_turn;
+  if (v.look.judge == Judge::NoTurn && v.look.naive_confirmed) ++t.judged_naive;
   if (v.look.judge == Judge::Refuted) ++t.judged_refuted;
   if (v.look.judge == Judge::Unfinished) ++t.judged_unfinished;
   if (e.generator_stop == fractal::BudgetStop::Memory) ++t.generator_memory_stops;
@@ -785,9 +803,9 @@ int run(const std::vector<std::string>& args, const std::function<std::vector<Ga
   std::fprintf(out, "stops by the memory ceiling, an estimate in bytes whose reach may differ by target (0 for a checksum every target "
               "shares): enumerations %zu, detector calls %llu\n",
               t.generator_memory_stops, static_cast<unsigned long long>(t.detector_memory_stops));
-  std::fprintf(out, "the search's mates judged again by a turn generator run to its end, without the detector: %zu confirmed, %zu refuted, %zu not "
-              "finished within the enumeration's budget\n",
-              t.judged_no_turn, t.judged_refuted, t.judged_unfinished);
+  std::fprintf(out, "the search's mates judged again by a turn generator run to its end: %zu confirmed (%zu of them by the naive detector too, which "
+              "shares no search with it), %zu refuted, %zu not finished within the enumeration's budget\n",
+              t.judged_no_turn, t.judged_naive, t.judged_refuted, t.judged_unfinished);
   std::fprintf(out, "search nodes: %llu; the whole run %.1f s\n", static_cast<unsigned long long>(t.search_nodes), total);
   for (const std::string& u : t.undecided) std::fprintf(out, "  undecided %s\n", u.c_str());
   std::fprintf(out, "checksum over (class, existence, turns, detector calls, the search's claim) of every position in order: %llu\n",
