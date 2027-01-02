@@ -1,0 +1,1394 @@
+diff --git a/engine/include/t5d/failures.hpp b/engine/include/t5d/failures.hpp
+new file mode 100644
+index 0000000..b82e865
+--- /dev/null
++++ b/engine/include/t5d/failures.hpp
+@@ -0,0 +1,182 @@
++// t5d/failures.hpp: what one turn generator found to fail, kept for the next one of the same side to move (prototype, reuse
++// switches `carry` and `carry1`, t5d/reuse.hpp). Fractal's own; not copied.
++//
++// A generator's stored failure says: no legal turn takes one of these options on each of these boards. It is written in
++// options, which every position numbers afresh, so it dies with its generator. But what made it is one capture of a royal,
++// and a capture is a LINE over boards: a piece of the opponent's at one end, the royal at the other, nothing between. Here
++// the failure is kept as that line, in coordinates. The next generator asks each line what it says at its own position, and
++// knows it before its first box. (Keeping what a failure taught is Dechter's, "Enhancement schemes for constraint
++// processing", 1990; keeping it from one search to the next is what incremental SAT solvers do: Een and Sorensson,
++// "Temporal induction by incremental SAT solving", 2003.)
++//
++// WHEN A LINE HOLDS. Place p of a line (p = 0 the attacker's, p = steps the royal's) is on timeline l + p*dl, at half-turn
++// h + 2*p*dt, on the square p steps along. At the start of a turn the line rules out every turn that meets all of this:
++//   1. The attacker is the opponent's.
++//   2. A place on a board that stands already: the board exists, and the square holds what the line has there (the attacker,
++//      the royal, or nothing), moved or unmoved alike. No turn changes a board that stands.
++//   3. The attacker's board is the last of its timeline when the turn is over: the last one now, on a timeline the mover
++//      can't play; or the one a turn adds to it. From any other board nothing moves.
++//   4. A place one half-turn past the last board of a timeline the mover can play: the turn plays that board, and leaves
++//      there what the line has. (Leaving the board unplayed makes no board, and a slide doesn't cross a missing one.)
++//   5. A place on a timeline that doesn't exist yet: the turn creates it. New timelines are numbered outwards on the mover's
++//      side in the order they are made, so the timeline's number is a place in the creation order; the creation made at that
++//      place must start its board at the line's half-turn, with what the line has there. No line may touch two of them.
++//   6. A line inside one new board holds for every creation, of any board and at any place in the order, whose new board has
++//      the attacker, the royal and nothing between. Its timeline and half-turn are not kept: they say nothing.
++//   A place anywhere else: the line can't hold.
++// This needs the default readings of four rules: past_self_blocks, not sliders_cross_void, inactive_history_is_destination,
++// turn_zero_reachable. Under any other nothing is carried. A line is asked at the position itself, so no position makes it
++// stale. Other rules do: that the attacker takes along the line is what the rules it was found under say, and the line
++// doesn't name them. So a store holds the lines of one ruleset, and empties itself when it is used under another.
++#ifndef T5D_FAILURES_HPP
++#define T5D_FAILURES_HPP
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <functional>
++#include <memory>
++#include <type_traits>
++#include <vector>
++
++#include "t5d/move.hpp"
++
++namespace t5d {
++
++class GameState;
++
++namespace detail {
++
++/// One capture of a royal, in coordinates (the header comment). Compared and hashed as its bytes: no holes.
++struct FailureLine {
++  std::int16_t timeline = 0;   // the attacker's board (both 0 for a line inside a new board)
++  std::int16_t half_turn = 0;
++  std::int8_t square = 0;      // the attacker's square
++  std::int8_t x = 0;           // one step: file, rank, timeline, and whole turns
++  std::int8_t y = 0;
++  std::int8_t l = 0;
++  std::int8_t t = 0;
++  std::uint8_t steps = 1;      // the royal is this many steps away
++  std::uint8_t attacker = 0;   // Piece codes, without the unmoved flag
++  std::uint8_t royal = 0;
++  std::uint8_t inside = 0;     // 1: the whole line lies in one board the turn creates (6)
++  std::uint8_t unused[3] = {};
++
++  friend bool operator==(const FailureLine& a, const FailureLine& b) noexcept { return std::memcmp(&a, &b, sizeof(FailureLine)) == 0; }
++};
++static_assert(sizeof(FailureLine) == 16 && std::has_unique_object_representations_v<FailureLine>);
++
++/// The lines one side's generators found, each once, in the order they were found. Owned by the search that owns the
++/// generators, one for each side to move, and emptied when the search begins; used by one thread.
++class FailureStore {
++ public:
++  /// Every generator asks every line, and its budget isn't charged for it, so this bounds that work. (The most lines a side
++  /// had in 49 searches of 100,000 nodes, in five long or wide games: 226.)
++  static constexpr std::size_t kMostLines = 4096;
++  static constexpr int kAnyBoards = 1 << 20;
++
++  /// A generator uses only what restricts at most so many boards at its own position (kAnyBoards: everything; 0: nothing, it
++  /// only adds).
++  void set_most_boards(int most) noexcept { most_boards_ = most; }
++  /// A new search begins: nothing is kept.
++  void clear() noexcept {
++    lines_.clear();
++    index_.clear();
++  }
++  /// The lines are read and added to under this ruleset (RuleOptions::ruleset_id()) from now on; those of another go.
++  void use_under(std::uint32_t ruleset) noexcept {
++    if (ruleset == ruleset_) return;
++    clear();
++    ruleset_ = ruleset;
++  }
++
++  int most_boards() const noexcept { return most_boards_; }
++  std::size_t size() const noexcept { return lines_.size(); }
++  const FailureLine& operator[](std::size_t i) const noexcept { return lines_[i]; }
++  std::size_t bytes() const noexcept {
++    return lines_.capacity() * sizeof(FailureLine) + index_.capacity() * sizeof(std::uint32_t);
++  }
++
++  /// A generator found this line. A full store takes no new one.
++  void found(const FailureLine& line) {
++    if (on_found) on_found(line);
++    if (index_.empty()) build_index(1024);
++    std::size_t at = home(line);
++    for (; index_[at] != 0; at = (at + 1) & (index_.size() - 1)) {
++      if (lines_[index_[at] - 1] == line) return;
++    }
++    if (lines_.size() >= kMostLines) return;
++    lines_.push_back(line);
++    index_[at] = static_cast<std::uint32_t>(lines_.size());
++    if (lines_.size() * 2 > index_.size()) build_index(index_.size() * 2);
++  }
++  /// Called with each line a generator finds (a test's or a tool's way to watch). Empty: never.
++  std::function<void(const FailureLine&)> on_found;
++
++ private:
++  std::size_t home(const FailureLine& line) const noexcept {
++    std::uint64_t w[2];
++    std::memcpy(w, &line, sizeof(line));
++    std::uint64_t h = (w[0] ^ (w[0] >> 32)) * 0x9e3779b97f4a7c15u;
++    h = (h ^ (h >> 29) ^ w[1]) * 0xbf58476d1ce4e5b9u;
++    return static_cast<std::size_t>(h ^ (h >> 32)) & (index_.size() - 1);
++  }
++  void build_index(std::size_t slots) {  // a power of two; an index + 1 a slot, 0 empty
++    index_.assign(slots, 0);
++    for (std::size_t i = 0; i < lines_.size(); ++i) {
++      std::size_t at = home(lines_[i]);
++      while (index_[at] != 0) at = (at + 1) & (slots - 1);
++      index_[at] = static_cast<std::uint32_t>(i + 1);
++    }
++  }
++
++  std::vector<FailureLine> lines_;
++  std::vector<std::uint32_t> index_;
++  std::uint32_t ruleset_ = 0;  // the lines' own; 0 is the default rules'
++  int most_boards_ = kAnyBoards;
++};
++
++/// For the tests of the condition (tools/bench/fractal_failures.cpp): the reading a generator makes of a line, asked at one
++/// position, and whether it rules out a given turn. One clause of the condition can be left out, to see that the tests
++/// notice.
++class FailureProbe {
++ public:
++  enum class LeftOut : std::uint8_t {
++    Nothing = 0,
++    Side,        // 1
++    Standing,    // 2, what a square of a standing board holds
++    LastBoard,   // 3
++    Played,      // 4, that the board is played
++    Left,        // 4, what the option leaves there
++    OneTimeline, // 5, no second new timeline
++    Place,       // 5, the place in the creation order
++    HalfTurn,    // 5, the new board's half-turn
++    NewBoard,    // 5, what the new board holds
++    Inside,      // 6, what the new board holds
++  };
++  static constexpr int kClauses = 10;
++
++  /// `turn_start` must outlive the probe.
++  explicit FailureProbe(const GameState& turn_start);
++  ~FailureProbe();
++  FailureProbe(const FailureProbe&) = delete;
++  FailureProbe& operator=(const FailureProbe&) = delete;
++
++  /// Asks a line. -1: it doesn't hold here; else how many boards it restricts, a creation at a place counted as one.
++  int ask(const FailureLine& line, LeftOut left_out = LeftOut::Nothing);
++  /// Whether the line asked last named a place in the creation order.
++  bool names_place() const;
++  /// A turn of the position, its moves in the order they are played, to hold against the lines asked from now on.
++  void add_turn(const std::vector<Move>& turn);
++  /// How many of the turns added the line asked last rules out.
++  std::size_t ruled_out() const;
++
++ private:
++  struct Impl;
++  std::unique_ptr<Impl> impl_;
++};
++
++}  // namespace detail
++}  // namespace t5d
++
++#endif  // T5D_FAILURES_HPP
+diff --git a/engine/include/t5d/proto.hpp b/engine/include/t5d/proto.hpp
+index 5be7abb..26c17f4 100644
+--- a/engine/include/t5d/proto.hpp
++++ b/engine/include/t5d/proto.hpp
+@@ -61,6 +61,7 @@ struct Counters {
+   std::uint64_t branch_tries = 0;  // branching moves tried in an order
+   std::uint64_t points_passing = 0;  // points that leave a mandatory board
+   std::uint64_t chained = 0;     // branches off a board another branch plays, summed
++  std::uint64_t carried = 0;     // failures read from the store that hold (t5d/failures.hpp)
+ };
+ 
+ extern Options options;
+diff --git a/engine/include/t5d/reuse.hpp b/engine/include/t5d/reuse.hpp
+index 2033683..03c14ec 100644
+--- a/engine/include/t5d/reuse.hpp
++++ b/engine/include/t5d/reuse.hpp
+@@ -11,6 +11,7 @@
+ #include <stdexcept>
+ #include <string>
+ #include <string_view>
++#include <utility>
+ 
+ namespace t5d::reuse {
+ 
+@@ -34,12 +35,25 @@ struct Switches {
+   // From one generator to the next: failures kept as lines on the boards.
+   bool carry = false;    // every failure
+   bool carry1 = false;   // only failures that restrict at most one board
++  // The generator's turns of one score in an order fixed by the position and the scores alone, whatever failures it knows.
++  // carry and its arms bring it with them; by itself it is for measuring what the order costs.
++  bool ties = false;
++  // In one generator, nothing carried: a box's bound lowered by what its unmatched jumps must cost.
++  bool pairs = false;
++  // Trial arms of the two, for measuring alone: at most two or three boards; nothing used, only found.
++  bool carry2 = false;
++  bool carry3 = false;
++  bool carry0 = false;
++
++  bool carries() const { return carry || carry1 || carry2 || carry3 || carry0; }
++  bool fixed_order() const { return ties || carries(); }
+ 
+   friend bool operator==(const Switches&, const Switches&) = default;
+ };
+ 
+ /// "base" or "" for none; otherwise names joined by '+': a field's name, a group's name (node, facts, replies), or "all"
+-/// (everything but carry1). A name that starts with '-' switches its field or group off again: "all+-carry".
++/// (everything but carry1, ties, pairs and the trial arms). A name that starts with '-' switches its field or group off again:
++/// "all+-carry".
+ inline Switches parse(std::string_view text) {
+   Switches s;
+   while (!text.empty()) {
+@@ -72,8 +86,9 @@ inline Switches parse(std::string_view text) {
+     set("mainrep", "replies", s.mainrep);
+     set("checkrep", "replies", s.checkrep);
+     set("carry", "", s.carry);
+-    if (name == "carry1") {
+-      s.carry1 = v;
++    for (const auto& [field, f] : {std::pair<std::string_view, bool*>{"carry1", &s.carry1}, {"ties", &s.ties}, {"pairs", &s.pairs}, {"carry2", &s.carry2}, {"carry3", &s.carry3}, {"carry0", &s.carry0}}) {
++      if (name != field) continue;
++      *f = v;
+       known = true;
+     }
+     if (!known) throw std::invalid_argument("reuse: no switch called '" + std::string(name) + "'");
+diff --git a/engine/include/t5d/turngen.hpp b/engine/include/t5d/turngen.hpp
+index 2bb9b7f..54ce833 100644
+--- a/engine/include/t5d/turngen.hpp
++++ b/engine/include/t5d/turngen.hpp
+@@ -136,7 +136,8 @@ struct GeneratorExtras {
+   /// Leave out the options no capture turn can hold: the generator then lists capture turns only, and its end says nothing
+   /// about the turns it left out.
+   bool capture_floor = false;
+-  /// Failures found by other generators of the same side to move, read before the first box and added to; null: none.
++  /// Failures found by other generators of the same side to move, read before the first box and added to; null: none. They
++  /// change no turn and no score, and under reuse::Switches::fixed_order() not the order of the turns either.
+   detail::FailureStore* failures = nullptr;
+   /// The node budget is divided by this, at the last (after any cut), and is at least 1.
+   std::uint64_t divide = 1;
+diff --git a/engine/src/hypercuboid.cpp b/engine/src/hypercuboid.cpp
+index 76c810b..9c43094 100644
+--- a/engine/src/hypercuboid.cpp
++++ b/engine/src/hypercuboid.cpp
+@@ -43,6 +43,7 @@
+ #include "move_edits.hpp"
+ #include "t5d/proto.hpp"
+ #include "t5d/reuse.hpp"
++#include "t5d/failures.hpp"
+ #include "t5d/board.hpp"
+ #include <cstdlib>
+ #include <chrono>
+@@ -382,7 +383,9 @@ class Hyper {
+   // Builds the axes and every value's score (TurnScorer's), and queues the
+   // whole space. False if the budget stopped it. Throws std::invalid_argument
+   // for a non-finite score.
+-  bool start_best_first(const TurnScorer& scorer) {
++  // `carried`: failures other generators found, read before the first box and added to; null, none (t5d/failures.hpp).
++  bool start_best_first(const TurnScorer& scorer, FailureStore* carried = nullptr) {
++    carried_ = carried;
+     if (!build()) return false;
+     scores_.assign(axes_.size(), {});
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+@@ -403,12 +406,37 @@ class Hyper {
+       return std::all_of(s.begin(), s.end(), [](double v) { return v == std::floor(v) && std::abs(v) < 1e12; });
+     });
+     true_scores_.clear();
+-    if (proto_mode() && proto::options.level && whole_scores_) level_jumps();
+     if (proto_mode()) start_causes();
+-    queue(ranged_box());
++    else carried_ = nullptr;
++    if (causes_on_ && reuse::on.fixed_order()) order_ties();
++    Box first = ranged_box();
++    const bool levels = proto_mode() && proto::options.level && whole_scores_;
++    if (carried_ != nullptr) {
++      // The space without what the failures already known rule out, and the jumps' scores shared by what is left of it: a
++      // share set by options no legal turn takes is a bound far above every turn, and the boxes between are all visited.
++      strike(first);
++      Box left = first;
++      if (narrow(left)) {
++        if (levels) level_jumps(left);
++        first = std::move(left);
++      }
++    } else if (levels) {
++      Box left = full_box();
++      if (propagate(left)) level_jumps(left);
++    }
++    pairs_cost_ = proto_mode() && reuse::on.pairs;
++    queue(std::move(first));
+     return true;
+   }
+ 
++  // For FailureProbe (t5d/failures.hpp): the options and what ask() looks up, nothing searched.
++  bool start_asking() {
++    if (!build() || !proto_mode()) return false;
++    start_causes();
++    prepare_asking();
++    return may_carry();
++  }
++
+   // One step: the best box taken, narrowed, and its best point judged (its
+   // legal actions recorded in run_ - with scored() their score). Done: nothing
+   // is left. Stopped: the budget stopped the search (the box under way queued
+@@ -520,7 +548,7 @@ class Hyper {
+   std::size_t queued() const noexcept { return queue_.size(); }
+   // The queue's memory, and the tables', estimated.
+   std::size_t queue_bytes() const noexcept {
+-    return queue_.capacity() * (sizeof(Queued) + words_ * 8 + 32) +
++    return queue_.capacity() * (sizeof(Queued) + (words_ + worse.words) * 8 + 32) +
+            (pending_ ? sizeof(Pending) + words_ * 8 + axes_.size() * sizeof(int) + resume_.capacity() * 4 : 0);
+   }
+   std::size_t table_bytes() const noexcept {
+@@ -548,10 +576,65 @@ class Hyper {
+   // that ties are searched depth-first as the detector searches (taken
+   // breadth-first, a position whose best scores tie across many boards split
+   // into exponentially many equal boxes before any was finished).
+-  static bool worse(const Queued& a, const Queued& b) noexcept {
+-    if (a.bound != b.bound) return a.bound < b.bound;
+-    return a.order < b.order;
+-  }
++  // PROTOTYPE (reuse switch `ties`): among equal bounds first the boxes whose
++  // best point isn't known, then the others in the order of their best points
++  // (order_ties(), below).
++  struct Worse {
++    std::size_t at = 0;     // where a box keeps its best point: a word that says whether it is known, then the point
++    std::size_t words = 0;  // how many words that takes; 0: boxes keep none
++    bool operator()(const Queued& a, const Queued& b) const noexcept {
++      if (a.bound != b.bound) return a.bound < b.bound;
++      if (words != 0) {
++        const bool known = a.box[at] != 0;
++        if (known != (b.box[at] != 0)) return known;
++        for (std::size_t w = at + 1; known && w < at + words; ++w) {
++          if (a.box[w] != b.box[w]) return a.box[w] > b.box[w];
++        }
++      }
++      return a.order < b.order;
++    }
++  };
++  Worse worse;
++
++  // ==== PROTOTYPE: turns of one score in a fixed order (reuse switch `ties`) ================================
++  //
++  // Which of several turns of one score comes first would otherwise depend on how the boxes were split, and so on the
++  // failures known; and what is searched depends on it (quiescence takes the first eight capture turns). Here a point is a
++  // row of option numbers, the lowest timeline's first, and of two turns of one score the one whose row comes first is
++  // yielded first. So the order follows from the position and the scores alone, whatever the store holds and wherever the
++  // jumps' scores were shared. It is kept by three things:
++  //  - Each box of the queue has its bound and its best point: of the points whose options sum to that bound, the first. No
++  //    turn of the box comes before the pair (bound, point). Where the box's bound was lowered below that sum, no point of
++  //    the bound is known, and the box counts as coming before every point of its bound.
++  //  - The box taken is the first by that pair, narrowed, and put back if another's pair now comes before its own.
++  //  - The point judged is the box's best point. A legal one has its box's bound for its score (it can't score more, and
++  //    the bound isn't below its sum), so its pair is known: every turn not yet found comes after it.
++  // A stopped generator has then yielded the first turns of the same row.
++  void order_ties() {
++    std::size_t most = 0;
++    for (const Axis& a : axes_) most = std::max(most, a.values.size());
++    point_bits_ = most <= (std::size_t{1} << 16) ? 16 : 32;
++    worse.at = box_words();
++    worse.words = 1 + (axes_.size() * static_cast<std::size_t>(point_bits_) + 63) / 64;
++  }
++  // Writes into a box its best point; null: it isn't known.
++  void keep_point(Box& box, const std::vector<int>* point) const {
++    std::uint64_t* to = box.data() + worse.at;
++    *to = point != nullptr ? 1 : 0;
++    if (point == nullptr) return;
++    int room = 64;
++    std::uint64_t word = 0;
++    for (const int v : *point) {
++      room -= point_bits_;
++      word |= static_cast<std::uint64_t>(v) << room;
++      if (room != 0) continue;
++      *++to = word;
++      word = 0;
++      room = 64;
++    }
++    if (room != 64) *++to = word;
++  }
++  int point_bits_ = 16;
+ 
+   void queue(Box box, double bound) {
+     queue_.push_back(Queued{bound, next_order_++, std::move(box)});
+@@ -2290,6 +2373,7 @@ class Hyper {
+           }
+           ++usable;
+           if (causes_on_) learn(r);
++          if (carried_ != nullptr) keep_line(c);
+           const double s = share(box, r);
+           if (s > best) {
+             best = s;
+@@ -2344,6 +2428,11 @@ class Hyper {
+     build_branch_mask();
+     if (redo_less()) build_links();
+     if (proto::options.seed) seed_standing();
++    if (carried_ != nullptr && !may_carry()) carried_ = nullptr;
++    if (carried_ != nullptr) {
++      carried_->use_under(s0_.multiverse().ruleset());
++      read_failures();
++    }
+   }
+ 
+   const Bits* mask_of(const std::vector<std::pair<int, Bits>>& list, int j) const {
+@@ -2375,22 +2464,13 @@ class Hyper {
+       ++proto::counters.repeated;
+       return false;
+     }
+-    Cause c{cause_axes_.size(), order.size()};
+     for (const std::size_t i : order) {
+-      const Axis& a = axes_[static_cast<std::size_t>(r.axes[i])];
+-      cause_axes_.push_back(CauseAxis{r.axes[i], cause_words_.size()});
+-      for (std::size_t w = 0; w < a.words; ++w) {
+-        const std::uint64_t bits = r.allowed[i][w];
+-        cause_words_.push_back(bits);
+-        for (std::uint64_t b = bits; b != 0; b &= b - 1) {
+-          ++heat_[(a.offset + w) * 64 + static_cast<std::size_t>(std::countr_zero(b))];
+-        }
++      const std::size_t at = axes_[static_cast<std::size_t>(r.axes[i])].offset;
++      for (std::size_t w = 0; w < r.allowed[i].size(); ++w) {
++        for (std::uint64_t b = r.allowed[i][w]; b != 0; b &= b - 1) ++heat_[(at + w) * 64 + static_cast<std::size_t>(std::countr_zero(b))];
+       }
+     }
+-    if (redo_less()) {
+-      for (const std::size_t i : order) causes_of_[static_cast<std::size_t>(r.axes[i])].push_back(static_cast<int>(causes_.size()));
+-    }
+-    causes_.push_back(c);
++    store_cause(r);
+     ++learned_;
+     ++proto::counters.learned;
+     proto::counters.cause_axes += order.size();
+@@ -2400,6 +2480,22 @@ class Hyper {
+     return true;
+   }
+ 
++  // Stores a region over the boards learn_order_ lists. (heat_ is not raised: only the depth-first search reads it.)
++  void store_cause(const Region& r) {
++    causes_.push_back(Cause{cause_axes_.size(), learn_order_.size()});
++    for (const std::size_t i : learn_order_) {
++      cause_axes_.push_back(CauseAxis{r.axes[i], cause_words_.size()});
++      cause_words_.insert(cause_words_.end(), r.allowed[i].begin(), r.allowed[i].end());
++      if (redo_less()) causes_of_[static_cast<std::size_t>(r.axes[i])].push_back(static_cast<int>(causes_.size()) - 1);
++    }
++  }
++  // A region's boards in ascending order, into learn_order_.
++  void order_axes(const Region& r) {
++    learn_order_.resize(r.axes.size());
++    std::iota(learn_order_.begin(), learn_order_.end(), std::size_t{0});
++    std::sort(learn_order_.begin(), learn_order_.end(), [&](std::size_t p, std::size_t q) { return r.axes[p] < r.axes[q]; });
++  }
++
+   // Old mode only: is this region one a failed point gave before?
+   void note_repeat(const Region& r) {
+     std::vector<std::size_t> order(r.axes.size());
+@@ -3005,6 +3101,46 @@ class Hyper {
+     return sum;
+   }
+ 
++  // Switch pairs: what the point's unmatched jumps must cost any turn of the box. The box's bound gives each board its best
++  // option by itself. Where that is half of a jump whose other board would rather do something else, the bound counts on a
++  // turn that isn't there; and to forbid that one half moves nothing, when the board's next best is another such half. So the
++  // board is charged the cheapest way it really has out: an option's own cost and, for a jump, its other half's too. That
++  // other half's cost is then spent: it is taken off again where the other board is charged in its turn, so the charges add
++  // up. Without it a box search goes through every combination of the near-equal halves of boards that have nothing to do
++  // with each other. (Moving costs along pairs until they reach a bound is what soft arc consistency does: Cooper and
++  // Schiex, "Arc consistency for soft constraints", 2004; for jumps alone it is a step of the Hungarian method: Kuhn, 1955.)
++  double cost_of_pairs(const std::vector<int>& x, const Box& box) {
++    charged_.assign(axes_.size(), 0);
++    const auto unmatched = [&](std::size_t i) {
++      const Value& v = value_of(x, i);
++      return (v.kind == Kind::Depart || v.kind == Kind::Arrive) && x[static_cast<std::size_t>(v.partner)] != v.partner_value;
++    };
++    double sum = 0;
++    for (std::size_t i = 0; i < axes_.size(); ++i) {
++      if (!unmatched(i)) continue;
++      const Axis& a = axes_[i];
++      const double top = seen_score(i, static_cast<std::size_t>(x[i]));
++      double least = std::numeric_limits<double>::infinity();
++      for (std::size_t w = 0; w < a.words && least > 0; ++w) {
++        for (std::uint64_t b = box[a.offset + w]; b != 0; b &= b - 1) {
++          const auto v = w * 64 + static_cast<std::size_t>(std::countr_zero(b));
++          const Value& o = a.values[v];
++          double cost = top - seen_score(i, v);
++          if (o.kind == Kind::Depart || o.kind == Kind::Arrive) {
++            const auto j = static_cast<std::size_t>(o.partner);
++            if (!has(box, axes_[j], o.partner_value)) continue;  // no turn of the box takes this half
++            cost += seen_score(j, static_cast<std::size_t>(x[j])) - seen_score(j, static_cast<std::size_t>(o.partner_value)) - charged_[j];
++          }
++          least = std::min(least, cost);
++        }
++      }
++      if (least <= 0 || std::isinf(least)) continue;
++      charged_[i] = least;
++      sum += least;
++    }
++    return sum;
++  }
++
+   std::uint32_t heat_of(const Axis& a, std::size_t v) const { return heat_[a.offset * 64 + v]; }
+ 
+   // choose(), but among the options that fit an axis the one the fewest causes name.
+@@ -3244,7 +3380,15 @@ class Hyper {
+         const double loss = loss_of(hits_);
+         if (loss > 0) bound = std::min(bound, whole_scores_ ? sum - loss : sum - loss + 1e-9 * (std::abs(sum) + loss + 1));
+       }
+-      if (bound < top.bound && !queue_.empty() && bound < queue_.front().bound) {
++      if (pairs_cost_ && whole_scores_ && !hits_.empty() && !(ranged() && early_missed_)) bound = std::min(bound, sum - cost_of_pairs(x, top.box));
++      bool later = bound < top.bound && !queue_.empty() && bound < queue_.front().bound;
++      if (worse.words != 0) {
++        keep_point(top.box, bound == sum ? &x : nullptr);
++        top.bound = bound;
++        top.order = next_order_;  // on a tie in everything, this one
++        later = !queue_.empty() && worse(top, queue_.front());
++      }
++      if (later) {
+         ++proto::counters.requeued;
+         queue(std::move(top.box), bound);
+         return Step::Progress;
+@@ -3302,7 +3446,12 @@ class Hyper {
+     run_.cap = run_.found() + realisations_per_step.load(std::memory_order_relaxed);
+     run_.reached_cap = false;
+     learned_ = 0;
+-    if (!judge(x, box, region, resume)) {
++    const std::size_t found = run_.found();
++    const bool whole = judge(x, box, region, resume);
++    if (worse.words != 0 && box[worse.at] == 0 && run_.found() != found) {
++      throw std::logic_error("hypercuboid: a turn whose place among the turns of its score isn't known");
++    }
++    if (!whole) {
+       if (budget_.stopped()) {
+         queue(std::move(box), bound);
+         return Step::Stopped;
+@@ -3325,11 +3474,13 @@ class Hyper {
+ 
+   // ==== PROTOTYPE: how many timelines a box's turns create ==============================================
+   // One more word at a box's end: the least and the most creations. subtract() copies it with the rest.
++  std::size_t box_words() const { return redo_less() ? words_ + 2 + dirty_words_ : ranged() ? words_ + 1 : words_; }
+   Box ranged_box() const {
+     Box box = full_box();
+-    if (!ranged()) return box;
+-    Box with(redo_less() ? words_ + 2 + dirty_words_ : words_ + 1, 0);
++    if (!ranged() && worse.words == 0) return box;
++    Box with(box_words() + worse.words, 0);
+     for (std::size_t w = 0; w < words_; ++w) with[w] = box[w];
++    if (!ranged()) return with;
+     if (redo_less()) {
+       for (std::size_t i = 0; i < axes_.size(); ++i) with[dirty_at() + i / 64] |= std::uint64_t{1} << (i % 64);
+     }
+@@ -3363,6 +3514,10 @@ class Hyper {
+     if (redo_less()) mark(box, *parent_);
+     const double b = ranged() ? child_bound(box) : bound_of(box);
+     if (b == -std::numeric_limits<double>::infinity()) return;
++    if (worse.words != 0) {
++      if (!ranged()) best_point(box, range_point_);
++      keep_point(box, b <= bound ? &range_point_ : nullptr);
++    }
+     queue(std::move(box), std::min(bound, b));
+   }
+   double child_bound(const Box& box) {
+@@ -3375,18 +3530,21 @@ class Hyper {
+   // The box's best sum with a number of creations in its range, exact: each board's best creation against its
+   // best other option, the greatest gains taken. creation_price_ is the gain of the first one refused (or of the
+   // last one forced): with it taken off every creation the axes are independent again, which the losses need.
++  // Under `ties` the point is, of several with that sum, the first in the order of order_ties().
++  struct Gain {
++    double gain;
++    std::size_t axis;
++    bool lower;  // the creation is the lower option: best_point() would take it on an equal score
++    bool free() const { return gain > 0 || (gain == 0 && lower); }
++  };
+   double best_in_range(const Box& box, std::vector<int>* x) {
+-    struct Gain {
+-      double gain;
+-      std::size_t axis;
+-      bool lower;  // the creation is the lower option: best_point() would take it on an equal score
+-    };
+     static thread_local std::vector<Gain> gains;
+     gains.clear();
+     const double none = -std::numeric_limits<double>::infinity();
+     if (x == nullptr) x = &range_point_;
+     x->assign(axes_.size(), -1);
+     range_branch_.assign(axes_.size(), -1);
++    if (worse.words != 0) range_other_.assign(axes_.size(), -1);
+     int forced = 0;
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+       const Axis& a = axes_[i];
+@@ -3417,6 +3575,7 @@ class Hyper {
+         continue;
+       }
+       (*x)[i] = vn;
++      if (worse.words != 0) range_other_[i] = vn;
+       if (vb >= 0) {
+         range_branch_[i] = vb;
+         // An equal gain counts as one where the creation is the lower option, as best_point's ties go.
+@@ -3437,7 +3596,11 @@ class Hyper {
+         return score_of(*x);
+       }
+     }
+-    std::stable_sort(gains.begin(), gains.end(), [](const Gain& a, const Gain& b) { return a.gain != b.gain ? a.gain > b.gain : a.lower && !b.lower; });
++    // Under `ties`, of equal gains: the lower options from the first board on; then, each a step back, from the last board on.
++    std::stable_sort(gains.begin(), gains.end(), [ties = worse.words != 0](const Gain& a, const Gain& b) {
++      if (a.gain != b.gain) return a.gain > b.gain;
++      return a.lower != b.lower ? a.lower : ties && !a.lower && a.axis > b.axis;
++    });
+     int taken = 0;
+     const auto free = [&gains](int t) {
+       const Gain& g = gains[static_cast<std::size_t>(t)];
+@@ -3455,8 +3618,10 @@ class Hyper {
+       const Gain& g = gains[static_cast<std::size_t>(t)];
+       (*x)[g.axis] = range_branch_[g.axis];
+     }
+-    if (const int h = early_of(box); h != kNoEarly && !demand_early(box, h, *x, forced + taken, most, taken > 0 ? gains[static_cast<std::size_t>(taken) - 1].gain : 0,
+-                                                                    taken > 0 ? static_cast<int>(gains[static_cast<std::size_t>(taken) - 1].axis) : -1)) {
++    if (const int h = early_of(box); h != kNoEarly && worse.words != 0) {
++      if (!first_early(box, h, *x, forced, gains)) return none;
++    } else if (h != kNoEarly && !demand_early(box, h, *x, forced + taken, most, taken > 0 ? gains[static_cast<std::size_t>(taken) - 1].gain : 0,
++                                              taken > 0 ? static_cast<int>(gains[static_cast<std::size_t>(taken) - 1].axis) : -1)) {
+       return none;
+     }
+     return score_of(*x);  // summed axis by axis, as a turn's score is
+@@ -3514,6 +3679,65 @@ class Hyper {
+     return true;
+   }
+ 
++  // demand_early() under `ties`: of the box's best points in which some board creates before `h`, the first. For each board
++  // that can, its best early creation with the greatest gains of the others; of those, the best sum, and of equal ones the
++  // first point.
++  bool first_early(const Box& box, int h, std::vector<int>& x, int forced, const std::vector<Gain>& gains) {
++    for (std::size_t i = 0; i < axes_.size(); ++i) {
++      if (is_early(i, static_cast<std::size_t>(x[i]), h)) return true;
++    }
++    early_missed_ = true;
++    const int least = least_of(box), most = most_of(box), n = static_cast<int>(gains.size());
++    gain_sums_.assign(1, 0);         // of the first t gains
++    gain_at_.assign(axes_.size(), -1);  // a board's place among them; -1: it creates in any case, or can't
++    int free = 0;
++    double plain = 0;                // the sum with no creation that isn't forced
++    for (int t = 0; t < n; ++t) {
++      const Gain& g = gains[static_cast<std::size_t>(t)];
++      gain_sums_.push_back(gain_sums_.back() + g.gain);
++      gain_at_[g.axis] = t;
++      free += g.free() ? 1 : 0;
++    }
++    const auto without = [&](std::size_t i) { return scores_[i][static_cast<std::size_t>(gain_at_[i] >= 0 ? range_other_[i] : x[i])]; };
++    for (std::size_t i = 0; i < axes_.size(); ++i) plain += without(i);
++    bool any = false;
++    double best = 0;
++    for (std::size_t i = 0; i < axes_.size(); ++i) {
++      const Axis& a = axes_[i];
++      int ve = -1;
++      for (std::size_t w = 0; w < a.words; ++w) {
++        for (std::uint64_t b = box[a.offset + w] & branch_mask_[a.offset + w]; b != 0; b &= b - 1) {
++          const auto v = w * 64 + static_cast<std::size_t>(std::countr_zero(b));
++          if ((ve < 0 || scores_[i][v] > scores_[i][static_cast<std::size_t>(ve)]) && is_early(i, v, h)) ve = static_cast<int>(v);
++        }
++      }
++      if (ve < 0) continue;
++      const int at = gain_at_[i];
++      const int sure = at < 0 ? forced : forced + 1;  // creations besides those chosen: board i's is one
++      int taken = free - (at >= 0 && gains[static_cast<std::size_t>(at)].free() ? 1 : 0);
++      if (sure + taken > most) taken = most - sure;
++      else if (sure + taken < least) taken = least - sure;
++      if (taken < 0 || taken > n - (at >= 0 ? 1 : 0)) continue;
++      const double others = at >= 0 && at < taken ? gain_sums_[static_cast<std::size_t>(taken) + 1] - gains[static_cast<std::size_t>(at)].gain
++                                                  : gain_sums_[static_cast<std::size_t>(taken)];
++      const double sum = plain - without(i) + scores_[i][static_cast<std::size_t>(ve)] + others;
++      if (any && sum < best) continue;
++      early_point_ = x;
++      for (int t = 0, left = taken; t < n; ++t) {
++        const std::size_t j = gains[static_cast<std::size_t>(t)].axis;
++        const bool in = j != i && left > 0;
++        left -= in ? 1 : 0;
++        early_point_[j] = in ? range_branch_[j] : range_other_[j];
++      }
++      early_point_[i] = ve;
++      if (!any || sum > best || early_point_ < early_first_) early_first_.swap(early_point_);
++      any = true;
++      best = sum;
++    }
++    if (any) x = early_first_;
++    return any;
++  }
++
+   // The boards that must create, or cannot, against the range.
+   bool narrow_range(Box& box) {
+     int forced = 0, able = 0;
+@@ -3723,6 +3947,10 @@ class Hyper {
+   std::vector<std::uint64_t> branch_mask_;
+   mutable std::vector<char> range_kind_;
+   std::vector<int> range_branch_;
++  std::vector<int> range_other_;  // (ties) per board: its best option that creates nothing, or -1
++  std::vector<double> gain_sums_;
++  std::vector<int> gain_at_;
++  std::vector<int> early_point_, early_first_;
+   std::vector<int> range_point_;
+   Unmet unmet_;
+ 
+@@ -3778,7 +4006,11 @@ class Hyper {
+     bool deep = false;
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+       const Value& v = value_of(x, i);
+-      if (max_last_active_ < 1 || !(ranged() && proto::options.early ? is_early(i, static_cast<std::size_t>(x[i]), h) : v.kind == Kind::Branch && created_at(v) < h)) continue;
++      if (max_last_active_ < 1 || !(ranged() && proto::options.early ? is_early(i, static_cast<std::size_t>(x[i]), h) : v.kind == Kind::Branch && created_at(v) < h)) {
++        // Known to fail at every place that counts: it can't rescue, but it keeps its turn among those that could (`ties`).
++        if (worse.words != 0 && max_last_active_ >= 1 && v.kind == Kind::Branch && created_at(v) < h && chain_of(x, i) <= max_last_active_) rescuer_[i] = 2;
++        continue;
++      }
+       if (chain_of(x, i) <= max_last_active_) {
+         rescuer_[i] = 1;
+         any = true;
+@@ -3863,7 +4095,7 @@ class Hyper {
+       NoGood g;
+       bool fits = true;
+       const std::vector<CapturePlace> places = capture_places(c);
+-      if (slots_on()) learn_slot(places, mv, x);
++      if (slots_on() && learn_slot(places, mv, x) && carried_ != nullptr) keep_line(c);
+       for (std::size_t p = 0; p < places.size() && fits; ++p) {
+         const CapturePlace& place = places[p];
+         const int slot = slot_of_timeline(place.timeline);
+@@ -3928,16 +4160,17 @@ class Hyper {
+   };
+   bool slots_on() const { return ranged() && proto::options.slots; }
+ 
+-  void learn_slot(const std::vector<CapturePlace>& places, const Multiverse& mv, const std::vector<int>& x) {
+-    if (slot_causes_.size() >= proto::options.most) return;
++  // True: the capture is of the kind that names one place, new or known.
++  bool learn_slot(const std::vector<CapturePlace>& places, const Multiverse& mv, const std::vector<int>& x) {
++    if (slot_causes_.size() >= proto::options.most) return false;
+     int slot = -1;
+     for (const CapturePlace& p : places) {
+       const int at = slot_of_timeline(p.timeline);
+       if (at < 0) continue;
+-      if (slot >= 0 && at != slot) return;  // two new boards: this order's alone
++      if (slot >= 0 && at != slot) return false;  // two new boards: this order's alone
+       slot = at;
+     }
+-    if (slot < 0 || (slot_of_timeline(places.front().timeline) < 0 && slot_of_timeline(places.back().timeline) < 0)) return;
++    if (slot < 0 || (slot_of_timeline(places.front().timeline) < 0 && slot_of_timeline(places.back().timeline) < 0)) return false;
+     Region& r = slot_region_;
+     r.clear();
+     const auto seen_at = [&](const CapturePlace& place) {
+@@ -3991,27 +4224,13 @@ class Hyper {
+     std::string& key = learn_key_;
+     key.assign(reinterpret_cast<const char*>(&slot), sizeof(int));
+     key.append(reinterpret_cast<const char*>(values.data()), values.size() * sizeof(std::uint64_t));
+-    std::vector<std::size_t>& order = learn_order_;
+-    order.resize(r.axes.size());
+-    std::iota(order.begin(), order.end(), std::size_t{0});
+-    std::sort(order.begin(), order.end(), [&](std::size_t p, std::size_t q) { return r.axes[p] < r.axes[q]; });
+-    for (const std::size_t i : order) {
++    order_axes(r);
++    for (const std::size_t i : learn_order_) {
+       key.append(reinterpret_cast<const char*>(&r.axes[i]), sizeof(int));
+       key.append(reinterpret_cast<const char*>(r.allowed[i].data()), r.allowed[i].size() * sizeof(std::uint64_t));
+     }
+-    if (!slot_keys_.insert(key).second) return;
+-    SlotCause c;
+-    c.slot = slot;
+-    c.values = slot_words_.size();
+-    slot_words_.insert(slot_words_.end(), values.begin(), values.end());
+-    c.first = slot_axes_.size();
+-    c.count = order.size();
+-    for (const std::size_t i : order) {
+-      slot_axes_.push_back(CauseAxis{r.axes[i], slot_words_.size()});
+-      slot_words_.insert(slot_words_.end(), r.allowed[i].begin(), r.allowed[i].end());
+-    }
+-    slot_causes_.push_back(c);
+-    slot_high_ = std::max(slot_high_, slot);
++    if (!slot_keys_.insert(key).second) return true;
++    store_slot(slot, values, r);
+     ++slot_new_;
+     ++proto::counters.slotted;
+     // The rest of this point's orders: every creation of x that the failure names stays out of this place.
+@@ -4023,6 +4242,22 @@ class Hyper {
+       g.n = 1;
+       nogoods_.push_back(g);
+     }
++    return true;
++  }
++  // Stores a failure that names a place, its conditions over the boards learn_order_ lists.
++  void store_slot(int slot, const std::vector<std::uint64_t>& values, const Region& r) {
++    SlotCause c;
++    c.slot = slot;
++    c.values = slot_words_.size();
++    slot_words_.insert(slot_words_.end(), values.begin(), values.end());
++    c.first = slot_axes_.size();
++    c.count = learn_order_.size();
++    for (const std::size_t i : learn_order_) {
++      slot_axes_.push_back(CauseAxis{r.axes[i], slot_words_.size()});
++      slot_words_.insert(slot_words_.end(), r.allowed[i].begin(), r.allowed[i].end());
++    }
++    slot_causes_.push_back(c);
++    slot_high_ = std::max(slot_high_, slot);
+   }
+ 
+   // The box less the creations that fail at every place they could take, and less the counts that would fill a place
+@@ -4273,12 +4508,12 @@ class Hyper {
+       const std::size_t b = slot_order_[o];
+       if (done[b] != 0) continue;
+       const auto axis = static_cast<int>(p.branch_axes[b]);
+-      const bool saves = rescued || rescuer_[static_cast<std::size_t>(axis)] != 0;
++      const bool saves = rescued || rescuer_[static_cast<std::size_t>(axis)] == 1;
+       if (need_rescue_ && !saves) {
+         // The slots that count, after this one, must hold a rescuing board and what it needs first.
+         bool room = false;
+         for (std::size_t c = 0; c < p.branch_axes.size() && !room; ++c) {
+-          if (rescuer_[p.branch_axes[c]] == 0 || done[c] != 0) continue;
++          if (rescuer_[p.branch_axes[c]] != 1 || done[c] != 0) continue;
+           int left = 0;
+           for (std::size_t i = p.branch_axes[c];;) {
+             const auto bi = static_cast<std::size_t>(std::find(p.branch_axes.begin(), p.branch_axes.end(), i) - p.branch_axes.begin());
+@@ -4323,17 +4558,401 @@ class Hyper {
+   std::vector<int> nogood_plain_;
+   std::vector<int> placed_;               // per slot: the axis whose branch is created there, or -1
+   std::vector<std::size_t> slot_order_;
+-  std::vector<char> rescuer_;             // per axis: its new board shifts the present if it counts
++  std::vector<char> rescuer_;             // per axis, 1: its new board shifts the present if it counts; 2: it would, but no place that counts is open to it
+   bool need_rescue_ = false;
+ 
++ public:  // for FailureProbe, below the class
++  // ==== PROTOTYPE: failures carried from one generator to the next (t5d/failures.hpp) =======================
++  //
++  // That header has the condition a line must meet, by number; ask() is it. What a line says at this position is a region of
++  // whole turns, a cause like any other, or a failure that names a place, like learn_slot()'s. One that rests on a single
++  // board is struck out of the first box instead: no box holds those options again, so it is neither stored nor looked at.
++
++  using LeftOut = FailureProbe::LeftOut;
++
++  struct Asked {
++    Region region;                      // the boards it restricts; on each, the options under which it holds
++    int slot = -1;                      // the place it names, and
++    std::vector<std::uint64_t> values;  // the creations, of any board, that fail there; or, inside one board, the options that fail
++    bool inside = false;
++    int boards() const { return inside ? 1 : static_cast<int>(region.axes.size()) + (slot >= 0 ? 1 : 0); }
++  };
++  // A creation, and a board that creations land on: the new board is a copy of that one with the piece that arrives.
++  struct Creation {
++    std::uint32_t at = 0;    // its option: offset x 64 + index
++    std::int32_t next = -1;  // another that lands on the same board, or -1
++    std::uint32_t onto = 0;  // in landings_
++    std::int8_t square = 0;
++    Piece piece;
++  };
++  struct Landing {
++    const Board* board = nullptr;
++    int start = 0;            // the new board's half-turn
++    std::int32_t first = -1;  // in creations_
++  };
++  struct Standing {
++    const Timeline* timeline = nullptr;  // null: not looked up yet
++    int last = 0;
++    int attacks_from = 0;  // where the opponent's board stands once the turn is over (3)
++    int axis = -1;
++  };
++
++  bool may_carry() const {
++    return causes_on_ && rules_.past_self_blocks && !rules_.sliders_cross_void && rules_.inactive_history_is_destination && rules_.turn_zero_reachable;
++  }
++
++  // A capture whose numbers don't fit a line's fields isn't kept: cut short, it would be another line, and hold elsewhere.
++  void keep_line(const RoyalCapture& c) {
++    FailureLine f;
++    constexpr int kFar = std::numeric_limits<std::int16_t>::max();
++    if (c.steps > std::numeric_limits<std::uint8_t>::max()) return;
++    if (c.step.physical()) {
++      f.inside = 1;
++    } else {
++      if (std::abs(c.from_timeline) > kFar || std::abs(c.from_half_turn) > kFar) return;
++      f.timeline = static_cast<std::int16_t>(c.from_timeline);
++      f.half_turn = static_cast<std::int16_t>(c.from_half_turn);
++    }
++    f.square = static_cast<std::int8_t>(c.from_square);
++    f.x = c.step.x;
++    f.y = c.step.y;
++    f.l = c.step.l;
++    f.t = c.step.t;
++    f.steps = static_cast<std::uint8_t>(c.steps);
++    f.attacker = static_cast<std::uint8_t>(c.attacker.as_moved().code());
++    f.royal = static_cast<std::uint8_t>(c.royal.as_moved().code());
++    carried_->found(f);
++  }
++
++  // What ask() looks up, each thing made when a line first asks for it: most lines ask about few boards, and every generator
++  // begins with this.
++  void prepare_asking() {
++    lines_.assign(static_cast<std::size_t>(max_timeline_ - min_timeline_ + 1), Standing{});
++    changing_known_.assign(axes_.size(), 0);
++    changing_ = std::make_unique_for_overwrite<std::uint64_t[]>(words_ * kSquareCount);
++    creations_known_ = false;
++  }
++  // A timeline: its last board, and the half-turn an attacker must stand at there (3).
++  const Standing& standing(int timeline) {
++    Standing& s = lines_[static_cast<std::size_t>(timeline - min_timeline_)];
++    if (s.timeline == nullptr) {
++      s.timeline = s0_.multiverse().timeline(timeline);
++      s.last = s.timeline->last_half_turn();
++      s.axis = axis_of(timeline);
++      s.attacks_from = s.axis >= 0 ? s.last + 1 : s.last;
++    }
++    return s;
++  }
++  // Per square of board `i`, a.words words: the options that change it.
++  const std::uint64_t* changing(std::size_t i) {
++    const Axis& a = axes_[i];
++    std::uint64_t* table = changing_.get() + a.offset * kSquareCount;
++    if (changing_known_[i] != 0) return table;
++    changing_known_[i] = 1;
++    std::fill_n(table, a.words * kSquareCount, std::uint64_t{0});
++    for (std::size_t v = 1; v < a.values.size(); ++v) {
++      const Value& o = a.values[v];
++      for (std::size_t c = 0; c < o.changes; ++c) table[static_cast<std::size_t>(o.squares[c]) * a.words + v / 64] |= std::uint64_t{1} << (v % 64);
++    }
++    return table;
++  }
++  // Every option of a board but Pass, a word of them.
++  static std::uint64_t playing(const Axis& a, std::size_t w) {
++    const std::size_t left = a.values.size() - w * 64;
++    return (left >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << left) - 1) & (w == 0 ? ~std::uint64_t{1} : ~std::uint64_t{0});
++  }
++  void list_creations() {
++    creations_known_ = true;
++    creations_.clear();
++    landings_.clear();
++    royals_.clear();
++    creators_ = 0;
++    // The landing of each board of a timeline that is landed on, by half-turn from the timeline's own start in landing_at_.
++    landing_at_.clear();
++    landing_from_.assign(lines_.size(), std::numeric_limits<int>::min());
++    for (const Axis& a : axes_) {
++      const std::size_t before = creations_.size();
++      for (std::size_t w = 0; w < a.words; ++w) {
++        for (std::uint64_t b = branch_mask_[a.offset + w]; b != 0; b &= b - 1) {
++          const auto v = w * 64 + static_cast<std::size_t>(std::countr_zero(b));
++          const Move& m = moves_[static_cast<std::size_t>(a.values[v].move)];
++          int& from = landing_from_[static_cast<std::size_t>(m.to_timeline - min_timeline_)];
++          if (from == std::numeric_limits<int>::min()) {
++            const Standing& s = standing(m.to_timeline);
++            from = static_cast<int>(landing_at_.size()) - s.timeline->first_half_turn();
++            landing_at_.resize(static_cast<std::size_t>(from + s.last + 1), -1);
++          }
++          std::int32_t& at = landing_at_[static_cast<std::size_t>(from + m.to_half_turn)];
++          if (at < 0) {
++            at = static_cast<std::int32_t>(landings_.size());
++            landings_.push_back(Landing{standing(m.to_timeline).timeline->board_at(m.to_half_turn), m.to_half_turn + 1, -1});
++          }
++          Landing& onto = landings_[static_cast<std::size_t>(at)];
++          const Piece piece = new_board_piece(m, m.to_square);
++          if (is_royal(piece.kind())) royals_.push_back(static_cast<std::uint32_t>(creations_.size()));
++          creations_.push_back(Creation{static_cast<std::uint32_t>(a.offset * 64 + v), onto.first, static_cast<std::uint32_t>(at), m.to_square, piece});
++          onto.first = static_cast<std::int32_t>(creations_.size()) - 1;
++        }
++      }
++      creators_ += creations_.size() != before ? 1 : 0;
++    }
++  }
++
++  // The options of board `i` that play it and leave `want` on `square` (4), into `out`. False: none.
++  template <LeftOut kOut>
++  bool options_leaving(std::size_t i, int square, Piece want, Bits& out) {
++    const Axis& a = axes_[i];
++    const std::uint64_t* changed = changing(i) + static_cast<std::size_t>(square) * a.words;
++    const bool stands = kOut == LeftOut::Left || a.board->at(square).as_moved() == want;
++    out.assign(a.words, 0);
++    std::uint64_t any = 0;
++    for (std::size_t w = 0; w < a.words; ++w) {
++      std::uint64_t bits = stands ? playing(a, w) & ~changed[w] : 0;
++      for (std::uint64_t b = changed[w]; b != 0; b &= b - 1) {
++        const auto v = w * 64 + static_cast<std::size_t>(std::countr_zero(b));
++        if (kOut == LeftOut::Left || content(a, static_cast<int>(v), square).as_moved() == want) bits |= b & (~b + 1);
++      }
++      if (kOut == LeftOut::Played && w == 0) bits |= 1;
++      out[w] = bits;
++      any |= bits;
++    }
++    return any != 0;
++  }
++
++  // What `f` says at this position. False: it doesn't hold. kOut: a clause of the condition left out, for the tests.
++  template <LeftOut kOut = LeftOut::Nothing>
++  bool ask(const FailureLine& f, Asked& out) {
++    const Piece attacker = Piece::from_code(f.attacker);
++    const Piece royal = Piece::from_code(f.royal);
++    const int along = f.y * 8 + f.x;
++    const auto want = [&](int p) { return p == 0 ? attacker : p == f.steps ? royal : Piece{}; };
++    out.region.clear();
++    out.slot = -1;
++    out.inside = f.inside != 0;
++    if (kOut != LeftOut::Side && attacker.colour() == mover_) return false;  // (1)
++    if (f.inside != 0) return ask_inside<kOut>(f, attacker, royal, out);
++    int made = -1;  // the place on a new board, and that board's half-turn
++    int start = 0;
++    for (int p = 0; p <= f.steps; ++p) {
++      const int l = f.timeline + p * f.l;
++      const int h = f.half_turn + 2 * p * f.t;
++      if (l < min_timeline_ || l > max_timeline_) {  // (5)
++        const int slot = mover_ == Colour::White ? l - max_timeline_ - 1 : min_timeline_ - 1 - l;
++        if (!creations_known_) list_creations();
++        if (slot < 0 || slot >= creators_) return false;
++        if (out.slot >= 0) {
++          if (kOut == LeftOut::OneTimeline) continue;
++          return false;
++        }
++        out.slot = slot;
++        made = p;
++        start = h;
++        continue;
++      }
++      const Standing& t = standing(l);
++      const int square = f.square + p * along;
++      if (t.axis >= 0 && h == t.last + 1) {  // (4)
++        const auto i = static_cast<std::size_t>(t.axis);
++        if (kOut == LeftOut::Nothing && p == 0 && axes_[i].board->at(square).as_moved() != attacker) return false;  // no option puts it there
++        if (!options_leaving<kOut>(i, square, want(p), asked_bits_)) return false;
++        out.region.restrict(t.axis, asked_bits_);
++        continue;
++      }
++      if (p == 0 && h != t.attacks_from && kOut != LeftOut::LastBoard) return false;  // (3)
++      const Board* b = t.timeline->board_at(h);
++      if (b == nullptr || (kOut != LeftOut::Standing && b->at(square).as_moved() != want(p))) return false;  // (2)
++    }
++    if (out.slot < 0) return true;
++    out.values.assign(words_, 0);
++    const int square = f.square + made * along;
++    bool any = false;
++    for (const Landing& d : landings_) {
++      if (d.start != start && kOut != LeftOut::HalfTurn) continue;
++      const bool stands = kOut == LeftOut::NewBoard || d.board->at(square).as_moved() == want(made);
++      for (std::int32_t k = d.first; k >= 0; k = creations_[static_cast<std::size_t>(k)].next) {
++        const Creation& c = creations_[static_cast<std::size_t>(k)];
++        if (!(c.square == square && kOut != LeftOut::NewBoard ? c.piece == want(made) : stands)) continue;
++        out.values[c.at / 64] |= std::uint64_t{1} << (c.at % 64);
++        any = true;
++      }
++    }
++    return any;
++  }
++  // A line inside one board (6), for a board the turn plays (4) as for one it creates: the options that leave a board with it.
++  template <LeftOut kOut>
++  bool ask_inside(const FailureLine& f, Piece attacker, Piece royal, Asked& out) {
++    const int along = f.y * 8 + f.x;
++    const int end = f.square + f.steps * along;
++    const auto one = [](int square) { return std::uint64_t{1} << square; };
++    std::uint64_t between = 0;
++    for (int s = f.square + along; s != end; s += along) between |= one(s);
++    const std::uint64_t line = between | one(f.square) | one(end);
++    const auto want = [&](int square) { return square == f.square ? attacker : square == end ? royal : Piece{}; };
++    // The squares of the line that a board holds something else on, but for the attacker's: a turn never puts a piece of the
++    // opponent's on a square, so only a board that has it there is asked at all.
++    const auto wrong = [&](const Board& b) {
++      return ((b.pieces(Colour::White) | b.pieces(Colour::Black)) & between) | (b.at(end).as_moved() != royal ? one(end) : 0);
++    };
++    std::uint64_t any = 0;
++    out.values.assign(words_, 0);
++    for (std::size_t i = 0; i < axes_.size(); ++i) {
++      const Axis& a = axes_[i];
++      if (kOut != LeftOut::Left && a.board->at(f.square).as_moved() != attacker) continue;
++      const std::uint64_t to_mend = wrong(*a.board);
++      const std::uint64_t* changed = changing(i);
++      for (std::size_t w = 0; w < a.words; ++w) {
++        // The options that change the line somewhere, and those that change every square of it that is wrong as it stands.
++        std::uint64_t touch = 0, mend = playing(a, w);
++        for (std::uint64_t s = line; s != 0; s &= s - 1) {
++          const std::uint64_t bits = changed[static_cast<std::size_t>(std::countr_zero(s)) * a.words + w];
++          touch |= bits;
++          if ((to_mend & s & (~s + 1)) != 0) mend &= bits;
++        }
++        std::uint64_t hold = kOut == LeftOut::Left ? playing(a, w) : mend & ~touch;
++        for (std::uint64_t b = mend & touch; b != 0; b &= b - 1) {
++          const auto v = static_cast<int>(w * 64) + std::countr_zero(b);
++          bool same = true;
++          for (std::uint64_t s = line; s != 0 && same; s &= s - 1) same = content(a, v, std::countr_zero(s)).as_moved() == want(std::countr_zero(s));
++          if (same) hold |= b & (~b + 1);
++        }
++        out.values[a.offset + w] |= hold;
++        any |= hold;
++      }
++    }
++    if (!creations_known_) list_creations();
++    const auto holds = [&](const Creation& c) {
++      out.values[c.at / 64] |= one(static_cast<int>(c.at % 64));
++      any = 1;
++    };
++    // A creation that leaves the line alone, on a board that has it; and a royal that arrives at the end of one that lacks it.
++    // Nothing else can: the piece that arrives is the mover's, and so neither the attacker nor nothing.
++    for (const Landing& d : landings_) {
++      const bool attacked = d.board->at(f.square).as_moved() == attacker;
++      if (!(attacked & (kOut == LeftOut::Inside || wrong(*d.board) == 0))) continue;
++      for (std::int32_t k = d.first; k >= 0; k = creations_[static_cast<std::size_t>(k)].next) {
++        const Creation& c = creations_[static_cast<std::size_t>(k)];
++        if (kOut == LeftOut::Inside || (line & one(c.square)) == 0) holds(c);
++      }
++    }
++    for (const std::uint32_t k : royals_) {
++      const Creation& c = creations_[k];
++      if (c.square != end || c.piece != royal) continue;
++      const Board& b = *landings_[c.onto].board;
++      if (b.at(f.square).as_moved() == attacker && (wrong(b) & between) == 0) holds(c);
++    }
++    return any != 0;
++  }
++
++  // Before the first box: every line of the store asked once, in the order they were found.
++  void read_failures() {
++    FailureStore& store = *carried_;
++    const int most = store.most_boards();
++    struck_.assign(words_, 0);
++    open_slots_.clear();
++    if (most <= 0 || store.size() == 0) return;
++    prepare_asking();
++    const auto timelines = static_cast<unsigned>(max_timeline_ - min_timeline_ + 1);
++    Asked& a = asked_;
++    for (std::size_t i = 0; i < store.size(); ++i) {
++      const FailureLine& f = store[i];
++      // Most lines stop at (3), which needs only the attacker's board.
++      if (f.inside == 0 && static_cast<unsigned>(f.timeline - min_timeline_) < timelines && standing(f.timeline).attacks_from != f.half_turn) continue;
++      if (!ask(f, a) || a.boards() > most) continue;
++      ++proto::counters.carried;
++      if (a.inside) {
++        for (std::size_t w = 0; w < words_; ++w) struck_[w] |= a.values[w];
++      } else if (a.slot >= 0) {
++        if (slots_on() && slot_causes_.size() < proto::options.most) carry_slot(a);
++      } else if (a.region.axes.size() == 1) {
++        const std::size_t at = axes_[static_cast<std::size_t>(a.region.axes[0])].offset;
++        for (std::size_t w = 0; w < a.region.allowed[0].size(); ++w) struck_[at + w] |= a.region.allowed[0][w];
++      } else if (causes_.size() < proto::options.most) {
++        order_axes(a.region);
++        store_cause(a.region);
++      }
++    }
++  }
++  // A failure that names a place and nothing else is one with every other of its place: a creation in either fails there.
++  void carry_slot(const Asked& a) {
++    if (a.region.axes.empty()) {
++      const auto at = static_cast<std::size_t>(a.slot);
++      if (open_slots_.size() <= at) open_slots_.resize(at + 1, -1);
++      if (open_slots_[at] >= 0) {
++        const std::size_t values = slot_causes_[static_cast<std::size_t>(open_slots_[at])].values;
++        for (std::size_t w = 0; w < words_; ++w) slot_words_[values + w] |= a.values[w];
++        return;
++      }
++      open_slots_[at] = static_cast<int>(slot_causes_.size());
++    }
++    order_axes(a.region);
++    store_slot(a.slot, a.values, a.region);
++  }
++  // The first box without the options struck out.
++  void strike(Box& box) const {
++    if (carried_ == nullptr) return;
++    for (std::size_t w = 0; w < words_; ++w) box[w] &= ~struck_[w];
++  }
++
++  FailureStore* carried_ = nullptr;
++  std::vector<Standing> lines_;           // per timeline; standing()
++  std::unique_ptr<std::uint64_t[]> changing_;  // per board, at offset x 64; changing()
++  std::vector<char> changing_known_;
++  std::vector<std::uint64_t> struck_;     // the options no legal turn takes
++  std::vector<int> open_slots_;           // per place: the failure there without conditions, or -1
++  bool creations_known_ = false;          // list_creations():
++  std::vector<Creation> creations_;
++  std::vector<Landing> landings_;
++  std::vector<std::uint32_t> royals_;     // the creations by a royal
++  std::vector<std::int32_t> landing_at_;
++  std::vector<int> landing_from_;
++  int creators_ = 0;                      // boards with a creation: no turn makes more timelines
++  Asked asked_;
++  Bits asked_bits_;
++
++  // For FailureProbe: the point a turn is, with the boards that create in the order they do.
++  void point_of(const std::vector<Move>& turn, std::vector<int>& x, std::vector<int>& made) const {
++    x.assign(axes_.size(), 0);
++    made.clear();
++    for (const Move& m : turn) {
++      const int i = axis_of(m.from_timeline);
++      const Axis& a = axes_.at(static_cast<std::size_t>(i));
++      std::size_t v = 1;
++      while (v < a.values.size() && (a.values[v].kind == Kind::Arrive || !(moves_[static_cast<std::size_t>(a.values[v].move)] == m))) ++v;
++      if (v == a.values.size()) throw std::logic_error("failure probe: a turn's move is none of the options");
++      x[static_cast<std::size_t>(i)] = static_cast<int>(v);
++      if (a.values[v].kind == Kind::Depart) x[static_cast<std::size_t>(a.values[v].partner)] = a.values[v].partner_value;
++      if (a.values[v].kind == Kind::Branch) made.push_back(i);
++    }
++  }
++  // Whether what a line said rules out that turn. `any_place`: the place in the creation order not looked at.
++  bool rules_out(const Asked& a, const std::vector<int>& x, const std::vector<int>& made, bool any_place) const {
++    const auto fails = [&](std::size_t i) {
++      const auto v = static_cast<std::size_t>(x[i]);
++      return ((a.values[axes_[i].offset + v / 64] >> (v % 64)) & 1) != 0;
++    };
++    if (a.inside) {
++      for (std::size_t i = 0; i < axes_.size(); ++i) {
++        if (fails(i)) return true;
++      }
++      return false;
++    }
++    for (std::size_t k = 0; k < a.region.axes.size(); ++k) {
++      if (!bit(a.region.allowed[k], x[static_cast<std::size_t>(a.region.axes[k])])) return false;
++    }
++    if (a.slot < 0) return true;
++    for (std::size_t at = 0; at < made.size(); ++at) {
++      if ((any_place || static_cast<int>(at) == a.slot) && fails(static_cast<std::size_t>(made[at]))) return true;
++    }
++    return false;
++  }
++
++ private:
+   // A jump's two halves are taken together, so how its score is divided between the two boards changes
+   // no turn's sum, but it changes the bound: a board's best option is one half, and the bound counts it
+   // though the other board would rather do something else. Each half is set at its board's best option
+-  // that is no jump, plus half of what the jump gains (or loses) over those two.
+-  void level_jumps() {
++  // that is no jump, plus half of what the jump gains (or loses) over those two. `box`: the options that count, narrowed.
++  void level_jumps(const Box& box) {
+     true_scores_ = scores_;
+-    Box box = full_box();
+-    if (!propagate(box)) return;
+     std::vector<double> rest(axes_.size(), 0);
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+       const Axis& a = axes_[i];
+@@ -4368,7 +4987,8 @@ class Hyper {
+     return sum;
+   }
+   std::vector<std::vector<double>> true_scores_;
+-
++  bool pairs_cost_ = false;
++  std::vector<double> charged_;  // per board: what cost_of_pairs() has charged it
+   bool causes_on_ = false;
+   bool whole_scores_ = false;
+   int usable_most_ = 24;
+@@ -4559,6 +5179,60 @@ class Hyper {
+ 
+ void run_hypercuboid(SearchRun& run) { Hyper(run).search(); }
+ 
++// ---- the tests' way to the condition of a carried failure (t5d/failures.hpp) ------------------------------------------
++
++struct FailureProbe::Impl {
++  SearchRun run;
++  Hyper hyper;
++  Hyper::Asked asked;
++  bool holds = false;
++  LeftOut out = LeftOut::Nothing;
++  struct Turn {
++    std::vector<int> x;         // each board's option
++    std::vector<int> made;      // the boards that create, in the order they do
++  };
++  std::vector<Turn> turns;
++
++  explicit Impl(const GameState& s)
++      : run(s, SearchBudget::unlimited(), std::numeric_limits<std::size_t>::max(), Unit::Successors, true), hyper(run) {
++    if (!hyper.start_asking()) throw std::invalid_argument("failure probe: nothing is carried under these rules");
++  }
++};
++FailureProbe::FailureProbe(const GameState& turn_start) : impl_(std::make_unique<Impl>(turn_start)) {}
++FailureProbe::~FailureProbe() = default;
++int FailureProbe::ask(const FailureLine& line, LeftOut left_out) {
++  Impl& p = *impl_;
++  p.out = left_out;
++  const auto with = [&]<LeftOut kOut>() { p.holds = p.hyper.ask<kOut>(line, p.asked); };
++  switch (left_out) {
++    case LeftOut::Nothing: with.template operator()<LeftOut::Nothing>(); break;
++    case LeftOut::Side: with.template operator()<LeftOut::Side>(); break;
++    case LeftOut::Standing: with.template operator()<LeftOut::Standing>(); break;
++    case LeftOut::LastBoard: with.template operator()<LeftOut::LastBoard>(); break;
++    case LeftOut::Played: with.template operator()<LeftOut::Played>(); break;
++    case LeftOut::Left: with.template operator()<LeftOut::Left>(); break;
++    case LeftOut::OneTimeline: with.template operator()<LeftOut::OneTimeline>(); break;
++    case LeftOut::Place: with.template operator()<LeftOut::Place>(); break;
++    case LeftOut::HalfTurn: with.template operator()<LeftOut::HalfTurn>(); break;
++    case LeftOut::NewBoard: with.template operator()<LeftOut::NewBoard>(); break;
++    case LeftOut::Inside: with.template operator()<LeftOut::Inside>(); break;
++  }
++  return p.holds ? p.asked.boards() : -1;
++}
++bool FailureProbe::names_place() const { return impl_->holds && impl_->asked.slot >= 0; }
++void FailureProbe::add_turn(const std::vector<Move>& turn) {
++  Impl::Turn t;
++  impl_->hyper.point_of(turn, t.x, t.made);
++  impl_->turns.push_back(std::move(t));
++}
++std::size_t FailureProbe::ruled_out() const {
++  const Impl& p = *impl_;
++  if (!p.holds) return 0;
++  std::size_t n = 0;
++  for (const Impl::Turn& t : p.turns) n += p.hyper.rules_out(p.asked, t.x, t.made, p.out == LeftOut::Place) ? 1u : 0u;
++  return n;
++}
++
+ void set_realisations_per_step(std::size_t n) {
+   if (n == 0) throw std::invalid_argument("realisations per step: at least 1");
+   realisations_per_step.store(n, std::memory_order_relaxed);
+@@ -4674,7 +5348,7 @@ TurnGenerator::TurnGenerator(const GameState& turn_start, const TurnScorer& scor
+   SearchBudget mine = proto_cut(given);
+   if (extras.divide > 1) mine.max_nodes = std::max<std::uint64_t>(mine.max_nodes / extras.divide, 1);
+   impl_ = std::make_unique<Impl>(turn_start, unit, mine);
+-  if (!impl_->hyper.start_best_first(scorer)) return;  // stopped by the budget
++  if (!impl_->hyper.start_best_first(scorer, extras.failures)) return;  // stopped by the budget
+ }
+ 
+ TurnGenerator::~TurnGenerator() = default;
+diff --git a/include/fractal/search.hpp b/include/fractal/search.hpp
+index 1a906b6..85c61e0 100644
+--- a/include/fractal/search.hpp
++++ b/include/fractal/search.hpp
+@@ -763,6 +763,7 @@
+ #include "fractal/relations.hpp"
+ #include "fractal/tt.hpp"
+ #include "t5d/check.hpp"
++#include "t5d/failures.hpp"
+ #include "t5d/move.hpp"
+ #include "t5d/search.hpp"
+ #include "t5d/state.hpp"
+@@ -1771,6 +1772,8 @@ class Search {
+   /// another), as they stand (for the tests). Read them while run() is not running, or from its
+   /// own hooks.
+   const HistoryTable& history() const noexcept { return history_; }
++  /// The failures kept for the generators of `side` (reuse switches carry and carry1), for the tests and tools.
++  t5d::detail::FailureStore& failures(t5d::Colour side) noexcept { return failures_[static_cast<std::size_t>(t5d::index_of(side))]; }
+   const KillerSlots& killers(int ply) const;
+ 
+   /// Replaces the node limit for later runs (the engine sets it for each `go`); none, no
+@@ -1866,6 +1869,13 @@ class Search {
+   // gave a turn or came to its end. From kBarren on, that side's generators below the root get an eighth of the budget.
+   static constexpr int kBarren = 2;
+   std::array<int, 2> barren_{};
++  // Reuse switches `carry` and `carry1`: by side to move, the failures its generators found, kept from one generator of a run
++  // to the next (t5d/failures.hpp). Each is read afresh at the position it is used at, under the rules it was found under. A
++  // run begins with none, as a new Search does: with no table and no history, a search is the same whatever was searched
++  // before it, counter for counter. (Lines of the run before it saved nothing that could be measured.)
++  std::array<t5d::detail::FailureStore, 2> failures_;
++  // How many boards a carried failure may restrict and still be used (FailureStore::set_most_boards).
++  static int carried_boards() noexcept;
+   bool aborted_ = false;
+   std::optional<Turn> root_first_;
+   std::optional<Turn> root_witness_;
+diff --git a/src/search.cpp b/src/search.cpp
+index fc24a66..1a1b732 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -893,6 +893,12 @@ void Search::clear() {
+ void Search::clear_heuristics() noexcept {
+   history_.clear();
+   for (KillerSlots& k : killers_) k.clear();
++  for (t5d::detail::FailureStore& f : failures_) f.clear();
++}
++
++int Search::carried_boards() noexcept {
++  const t5d::reuse::Switches& on = t5d::reuse::on;
++  return on.carry ? t5d::detail::FailureStore::kAnyBoards : on.carry3 ? 3 : on.carry2 ? 2 : on.carry1 ? 1 : 0;
+ }
+ 
+ const KillerSlots& Search::killers(int ply) const {
+@@ -1144,6 +1150,12 @@ SearchOutcome Search::run(const GameState& root, int depth) {
+   estimates_ = SearchEstimates{};
+   generators_ = 0;
+   barren_ = {};
++  if (t5d::reuse::on.carries()) {
++    for (t5d::detail::FailureStore& f : failures_) {
++      f.clear();
++      f.set_most_boards(carried_boards());
++    }
++  }
+   aborted_ = false;
+   root_first_.reset();
+   root_witness_.reset();
+@@ -1976,6 +1988,7 @@ t5d::GeneratorExtras Search::generator_extras(const GameState& s, int ply, bool
+   t5d::GeneratorExtras x;
+   static_cast<void>(captures_only);
+   if (t5d::reuse::on.barren && ply > 0 && barren_[static_cast<std::size_t>(t5d::index_of(s.to_move()))] >= kBarren) x.divide = 8;
++  if (t5d::reuse::on.carries()) x.failures = &failures(s.to_move());
+   return x;
+ }
+ 

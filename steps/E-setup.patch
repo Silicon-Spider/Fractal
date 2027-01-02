@@ -1,0 +1,876 @@
+diff --git a/engine/include/t5d/movegen.hpp b/engine/include/t5d/movegen.hpp
+index b11692e..ab5284f 100644
+--- a/engine/include/t5d/movegen.hpp
++++ b/engine/include/t5d/movegen.hpp
+@@ -2,7 +2,7 @@
+ //   source: engine/include/t5d/movegen.hpp
+ //   commit: c8a9c490bfde650466609531f8083d69513c6036
+ //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
+-//   state:  unchanged: below this header the file is byte for byte the source
++//   state:  changed: declares generate_moves_plainly, the reference of the quicker listing (see PROVENANCE.md, "Changes since the copy")
+ // t5d/movegen.hpp - pseudo-legal move generation (design spec §11.0, the
+ // movement part of the rules; rules reference sections 3-5).
+ //
+@@ -78,6 +78,9 @@ namespace t5d {
+ /// avoids reallocating. Empty when no move may be made now (Q4's Guide-literal
+ /// reading, after the shift) or no playable board of the mover's is left.
+ void generate_moves(const GameState& state, MoveList& out);
++/// The same list by the copied functions, each piece and direction on its own: the reference that the
++/// quicker listing behind generate_moves, append_moves_of and append_board_moves is held to (Fractal).
++void generate_moves_plainly(const GameState& state, MoveList& out);
+ 
+ /// A geometric relation of one of the mover's pieces (design spec §6, "Typed
+ /// edge biases"; register B11 - PROVISIONAL; t5d/expand.hpp builds the typed
+diff --git a/engine/src/hypercuboid.cpp b/engine/src/hypercuboid.cpp
+index 90caf72..7090583 100644
+--- a/engine/src/hypercuboid.cpp
++++ b/engine/src/hypercuboid.cpp
+@@ -746,7 +746,14 @@ class Hyper {
+       axes_.push_back(std::move(a));
+     }
+     regime_ = regime();
+-    untested_ = notest_ && regime_ == Regime::FreeOrder && rules_ == RuleOptions{};
++    // The default rules, whatever a pawn may become and whatever their family, which is a name for the ruleset's number
++    // and no rule (t5d/rules.hpp): neither the list nor a play's test turns on them (below, and listed_still). Reversed
++    // Royalty is played under these.
++    RuleOptions named;
++    named.promotions = rules_.promotions;
++    named.family = rules_.family;
++    const bool usual = rules_ == named;
++    untested_ = notest_ && regime_ == Regime::FreeOrder && usual;
+     in_present_ = rules_.mandatory == MandatoryBoards::InPresent;
+     for (const Axis& a : axes_) heads_.push_back(a.head);
+     std::sort(heads_.begin(), heads_.end());
+@@ -816,15 +823,13 @@ class Hyper {
+     // filled: a move adds at most two of each (a jump, and its J6 twin).
+     //
+     // A list handed over (the reuse switch `list`) is read instead of listing again. Under
+-    // the default rules nothing is relaxed above and every pseudo-legal move is listed the
+-    // same way by both, board by board in ascending timelines, which is the axes' order: each
+-    // axis takes its run of the list. Under any other rules neither the list nor the floor is
+-    // read. A move no axis has taken at the end is of another state, whose turns would not be
+-    // this one's.
+-    if ((given != nullptr || floor != nullptr) && !(rules_ == RuleOptions{})) {
+-      given = nullptr;
+-      floor = nullptr;
+-    }
++    // the default rules, of any family and promotions, nothing is relaxed above and every
++    // pseudo-legal move is listed the same way by both, board by board in ascending timelines,
++    // which is the axes' order: each axis takes its run of the list. Under any other rules the
++    // list is not read; the floor only under the default rules whole. A move no axis has taken
++    // at the end is of another state, whose turns would not be this one's.
++    if (!usual) given = nullptr;
++    if (!(rules_ == RuleOptions{})) floor = nullptr;
+     floored_ = floor != nullptr;
+     T5D_CHECKED(++reuse::checks.built);
+     T5D_CHECKED(if (given != nullptr) ++reuse::checks.lists);
+@@ -2019,7 +2024,7 @@ class Hyper {
+   }
+ 
+   // Whether `m`, listed at the turn's start, is a pseudo-legal move of `s`, some moves of the
+-  // same point later (the reuse switch `notest`; under the default rules and FreeOrder alone).
++  // same point later (the reuse switch `notest`; under the default rules, of any family and promotions, and FreeOrder alone).
+   // The list has answered the rest: a point plays each board once, so m's source board is the
+   // one it was listed from; the boards the turn makes are of the opponent's half-turns, where
+   // no move of the mover's starts, lands or passes; and no other rule reads what is played.
+diff --git a/engine/src/movegen.cpp b/engine/src/movegen.cpp
+index 3b09f72..09144eb 100644
+--- a/engine/src/movegen.cpp
++++ b/engine/src/movegen.cpp
+@@ -2,7 +2,8 @@
+ //   source: engine/src/movegen.cpp
+ //   commit: c8a9c490bfde650466609531f8083d69513c6036
+ //   copied: 2026-11-08 (Fractal spec 3.1 and 3.4; decisions NR1, NR5)
+-//   state:  unchanged: below this header the file is byte for byte the source
++//   state:  changed: a board's moves are listed from its surroundings, read once (class BoardList); the copied
++//           functions stay as the reference (generate_moves_plainly; see PROVENANCE.md, "Changes since the copy")
+ // Pseudo-legal move generation (see t5d/movegen.hpp). Rule IDs refer to the
+ // rules reference, docs/rules/README.md. Written from that reference and the
+ // design spec; no other implementation was consulted.
+@@ -15,7 +16,10 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <initializer_list>
++#include <limits>
++#include <new>
+ #include <span>
++#include <type_traits>
+ 
+ #include "t5d/geometry.hpp"
+ #include "t5d/multiverse.hpp"
+@@ -559,6 +563,421 @@ void piece_moves(Gen& g, int square, Piece piece) {
+   }
+ }
+ 
++// ---- a board's moves, its surroundings read once (Fractal) -------------------------------------
++//
++// The functions above ask, for every piece and every direction it has, whether a board lies there and which. The answer
++// is the same for every piece of the board, and most directions lead to none. So the boards around the source are looked
++// up once; the directions that lead to no board are struck out of every piece's set together, as those that leave the
++// board from the piece's square are; and what stands on a square is read from the boards' bitboards. The moves are the
++// same ones in the same order (tests/test_fast_listing.cpp holds the two equal). For a ruleset that plain_rules() and
++// the two options of slide() leave at their defaults (quick_rules); any other goes the way of the functions above.
++
++// A set of directions: bits by their place in kUnitDirections or kKnightLeaps.
++using Directions = std::array<std::uint64_t, 2>;
++
++// The places around a board, by timelines and turns away, -2 to 2 each.
++constexpr std::size_t kAround = 25;
++constexpr std::size_t around(int l, int t) noexcept {
++  return static_cast<std::size_t>((l + 2) * 5 + t + 2);
++}
++constexpr std::size_t kHere = around(0, 0);
++
++struct Step {
++  std::uint8_t place = 0;  // around(l, t)
++  std::uint8_t ray = 0;    // the same among the nine nearest, for a slide's places further on
++  std::int8_t x = 0;
++  std::int8_t y = 0;
++  std::int8_t squares = 0;  // what it adds to a square's index
++};
++
++template <std::size_t N>
++constexpr std::array<Step, N> steps_of(const std::array<Vec4, N>& vectors) noexcept {
++  std::array<Step, N> out{};
++  for (std::size_t i = 0; i < N; ++i) {
++    const Vec4 v = vectors[i];
++    out[i] = Step{static_cast<std::uint8_t>(around(v.l, v.t)),
++                  static_cast<std::uint8_t>((v.l + 1) * 3 + v.t + 1), v.x, v.y,
++                  static_cast<std::int8_t>(v.x + 8 * v.y)};
++  }
++  return out;
++}
++
++template <std::size_t N, class Keep>
++constexpr Directions directions_where(const std::array<Vec4, N>& vectors, Keep keep) noexcept {
++  Directions out{};
++  for (std::size_t i = 0; i < N; ++i) {
++    if (keep(vectors[i])) out[i / 64] |= std::uint64_t{1} << (i % 64);
++  }
++  return out;
++}
++
++// One kind of steps (the 80 unit directions, or the 48 knight leaps), and which of them lead to a place, and stay on the
++// board from a square with so much room on each side (a room of more than two counts as two).
++template <std::size_t N>
++struct StepTable {
++  std::array<Step, N> steps{};
++  std::array<Directions, kAround> to{};
++  std::array<Directions, 9> file{};  // by 3 x the room below + the room above
++  std::array<Directions, 9> rank{};
++
++  constexpr explicit StepTable(const std::array<Vec4, N>& vectors) noexcept : steps(steps_of(vectors)) {
++    for (std::size_t p = 0; p < kAround; ++p) {
++      to[p] = directions_where(vectors, [&](Vec4 v) { return around(v.l, v.t) == p; });
++    }
++    for (int r = 0; r < 9; ++r) {
++      const auto fits = [&](int d) { return -d <= r / 3 && d <= r % 3; };
++      file[static_cast<std::size_t>(r)] = directions_where(vectors, [&](Vec4 v) { return fits(v.x); });
++      rank[static_cast<std::size_t>(r)] = directions_where(vectors, [&](Vec4 v) { return fits(v.y); });
++    }
++  }
++};
++constexpr StepTable<geometry::kUnitCount> kUnits(geometry::kUnitDirections);
++constexpr StepTable<geometry::kKnightCount> kLeaps(geometry::kKnightLeaps);
++
++constexpr bool quick_rules(const RuleOptions& r) noexcept {
++  return plain_rules(r) && !r.sliders_cross_void && r.past_self_blocks;
++}
++
++class BoardList {
++ public:
++  explicit BoardList(Gen& g) noexcept
++      : g_(g), fy_(geometry::forward_rank(g.mover)), fl_(geometry::forward_timeline(g.mover)) {}
++
++  // Every move of the source g_ holds, in board_moves_of's order.
++  void list() {
++    look_around();
++    const std::uint64_t own = here().own;
++    for (std::uint64_t bits = own; bits != 0; bits &= bits - 1) {
++      const int square = std::countr_zero(bits);
++      const Piece piece = g_.board->at(square);
++      base_.from_square = static_cast<std::int8_t>(square);
++      base_.piece = piece;
++      switch (piece.kind()) {
++        case PieceKind::Pawn:
++        case PieceKind::Brawn: pawnlike(square, piece); break;
++        case PieceKind::Knight: leaps(square, inside(kLeaps, square, leads_[1]), kLeaps.steps.data()); break;
++        case PieceKind::King:
++          leaps(square, inside(kUnits, square, leads_[0]), kUnits.steps.data());
++          if (may_castle(square, piece)) {
++            hand_over();
++            castling<true>(g_, square, piece);
++          }
++          break;
++        case PieceKind::CommonKing:
++          leaps(square, inside(kUnits, square, leads_[0]), kUnits.steps.data());
++          break;
++        default: {
++          Directions open = inside(kUnits, square, leads_[0]);
++          const Directions kind = slides_along(piece.kind());
++          open[0] &= kind[0];
++          open[1] &= kind[1];
++          slides(square, open);
++          break;
++        }
++      }
++    }
++    hand_over();
++  }
++
++ private:
++  // A board around the source. No board there: null, and the rest is not set. (None of these has a value before it is
++  // looked up: three kilobytes to clear for each list, otherwise.)
++  struct Near {
++    const Board* board;
++    std::uint64_t own;  // the mover's pieces
++    std::uint64_t occupied;
++    int timeline;
++    int half_turn;
++    std::uint8_t flags;  // a move that lands there: branching on a history board (J3)
++  };
++  // A slide's places from the second on, each looked up when a slide first comes so far.
++  struct Ray {
++    int known;
++    bool ended;
++    std::array<Near, 6> at;
++  };
++
++  static constexpr Directions slides_along(PieceKind k) noexcept {
++    // The unit directions stand by the axes they move along: 8, 24, 32 and 16 of them (t5d/geometry.hpp).
++    constexpr std::uint64_t rook = 0xFF;
++    constexpr std::uint64_t bishop = 0xFFFFFF00;
++    constexpr std::uint64_t unicorn = 0xFFFFFFFF00000000;
++    constexpr std::uint64_t dragon = 0xFFFF;
++    switch (k) {
++      case PieceKind::Rook: return {rook, 0};
++      case PieceKind::Bishop: return {bishop, 0};
++      case PieceKind::Unicorn: return {unicorn, 0};
++      case PieceKind::Dragon: return {0, dragon};
++      case PieceKind::Princess: return {rook | bishop, 0};
++      case PieceKind::Queen:
++      case PieceKind::RoyalQueen: return {rook | bishop | unicorn, dragon};
++      default: return {0, 0};
++    }
++  }
++
++  const Near& here() const noexcept { return near_[kHere]; }
++
++  void set(Near& n, const Board* board, int timeline, int half_turn, bool history) const noexcept {
++    n.board = board;
++    n.own = board->pieces(g_.mover);
++    n.occupied = board->occupied();
++    n.timeline = timeline;
++    n.half_turn = half_turn;
++    n.flags = history ? Move::kBranching : 0;
++  }
++  bool set(Near& n, int timeline, int half_turn) const noexcept {
++    const Place place = place_at(g_, timeline, half_turn);
++    if (place.board == nullptr) return false;
++    set(n, place.board, timeline, half_turn, place.history);
++    return true;
++  }
++
++  void look_around() noexcept {
++    base_.from_timeline = g_.p;
++    base_.from_half_turn = g_.h;
++    leads_ = {};
++    two_known_ = false;
++    for (Ray& r : rays_) {
++      r.known = 0;
++      r.ended = false;
++    }
++    // Two away only a knight leaps (and a pawn's double step on the timeline axis, two()).
++    const int far = g_.board->pieces(g_.mover, PieceKind::Knight) != 0 ? 2 : 1;
++    for (int l = -far; l <= far; ++l) {
++      const int timeline = g_.p + l;
++      const bool there = timeline >= g_.bounds.min_timeline && timeline <= g_.bounds.max_timeline;
++      const Timeline* t = there ? g_.mv.timeline(timeline) : nullptr;
++      const int first = there ? t->first_half_turn() : 0;
++      const int last = there ? t->last_half_turn() : -1;
++      for (int turns = -far; turns <= far; ++turns) {
++        const std::size_t at = around(l, turns);
++        const int half_turn = g_.h + 2 * turns;
++        if (half_turn < first || half_turn > last) {
++          near_[at].board = nullptr;
++          continue;
++        }
++        set(near_[at], t->board_at(half_turn), timeline, half_turn, half_turn != last);
++        leads_[0][0] |= kUnits.to[at][0];
++        leads_[0][1] |= kUnits.to[at][1];
++        leads_[1][0] |= kLeaps.to[at][0];
++      }
++    }
++  }
++
++  // Those of `leads` that stay on the board from `square`.
++  template <std::size_t N>
++  Directions inside(const StepTable<N>& table, int square, const Directions& leads) const noexcept {
++    const int x = file_of(square);
++    const int y = rank_of(square);
++    const auto room = [](int below, int above) {
++      return static_cast<std::size_t>(std::min(below, 2) * 3 + std::min(above, 2));
++    };
++    const Directions& f = table.file[room(x, g_.size.width - 1 - x)];
++    const Directions& r = table.rank[room(y, g_.size.height - 1 - y)];
++    return {leads[0] & f[0] & r[0], leads[1] & f[1] & r[1]};
++  }
++
++  Move& slot() {
++    if (held_ == kRoom) hand_over();
++    return moves()[held_++];
++  }
++  void hand_over() {
++    g_.out.insert(g_.out.end(), moves(), moves() + held_);
++    held_ = 0;
++  }
++  Move& put(const Near& at, int to, Piece captured) {
++    Move& m = slot();
++    m = base_;
++    m.to_timeline = at.timeline;
++    m.to_half_turn = at.half_turn;
++    m.to_square = static_cast<std::int8_t>(to);
++    m.captured = captured;
++    m.flags = static_cast<std::uint8_t>(at.flags | (captured.empty() ? 0 : Move::kCapture));
++    return m;
++  }
++
++  void leaps(int from, const Directions& open, const Step* steps) {
++    for (std::size_t w = 0; w < open.size(); ++w) {
++      for (std::uint64_t bits = open[w]; bits != 0; bits &= bits - 1) {
++        const Step& s = steps[w * 64 + static_cast<std::size_t>(std::countr_zero(bits))];
++        const Near& at = near_[s.place];
++        const int to = from + s.squares;
++        if (((at.own >> to) & 1) != 0) continue;
++        put(at, to, at.board->at(to));
++      }
++    }
++  }
++
++  void slides(int from, const Directions& open) {
++    constexpr int kEndless = std::numeric_limits<int>::max();
++    const int x = file_of(from);
++    const int y = rank_of(from);
++    const std::array<int, 3> files{x, kEndless, g_.size.width - 1 - x};
++    const std::array<int, 3> ranks{y, kEndless, g_.size.height - 1 - y};
++    for (std::size_t w = 0; w < open.size(); ++w) {
++      for (std::uint64_t bits = open[w]; bits != 0; bits &= bits - 1) {
++        const Step& s = kUnits.steps[w * 64 + static_cast<std::size_t>(std::countr_zero(bits))];
++        const int room = std::min(files[static_cast<std::size_t>(s.x + 1)], ranks[static_cast<std::size_t>(s.y + 1)]);
++        const Near* at = &near_[s.place];
++        int to = from;
++        for (int steps = 1;;) {
++          to += s.squares;
++          if (((at->occupied >> to) & 1) != 0) {
++            if (((at->own >> to) & 1) == 0) put(*at, to, at->board->at(to));
++            break;
++          }
++          put(*at, to, Piece{});
++          if (steps == room) break;
++          ++steps;
++          if (s.place == kHere) continue;
++          at = along(s, steps);
++          if (at == nullptr) break;  // J8: void blocks
++        }
++      }
++    }
++  }
++
++  // The place `steps` (two or more) steps along, or null.
++  const Near* along(const Step& s, int steps) {
++    const int l = s.ray / 3 - 1;
++    const int t = s.ray % 3 - 1;
++    Ray& ray = rays_[s.ray];
++    const int at = steps - 2;
++    if (at >= static_cast<int>(ray.at.size())) {  // only a slide that stays on its square goes so far
++      return set(further_, g_.p + steps * l, g_.h + 2 * steps * t) ? &further_ : nullptr;
++    }
++    if (at < ray.known) return &ray.at[static_cast<std::size_t>(at)];
++    if (ray.ended) return nullptr;
++    // One step at a time: a slide asks for a place only from the one before it.
++    if (!set(ray.at[static_cast<std::size_t>(at)], g_.p + steps * l, g_.h + 2 * steps * t)) {
++      ray.ended = true;
++      return nullptr;
++    }
++    ray.known = at + 1;
++    return &ray.at[static_cast<std::size_t>(at)];
++  }
++
++  // A pawn's or brawn's move: one for each promotion piece when it promotes (S8), else one.
++  void put_pawnlike(const Near& at, int to, Piece captured, int flags, bool promotes, int aux = kNoSquare) {
++    if (!promotes) {
++      Move& m = put(at, to, captured);
++      m.flags = static_cast<std::uint8_t>(m.flags | flags);
++      m.aux_square = static_cast<std::int8_t>(aux);
++      return;
++    }
++    for (const PieceKind k : PromotionSet::kOrder) {
++      if (!g_.rules.promotions.contains(k)) continue;
++      Move& m = put(at, to, captured);
++      m.flags = static_cast<std::uint8_t>(m.flags | flags | Move::kPromotion);
++      m.aux_square = static_cast<std::int8_t>(aux);
++      m.promotion = k;
++    }
++  }
++
++  // The board two timelines forward at the same half-turn: looked up by the first pawn that could step there.
++  const Near& two() noexcept {
++    if (!two_known_) {
++      two_known_ = true;
++      if (!set(two_, g_.p + 2 * fl_, g_.h)) two_.board = nullptr;
++    }
++    return two_;
++  }
++
++  // The copied pawnlike(), step for step, with the places read from near_.
++  void pawnlike(int from, Piece piece) {
++    const RuleOptions& rules = g_.rules;
++    const bool brawn = piece.kind() == PieceKind::Brawn;
++    const int x0 = file_of(from);
++    const int y0 = rank_of(from);
++    const int last = g_.mover == Colour::White ? g_.size.height - 1 : 0;
++    const int home = g_.mover == Colour::White ? 1 : g_.size.height - 2;
++    const bool can_promote = !brawn || rules.brawns_promote;
++    const auto promotes = [&](int y) { return can_promote && y == last; };
++    const auto on_board = [&](int y) { return y >= 0 && y < g_.size.height; };
++    const auto holds = [](std::uint64_t set, int square) { return ((set >> square) & 1) != 0; };
++    const bool double_right = rules.double_step_right == DoubleStepRight::UnmovedFlag ? piece.unmoved() : y0 == home;
++
++    const int up = 8 * fy_;
++    if (on_board(y0 + fy_) && !holds(here().occupied, from + up)) {
++      put_pawnlike(here(), from + up, Piece{}, 0, promotes(y0 + fy_));
++      if (double_right && on_board(y0 + 2 * fy_) && !holds(here().occupied, from + 2 * up)) {
++        put_pawnlike(here(), from + 2 * up, Piece{}, Move::kDoubleStep, promotes(y0 + 2 * fy_));
++      }
++    }
++
++    const Near& one = near_[around(fl_, 0)];
++    const bool one_empty = one.board != nullptr && !holds(one.occupied, from);
++    if (one_empty) put_pawnlike(one, from, Piece{}, 0, promotes(y0));
++    if (double_right && rules.timeline_double_step &&
++        (one.board != nullptr ? one_empty : rules.double_step_over_void)) {
++      const Near& next = two();
++      if (next.board != nullptr && !holds(next.occupied, from)) {
++        put_pawnlike(next, from, Piece{}, Move::kDoubleStep, promotes(y0));
++      }
++    }
++
++    const auto capture = [&](int x, int y, const Near& at) {
++      if (at.board == nullptr || !g_.size.contains(x0 + x, y0 + y)) return;
++      const int to = from + x + 8 * y;
++      if (holds(at.occupied & ~at.own, to)) put_pawnlike(at, to, at.board->at(to), 0, promotes(y0 + y));
++    };
++    capture(-1, fy_, here());
++    capture(1, fy_, here());
++    capture(0, 0, near_[around(fl_, -1)]);
++    capture(0, 0, near_[around(fl_, 1)]);
++    if (brawn) {
++      capture(0, fy_, near_[around(0, -1)]);
++      capture(0, fy_, near_[around(0, 1)]);
++      capture(-1, 0, one);
++      capture(1, 0, one);
++      if (rules.brawn_rank_timeline_capture) capture(0, fy_, one);
++    }
++
++    const int ep = g_.board->en_passant();
++    if (ep != kNoSquare && takes_part_in_en_passant(rules, piece.kind()) && rank_of(ep) == y0 + fy_ &&
++        (file_of(ep) == x0 - 1 || file_of(ep) == x0 + 1) && g_.board->at(ep).empty()) {
++      const int victim_square = make_square(file_of(ep), rank_of(ep) - fy_);
++      const Piece victim = g_.board->at(victim_square);
++      if (!victim.empty() && victim.colour() != g_.mover && takes_part_in_en_passant(rules, victim.kind())) {
++        put_pawnlike(here(), ep, victim, Move::kEnPassant, promotes(rank_of(ep)), victim_square);
++      }
++    }
++  }
++
++  // False only where castling() lists nothing: the king has moved, or - with the squares between required empty - the
++  // first piece on neither side of it is an unmoved rook of the mover's. castling() tests the king's square first.
++  bool may_castle(int from, Piece king) const noexcept {
++    if (!king.unmoved()) return false;
++    if (!g_.rules.castling_empty_between) return true;
++    const int shift = 8 * rank_of(from);
++    const auto row = [&](std::uint64_t set) { return static_cast<unsigned>((set >> shift) & 0xFF); };
++    const unsigned pieces = row(here().occupied);
++    const unsigned rooks = row(g_.board->pieces(g_.mover, PieceKind::Rook) & g_.board->unmoved());
++    const unsigned king_bit = 1u << file_of(from);
++    const unsigned below = pieces & (king_bit - 1);
++    const unsigned above = pieces & ~(king_bit | (king_bit - 1));
++    return (std::bit_floor(below) & rooks) != 0 || (above & (~above + 1) & rooks) != 0;
++  }
++
++  // Room for the moves on their way to the list: bytes, so that no move is made there before put() sets it.
++  static constexpr std::size_t kRoom = 128;
++  static_assert(std::is_trivially_copyable_v<Move> && std::is_trivially_destructible_v<Move>);
++  Move* moves() noexcept { return std::launder(reinterpret_cast<Move*>(buffer_.data())); }
++
++  Gen& g_;
++  const int fy_;
++  const int fl_;
++  Move base_{};
++  std::array<Directions, 2> leads_{};  // the unit directions, and the leaps, that lead to a board
++  std::array<Near, kAround> near_;
++  std::array<Ray, 9> rays_;
++  Near further_;
++  Near two_;
++  bool two_known_ = false;
++  std::size_t held_ = 0;
++  alignas(Move) std::array<std::byte, kRoom * sizeof(Move)> buffer_;
++};
++
+ void any_piece_moves(Gen& g, int square, Piece piece) {
+   if (g.plain) {
+     piece_moves<true, false>(g, square, piece);
+@@ -629,6 +1048,20 @@ Gen make_gen(const GameState& state, MoveList& out) {
+ // ---- public ----------------------------------------------------------------------------------
+ 
+ void generate_moves(const GameState& state, MoveList& out) {
++  if (!quick_rules(state.rules())) {
++    generate_moves_plainly(state, out);
++    return;
++  }
++  out.clear();
++  if (!state.may_move()) return;
++  Gen g = make_gen(state, out);
++  BoardList quick(g);
++  for (const TimelineRef& t : g.mv.timelines()) {
++    if (set_source(g, t.get())) quick.list();
++  }
++}
++
++void generate_moves_plainly(const GameState& state, MoveList& out) {
+   out.clear();
+   if (!state.may_move()) return;
+   Gen g = make_gen(state, out);
+@@ -657,7 +1090,12 @@ void generate_moves(const GameState& state, MoveList& out, RelationList& relatio
+ void append_board_moves(const GameState& state, int timeline, MoveList& out) {
+   if (!state.may_move()) return;
+   Gen g = make_gen(state, out);
+-  if (set_source(g, g.mv.timeline(timeline))) board_moves(g);
++  if (!set_source(g, g.mv.timeline(timeline))) return;
++  if (quick_rules(g.rules)) {
++    BoardList(g).list();
++  } else {
++    board_moves(g);
++  }
+ }
+ 
+ void append_piece_moves(const GameState& state, int timeline, int square, MoveList& out) {
+@@ -673,7 +1111,12 @@ void append_moves_of(const Multiverse& multiverse, const RuleOptions& rules, Col
+                      int timeline, MoveList& out, std::span<const int> inactive_timelines) {
+   if (multiverse.empty()) return;
+   Gen g = make_gen(nullptr, multiverse, rules, colour, inactive_timelines, out);
+-  if (set_source(g, multiverse.timeline(timeline))) board_moves(g);
++  if (!set_source(g, multiverse.timeline(timeline))) return;
++  if (quick_rules(rules)) {
++    BoardList(g).list();
++  } else {
++    board_moves(g);
++  }
+ }
+ 
+ void append_moves_of(const Multiverse& multiverse, const RuleOptions& rules, Colour colour,
+diff --git a/tests/test_fast_listing.cpp b/tests/test_fast_listing.cpp
+new file mode 100644
+index 0000000..5f173f6
+--- /dev/null
++++ b/tests/test_fast_listing.cpp
+@@ -0,0 +1,299 @@
++// tests/test_fast_listing.cpp - a board's moves listed from its surroundings, read once (class BoardList in
++// engine/src/movegen.cpp), against the copied functions that ask for each piece and each direction
++// (t5d::generate_moves_plainly): the same moves in the same order. And the generator that is handed the list, against
++// one that makes its own, under the default rules by other names.
++//
++// New code, written for Fractal.
++
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <cstdio>
++#include <random>
++#include <stdexcept>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "fractal/net.hpp"
++#include "fractal/search.hpp"
++#include "relation_games.hpp"
++#include "t5d/board.hpp"
++#include "t5d/movegen.hpp"
++#include "t5d/multiverse.hpp"
++#include "t5d/reuse.hpp"
++#include "t5d/rules.hpp"
++#include "t5d/state.hpp"
++#include "t5d/turngen.hpp"
++#include "t5d/types.hpp"
++#include "test_framework.hpp"
++
++using namespace t5d;
++
++namespace {
++
++// The options the listing reads, each set or left by a bit of `k`; the last five send it back to the copied functions.
++constexpr int kListingOptions = 19;
++RuleOptions rules_of(std::uint32_t k) {
++  const auto set = [&](int i) { return ((k >> i) & 1) != 0; };
++  RuleOptions r;
++  if (set(0)) r.brawn_rank_timeline_capture = false;
++  if (set(1)) r.double_step_right = DoubleStepRight::HomeRank;
++  if (set(2)) r.timeline_double_step = false;
++  if (set(3)) r.double_step_over_void = true;
++  if (set(4)) r.en_passant_brawns = false;
++  if (set(5)) r.brawns_promote = false;
++  if (set(6)) r.promotions = PromotionSet::of({PieceKind::Queen, PieceKind::Knight, PieceKind::RoyalQueen});
++  if (set(7)) r.castling_empty_between = false;
++  if (set(8)) r.castling_destination_test = true;
++  if (set(9)) r.castling_rook_path_test = true;
++  if (set(10)) r.castling_any_rank = false;
++  if (set(11)) r.castling_rook_two_away = false;
++  if (set(12)) r.castling_on_optional_boards = false;
++  if (set(13)) r.brawn_cross_board_promotion = false;
++  if (set(14)) r.sliders_cross_void = true;
++  if (set(15)) r.past_self_blocks = false;
++  if (set(16)) r.inactive_history_is_destination = false;
++  if (set(17)) r.turn_zero_reachable = false;
++  if (set(18)) r.earlier_playable_jump_branches = true;
++  return r;
++}
++
++// Every way in, against the copied functions; the number of moves. Empty `what`: no difference.
++std::size_t compare(const GameState& s, std::string& what) {
++  MoveList plain, quick, boards;
++  generate_moves_plainly(s, plain);
++  generate_moves(s, quick);
++  if (quick != plain) what = "generate_moves lists other moves";
++  for (const TimelineRef& t : s.multiverse().timelines()) append_board_moves(s, t->position(), boards);
++  if (boards != plain) what = "append_board_moves lists other moves";
++  if (s.rules().castling_on_optional_boards && s.may_move()) {  // the one option append_moves_of has no state for
++    boards.clear();
++    for (const TimelineRef& t : s.multiverse().timelines()) {
++      append_moves_of(s.multiverse(), s.rules(), s.to_move(), t->position(), boards, s.inactive_timelines());
++    }
++    if (boards != plain) what = "append_moves_of lists other moves";
++  }
++  return plain.size();
++}
++
++// A multiverse of `timelines` timelines about 0, from a few boards to many, on boards of any size. `only`: the one kind
++// of the mover's pieces (the others' are of every kind), or every kind.
++GameState scattered(std::mt19937& rng, const RuleOptions& rules, int only) {
++  const auto pick = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
++  const BoardSize size = pick(0, 2) != 0 ? BoardSize{8, 8} : BoardSize{pick(1, 8), pick(1, 8)};
++  Multiverse mv(size, false, rules.ruleset_id());
++  const int filled = pick(1, 12);  // in 30 squares: thin boards let slides run on, full ones stop them
++  const int below = pick(0, 2), above = pick(0, 2);
++  // The timelines start together, as those of a game's start do, and run to lengths of their own.
++  for (int l = 0; l <= below + above; ++l) {
++    const int position = l <= above ? l : above - l;  // 0, 1, .. then -1, -2: contiguous at every step
++    NewTimeline t;
++    t.position = position;
++    t.first_half_turn = 2;
++    const int length = pick(1, pick(0, 3) == 0 ? 40 : 9);
++    for (int b = 0; b < length; ++b) {
++      BoardBuilder builder(size);
++      for (int square = 0; square < 64; ++square) {
++        if (!size.contains_square(square) || pick(1, 30) > filled) continue;
++        const auto colour = pick(0, 1) != 0 ? Colour::White : Colour::Black;
++        const auto kind = static_cast<PieceKind>(only >= 0 && pick(0, 2) != 0 ? only : pick(0, kPieceKindCount - 1));
++        const bool keeps = kind == PieceKind::Pawn || kind == PieceKind::Rook || kind == PieceKind::King || kind == PieceKind::Brawn;
++        builder.put(square, Piece(kind, colour, keeps && pick(0, 1) != 0));
++      }
++      // An en passant square that is empty: behind it, mostly, a piece that could be the one passed.
++      const int square = pick(0, 63);
++      if (pick(0, 1) != 0 && size.contains_square(square)) builder.set_en_passant(square);
++      t.boards.push_back(builder.publish());
++    }
++    mv.add_timeline(std::move(t));
++  }
++  // The side to move is the one the present's board says (T4, T5): one of the two fits.
++  mv.set_to_move(Colour::White);
++  try {
++    return GameState(mv, rules);
++  } catch (const std::invalid_argument&) {
++    mv.set_to_move(Colour::Black);
++    return GameState(std::move(mv), rules);
++  }
++}
++
++// A generator handed `list`, the state's moves, with the switches `list` and `notest` on, against one with every switch off:
++// the first twenty turns, their scores and results, and the nodes spent at each.
++bool generators_agree(const GameState& s, const fractal::OptionScorer& scorer, const MoveList& list, std::size_t& turns) {
++  const reuse::Switches before = reuse::on;
++  const reuse::Switches with = reuse::parse("list+notest"), without = reuse::parse("base");
++  SearchBudget budget;
++  budget.max_nodes = 4000 + list.size();
++  GeneratorExtras extras;
++  extras.moves = &list;
++  reuse::on = without;
++  TurnGenerator plain(s, scorer, TurnUnit::Successors, budget);
++  reuse::on = with;
++  TurnGenerator quick(s, scorer, TurnUnit::Successors, budget, extras);
++  bool same = true;
++  for (int n = 0; n < 20 && same; ++n) {
++    reuse::on = without;
++    const auto a = plain.next();
++    reuse::on = with;
++    const auto b = quick.next();
++    same = a.has_value() == b.has_value() && (!a || (a->moves == b->moves && a->score == b->score && a->result == b->result)) &&
++           plain.stats().nodes == quick.stats().nodes && plain.stopped() == quick.stopped();
++    if (!a || !b) break;
++    ++turns;
++  }
++  reuse::on = before;
++  return same;
++}
++
++}  // namespace
++
++// Every turn start of the seeded games, and every state within a few of its turns, under the game's own rules.
++TEST(fast_listing_lists_the_games_moves_in_order) {
++  std::mt19937 rng(20270101);
++  std::size_t states = 0, moves = 0, castlings = 0, passants = 0;
++  for (const fractal_test::Played& game : fractal_test::games()) {
++    for (std::size_t at = 0; at < game.turn_starts.size(); ++at) {
++      GameState s = game.turn_starts[at];
++      for (int played = 0; played < 4; ++played) {
++        std::string what;
++        moves += compare(s, what);
++        ++states;
++        if (!what.empty()) fractal_test::fail_at(__FILE__, __LINE__, game, at, what);
++        if (!s.may_move()) break;
++        MoveList list;
++        generate_moves(s, list);
++        if (list.empty()) break;
++        for (const Move& m : list) {
++          castlings += static_cast<std::size_t>(m.castle());
++          passants += static_cast<std::size_t>(m.en_passant());
++        }
++        s.apply(list[rng() % list.size()]);
++      }
++    }
++  }
++  std::printf("  %zu states, %zu moves, %zu castlings, %zu en passant\n", states, moves, castlings, passants);
++  CHECK(states > 2000);
++  CHECK(castlings > 0);
++  CHECK(passants > 0);
++}
++
++// The same positions under every option the listing reads, one at a time and in random sets.
++TEST(fast_listing_reads_every_rule_option) {
++  std::mt19937 rng(20270102);
++  std::size_t states = 0;
++  std::vector<std::uint32_t> sets;
++  for (int i = 0; i < kListingOptions; ++i) sets.push_back(1u << i);
++  for (int i = 0; i < 24; ++i) sets.push_back(static_cast<std::uint32_t>(rng()) & ((1u << 14) - 1));
++  for (const fractal_test::Played& game : fractal_test::games()) {
++    for (std::size_t at = static_cast<std::size_t>(rng() % 7); at < game.turn_starts.size(); at += 7) {
++      for (const std::uint32_t k : sets) {
++        std::string what;
++        compare(GameState(game.turn_starts[at].multiverse(), rules_of(k)), what);
++        ++states;
++        if (!what.empty()) fractal_test::fail_at(__FILE__, __LINE__, game, at, what + " under options " + std::to_string(k));
++      }
++    }
++  }
++  CHECK(states > 2000);
++}
++
++// Scattered pieces on boards of every size, one kind of piece at a time and all together, by both colours.
++TEST(fast_listing_agrees_on_scattered_boards) {
++  std::mt19937 rng(20270103);
++  std::array<std::size_t, static_cast<std::size_t>(kPieceKindCount)> by_kind{};
++  std::size_t failures = 0;
++  for (int only = -1; only < kPieceKindCount; ++only) {
++    for (int i = 0; i < 1500; ++i) {
++      const std::uint32_t k = i % 3 == 0 ? 0 : static_cast<std::uint32_t>(rng()) & ((1u << 14) - 1);
++      const GameState s = scattered(rng, rules_of(k), only);
++      std::string what;
++      compare(s, what);
++      if (!what.empty() && ++failures <= 5) {
++        t5d_test::record_failure(__FILE__, __LINE__, what + ": kind " + std::to_string(only) + ", position " + std::to_string(i) + ", options " + std::to_string(k));
++      }
++      MoveList list;
++      generate_moves(s, list);
++      for (const Move& m : list) ++by_kind[static_cast<std::size_t>(index_of(m.piece.kind()))];
++    }
++  }
++  CHECK_EQ(failures, std::size_t{0});
++  for (const std::size_t n : by_kind) CHECK(n > 1000);
++}
++
++// The default rules under another name - Reversed Royalty's family, promotions of a game's own - read the list handed over
++// and skip a play's test as the default rules do (the reuse switches `list` and `notest`): the same turns, scores and nodes.
++TEST(fast_listing_the_list_serves_every_family_and_promotion) {
++  const fractal::OrderingValues ordering = fractal::ordering_values(fractal::bootstrap_net());
++  std::size_t generators = 0, turns = 0, royal = 0, wrong = 0;
++  for (const fractal_test::Played& game : fractal_test::games()) {
++    const RuleOptions& rules = game.turn_starts.front().rules();
++    if (rules == RuleOptions{}) continue;
++    for (std::size_t at = 0; at < game.turn_starts.size(); at += 2) {
++      const GameState& s = game.turn_starts[at];
++      if (s.obligations_met()) continue;
++      MoveList list;
++      generate_moves(s, list);
++      const fractal::OptionScorer scorer(s, ordering, fractal::ScoreRole::Below);
++      if (!scorer.fits()) continue;
++      if (!generators_agree(s, scorer, list, turns)) ++wrong;
++      ++generators;
++      royal += rules.family == RuleFamily::ReversedRoyalty ? 1 : 0;
++    }
++  }
++  std::printf("  %zu generators, %zu of Reversed Royalty, %zu turns\n", generators, royal, turns);
++  CHECK_EQ(wrong, std::size_t{0});
++  CHECK(generators > 200);
++  CHECK(royal > 20);
++}
++
++// Under rules that change more than the name, the switches change nothing either: the list is not read where the generator's own
++// differs from it (castlings that wait for their board, an inactive timeline's history), nor a play left untested where the
++// rules ask more of it. Each such option by itself, and castling's with the two that can make a board mandatory in the turn.
++TEST(fast_listing_the_switches_leave_other_rules_alone) {
++  const fractal::OrderingValues ordering = fractal::ordering_values(fractal::bootstrap_net());
++  std::vector<RuleOptions> others(13);
++  others[0].castling_on_optional_boards = false;
++  others[1].castling_on_optional_boards = false;
++  others[1].play_activates = true;
++  others[2].castling_on_optional_boards = false;
++  others[2].mandatory = MandatoryBoards::AllActive;
++  others[3].inactive_history_is_destination = false;
++  others[4].turn_zero_reachable = false;
++  others[5].earlier_playable_jump_branches = true;
++  others[6].moves_after_shift = false;
++  others[7].mandatory = MandatoryBoards::AllActive;
++  others[8].activation = ActivationRule::Consecutive;
++  others[9].sliders_cross_void = true;
++  others[10].past_self_blocks = false;
++  others[11].jumps_keep_unmoved = true;
++  others[12].reactivation = Reactivation::Deferred;
++  std::size_t generators = 0, turns = 0, shorter = 0;
++  for (const fractal_test::Played& game : fractal_test::games()) {
++    for (std::size_t k = 0; k < others.size(); ++k) {
++      for (std::size_t at = 0; at < game.turn_starts.size(); ++at) {
++        if (k > 3 && at % 6 != k % 6) continue;  // the first four: every turn start whose list is the shorter one, too
++        const GameState s(game.turn_starts[at].multiverse(), others[k]);
++        if (s.obligations_met()) continue;
++        MoveList list, open;
++        generate_moves(s, list);
++        RuleOptions relaxed = others[k];
++        relaxed.castling_on_optional_boards = true;
++        relaxed.inactive_history_is_destination = true;
++        generate_moves(GameState(s.multiverse(), relaxed), open);
++        const bool fewer = list.size() != open.size();
++        if (at % 6 != k % 6 && !fewer) continue;
++        shorter += static_cast<std::size_t>(fewer);
++        const fractal::OptionScorer scorer(s, ordering, fractal::ScoreRole::Below);
++        if (!scorer.fits()) continue;
++        if (!generators_agree(s, scorer, list, turns)) {
++          fractal_test::fail_at(__FILE__, __LINE__, game, at, "the switches change a generator under rules " + std::to_string(k));
++        }
++        ++generators;
++      }
++    }
++  }
++  std::printf("  %zu generators, %zu of them with a list shorter than the generator's own, %zu turns\n", generators, shorter, turns);
++  CHECK(generators > 1000);
++  CHECK(shorter > 10);
++}

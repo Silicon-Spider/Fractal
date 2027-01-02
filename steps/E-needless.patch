@@ -1,0 +1,422 @@
+diff --git a/engine/include/t5d/reuse.hpp b/engine/include/t5d/reuse.hpp
+index 6215e1f..341d9a6 100644
+--- a/engine/include/t5d/reuse.hpp
++++ b/engine/include/t5d/reuse.hpp
+@@ -28,6 +28,8 @@ struct Switches {
+   bool lines = false;    // what leaves a head kept with what stood at the places it was read from
+   bool ask = false;      // the fact list built only when it is asked for (own and lines save nothing without it: the list
+                          // needs every walk)
++  bool masks = false;    // a quiescence node reads captures and defended squares as bitboards, not from the list of facts
++  bool evals = false;    // what a search reads of an evaluation kept by position in the evaluator, and not made again (only with ask)
+   bool reread = false;   // a timing arm: under lines everything is read again each time, so that only the bookkeeping is left
+   // From one generator to the next: a short budget after two empty stops of a side.
+   bool barren = false;
+@@ -85,6 +87,8 @@ inline Switches parse(std::string_view text) {
+     set("own", "facts", s.own);
+     set("lines", "facts", s.lines);
+     set("ask", "facts", s.ask);
++    set("masks", "facts", s.masks);
++    set("evals", "facts", s.evals);
+     set("barren", "", s.barren);
+     set("steps", "", s.steps);
+     set("mainrep", "replies", s.mainrep);
+diff --git a/include/fractal/evaluator.hpp b/include/fractal/evaluator.hpp
+index dc3698e..5616a17 100644
+--- a/include/fractal/evaluator.hpp
++++ b/include/fractal/evaluator.hpp
+@@ -150,6 +150,7 @@
+ #ifndef FRACTAL_EVALUATOR_HPP
+ #define FRACTAL_EVALUATOR_HPP
+ 
++#include <algorithm>
+ #include <array>
+ #include <cstddef>
+ #include <cstdint>
+@@ -266,6 +267,7 @@ struct EvaluatorStats {
+   std::uint64_t lines_kept = 0;
+   std::uint64_t lines_scanned = 0;
+   std::uint64_t lines_cut = 0;
++  std::uint64_t readings_kept = 0;
+   /// What the evaluations' readings of the facts asked of movegen (relations.hpp).
+   MovegenCounts movegen;
+ };
+@@ -281,6 +283,9 @@ struct EvaluatorTimes {
+ 
+   /// The evaluations and their whole time by how many timelines the position has: from each of these up to the next.
+   static constexpr std::array<int, 9> kTimelines = {1, 2, 4, 6, 8, 12, 20, 40, 80};
++  static std::size_t width_of(int timelines) noexcept {
++    return static_cast<std::size_t>(std::upper_bound(kTimelines.begin(), kTimelines.end(), timelines) - kTimelines.begin()) - 1;
++  }
+   std::array<std::uint64_t, 9> evaluations{};
+   std::array<std::uint64_t, 9> evaluating{};
+ };
+@@ -302,6 +307,14 @@ enum class FactList : std::uint8_t {
+   Later,    // last_facts() is empty: the caller asks facts_of() if it needs them
+ };
+ 
++/// What a search reads of an evaluation.
++struct EvaluationReading {
++  int score = 0;
++  std::array<bool, 2> royal_attacked{};
++
++  friend bool operator==(const EvaluationReading&, const EvaluationReading&) noexcept = default;
++};
++
+ /// The evaluator: one per thread, not thread-safe (it keeps its cache and working memory
+ /// in itself). It keeps a REFERENCE to its net, not a copy: a net is about 10 MB, every
+ /// search thread would otherwise hold its own, and the net does not change while a search
+@@ -336,10 +349,26 @@ class Evaluator {
+   /// this prototype, they are the inputs alone, in the scan's order: what facts_of() gives.)
+   std::span<const RelationFact> last_facts() const noexcept { return facts_; }
+ 
++  /// The score and the royal flags of evaluate(s), which is asked only for a position none was made of lately (the reuse
++  /// switch `evals`): each is kept by the position's key, a later one in the place of an earlier. The whole key is compared, as
++  /// the transposition table's is, so a position is taken for another only where the table would take it so; the key holds
++  /// the rules too (spec I9). An evaluation is a function of the position, the rules, the net and the scope alone, so what is
++  /// kept is no part of an answer, only of its cost; clear() drops it. One that is found is counted among the evaluations,
++  /// and in `readings_kept`. last_facts() says nothing after it. In the checking mode what is kept is made again and compared.
++  EvaluationReading read(const t5d::GameState& s);
++
+   /// The facts of `s` that are inputs (attacks, and defences onto heads) under scope(), in no particular order: what an
+   /// evaluation that was told FactList::Later left out. Valid until the next call of this or of evaluate().
+   std::span<const RelationFact> facts_of(const t5d::GameState& s);
+ 
++  /// Of the same facts, only what a quiescence node reads of them, without the list (the switch `masks`): whether the side to
++  /// move has a capture (an attack of its own read on the real multiverse), and which pieces of `colour` on the latest boards
++  /// one of its own defends, a timeline each in `out`, in order. What facts_of() gives is their reference. Only where
++  /// reads_squares(s): the scan serves the position's rules and the evaluator reads relations.
++  bool reads_squares(const t5d::GameState& s) const noexcept;
++  bool has_capture(const t5d::GameState& s);
++  void defended_on_heads(const t5d::GameState& s, t5d::Colour colour, std::vector<HeadSquares>& out);
++
+   /// The kernels' path, whether it counts, and the relations it reads.
+   Path path() const noexcept { return kernels_->path; }
+   bool counting() const noexcept { return counting_; }
+@@ -447,6 +476,14 @@ class Evaluator {
+ 
+   // Working memory reused across evaluations.
+   std::vector<RelationFact> facts_;
++  struct Kept {
++    std::uint64_t key = 0;
++    std::int32_t score = 0;
++    bool held = false;
++    std::array<bool, 2> royal_attacked{};
++  };
++  static constexpr std::size_t kKeptReadings = std::size_t{1} << 14;
++  std::vector<Kept> readings_;  // empty until read() is first called
+   RelationScratch relation_scratch_;
+   std::vector<std::uint32_t> fact_order_;    // fact indices grouped by (head, on board or leaving)
+   std::vector<std::uint32_t> group_start_;   // 2 x heads + 1 offsets into fact_order_
+diff --git a/include/fractal/relations.hpp b/include/fractal/relations.hpp
+index ac478b8..992ec80 100644
+--- a/include/fractal/relations.hpp
++++ b/include/fractal/relations.hpp
+@@ -112,6 +112,15 @@ struct RelationFact {
+   friend constexpr bool operator==(const RelationFact&, const RelationFact&) noexcept = default;
+ };
+ 
++/// Some squares of a timeline's latest board, which stands at `half_turn`.
++struct HeadSquares {
++  std::int32_t timeline = 0;
++  std::int32_t half_turn = 0;
++  std::uint64_t squares = 0;
++
++  friend constexpr bool operator==(const HeadSquares&, const HeadSquares&) noexcept = default;
++};
++
+ /// Spec 7.3, "Which relations": every attack; a defence only onto a head board (a
+ /// passed copy counts as its head).
+ constexpr bool is_input(const RelationFact& fact) noexcept {
+diff --git a/include/fractal/search.hpp b/include/fractal/search.hpp
+index 57a0122..f730c0c 100644
+--- a/include/fractal/search.hpp
++++ b/include/fractal/search.hpp
+@@ -997,6 +997,8 @@ struct DefendedSquares {
+   /// Where a defence fact of the colour's has its victim, on a head board (a passed copy
+   /// counting as its head): sorted, each once.
+   std::vector<SquareAt> squares;
++  /// Or the same as bitboards (Evaluator::defended_on_heads): every timeline's latest board, in order. One form is filled.
++  std::vector<HeadSquares> heads;
+ 
+   bool defended(const SquareAt& at) const noexcept;
+ };
+diff --git a/src/evaluator.cpp b/src/evaluator.cpp
+index d51910a..b431028 100644
+--- a/src/evaluator.cpp
++++ b/src/evaluator.cpp
+@@ -38,6 +38,24 @@ relscan::Options relscan::options = [] {
+ 
+ namespace fractal {
+ namespace {
++// What a call takes, added to one of EvaluatorTimes when the evaluator is timed.
++class Timer {
++ public:
++  Timer(bool on, std::uint64_t& to) : to_(on ? &to : nullptr) {
++    if (on) from_ = std::chrono::steady_clock::now();
++  }
++  ~Timer() {
++    if (to_ == nullptr) return;
++    *to_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - from_).count());
++  }
++  Timer(const Timer&) = delete;
++  Timer& operator=(const Timer&) = delete;
++
++ private:
++  std::uint64_t* to_;
++  std::chrono::steady_clock::time_point from_;
++};
++
+ // A head's live rows: [on the board, leaving it] x [White's view, Black's].
+ struct HeadRows {
+   std::array<std::vector<std::int32_t>, 4> list;
+@@ -310,6 +328,7 @@ std::size_t Evaluator::occupied() const noexcept {
+ 
+ void Evaluator::clear() noexcept {
+   for (Entry& e : slots_) e.used = 0;
++  readings_.clear();
+   release();
+ }
+ 
+@@ -454,6 +473,68 @@ std::span<const RelationFact> Evaluator::facts_of(const t5d::GameState& s) {
+   return facts_;
+ }
+ 
++bool Evaluator::reads_squares(const t5d::GameState& s) const noexcept {
++  return relscan::options.on && scope_ != RelationScope::None && relscan::covers(s.rules());
++}
++
++bool Evaluator::has_capture(const t5d::GameState& s) {
++  const Timer timer(timing_, times_.facts);
++  const t5d::Multiverse& mv = s.multiverse();
++  const Colour mover = s.to_move();
++  relscan::Scan scan;
++  relscan::AnyAttack any;
++  std::array<bool, 2> royal{};
++  NoRows none;
++  scan.begin(mv, s.rules(), mover, false);
++  for (const t5d::TimelineRef& t : mv.timelines()) {
++    // Only what moves now is read on the real multiverse: the latest boards on which it is the mover's turn.
++    if (t5d::to_move_at(t->last_half_turn()) != mover) continue;
++    scan.head<relscan::Walks::All>(*t, mover, any, royal, none);
++    if (any.found) return true;
++  }
++  return false;
++}
++
++void Evaluator::defended_on_heads(const t5d::GameState& s, Colour colour, std::vector<HeadSquares>& out) {
++  const Timer timer(timing_, times_.facts);
++  const t5d::Multiverse& mv = s.multiverse();
++  out.clear();
++  for (const t5d::TimelineRef& t : mv.timelines()) out.push_back(HeadSquares{t->position(), t->last_half_turn(), 0});
++  relscan::Scan scan;
++  relscan::Defended defended{out, mv.min_timeline()};
++  std::array<bool, 2> royal{};
++  NoRows none;
++  scan.begin(mv, s.rules(), s.to_move(), true);
++  for (const t5d::TimelineRef& t : mv.timelines()) scan.head<relscan::Walks::All>(*t, colour, defended, royal, none);
++}
++
++EvaluationReading Evaluator::read(const t5d::GameState& s) {
++  std::chrono::steady_clock::time_point mark;
++  if (timing_) mark = std::chrono::steady_clock::now();
++  if (readings_.empty()) readings_.resize(kKeptReadings);
++  const std::uint64_t key = s.zobrist();
++  Kept& kept = readings_[key & (kKeptReadings - 1)];
++  const bool known = kept.held && kept.key == key;
++  if (!known || checking_) {
++    const Evaluation e = evaluate(s, FactList::Later);
++    if (known && (kept.score != e.score || kept.royal_attacked != e.royal_attacked)) {
++      throw std::logic_error("evaluator: a kept evaluation differs from the one made again");
++    }
++    kept = Kept{key, e.score, true, e.royal_attacked};
++    return EvaluationReading{kept.score, kept.royal_attacked};
++  }
++  ++stats_.evaluations;
++  ++stats_.readings_kept;
++  if (timing_) {
++    const std::uint64_t spent = nanoseconds_since(mark);
++    times_.records += spent;
++    const std::size_t width = EvaluatorTimes::width_of(s.multiverse().timeline_count());
++    ++times_.evaluations[width];
++    times_.evaluating[width] += spent;
++  }
++  return EvaluationReading{kept.score, kept.royal_attacked};
++}
++
+ Evaluation Evaluator::evaluate_under(const t5d::reuse::Switches& on, const t5d::GameState& s, FactList list) {
+   require_validated(net_);
+   const NetParams& p = net_.params();
+@@ -781,8 +862,7 @@ Evaluation Evaluator::evaluate_under(const t5d::reuse::Switches& on, const t5d::
+   e.score = static_cast<int>(score);
+   if (timing_) {
+     times_.head += nanoseconds_since(mark);
+-    const auto& from = EvaluatorTimes::kTimelines;
+-    const auto width = static_cast<std::size_t>(std::upper_bound(from.begin(), from.end(), count) - from.begin()) - 1;
++    const std::size_t width = EvaluatorTimes::width_of(count);
+     ++times_.evaluations[width];
+     times_.evaluating[width] += times_.sum() - before;
+   }
+@@ -833,6 +913,27 @@ void Evaluator::check(const t5d::GameState& s, const Evaluation& e) {
+   in_order(facts);
+   in_order(reference);
+   same(facts == reference, "its facts");
++  // And what a quiescence node reads in place of the list (the switch `masks`).
++  if (reads_squares(s)) {
++    const bool capture = std::any_of(reference.begin(), reference.end(), [&](const RelationFact& f) {
++      return f.attacker.colour() == s.to_move() && !f.defence() && !f.passed;
++    });
++    same(has_capture(s) == capture, "whether there is a capture");
++    // Both ways: no defended square left out, and none marked that nothing defends. (Without defences in the scope nobody asks.)
++    for (const Colour c : {Colour::White, Colour::Black}) {
++      if (scope_ != RelationScope::AttacksAndDefences) break;
++      std::vector<HeadSquares> heads, listed;
++      defended_on_heads(s, c, heads);
++      for (const t5d::TimelineRef& t : s.multiverse().timelines()) listed.push_back(HeadSquares{t->position(), t->last_half_turn(), 0});
++      for (const RelationFact& f : reference) {
++        if (!f.defence() || f.attacker.colour() != c) continue;
++        HeadSquares& h = listed[static_cast<std::size_t>(f.victim_timeline - listed.front().timeline)];
++        same(h.half_turn == f.victim_half_turn, "a defended square's board");
++        h.squares |= std::uint64_t{1} << f.victim_square;
++      }
++      same(heads == listed, "the defended squares");
++    }
++  }
+   ++checked_;
+ }
+ 
+diff --git a/src/relscan.hpp b/src/relscan.hpp
+index 4c0f6ba..4bd32b1 100644
+--- a/src/relscan.hpp
++++ b/src/relscan.hpp
+@@ -80,9 +80,37 @@ struct Rows {
+ 
+ // In place of the vector of facts: a scan that lists none.
+ struct NoFacts {
++  static constexpr bool kTakesSquares = false;
+   void clear() noexcept {}
+ };
+ 
++// A scan's hits taken a bitboard at a time, in place of a list of facts: take(hits, target, c, passed) is told each set of
++// pieces that walks of colour c meet on the target's board, whosever they are. No fact is written and no row is looked up.
++template <class F>
++concept TakesSquares = requires { requires F::kTakesSquares; };
++
++// Whether some attack is read on the real multiverse: a fact that is no defence and not `passed`.
++struct AnyAttack {
++  static constexpr bool kTakesSquares = true;
++  bool found = false;
++  template <class Target>
++  void take(u64 hits, const Target& t, Colour c, bool passed) noexcept {
++    if (!passed && (hits & ~t.board->pieces(c)) != 0) found = true;
++  }
++};
++
++// The squares of the heads that hold a defended piece of the colour scanned, by timeline from the lowest: the victims of the
++// facts that are defences onto a head (a passed copy counting as its head).
++struct Defended {
++  static constexpr bool kTakesSquares = true;
++  std::span<fractal::HeadSquares> heads;
++  int lowest = 0;
++  template <class Target>
++  void take(u64 hits, const Target& t, Colour c, bool) noexcept {
++    if (t.head) heads[static_cast<std::size_t>(t.tl - lowest)].squares |= hits & t.board->pieces(c);
++  }
++};
++
+ // Which of a head's walks a scan takes: every one, those inside its own board, those that leave it, or of those the ones
+ // towards one side: down the timelines (-1), along its own (0) or up (1).
+ enum class Walks : std::uint8_t { All, OwnBoard, Leaving, OneSide };
+@@ -184,6 +212,10 @@ class Scan {
+ 
+   template <class Facts, class Sink>
+   void hits(u64 h, int back, const Target& t, int slots, Facts& facts, std::array<bool, 2>& royal, Sink& sink) {
++    if constexpr (TakesSquares<Facts>) {
++      facts.take(h, t, c_, passed_);
++      return;
++    }
+     if (!(t.head && defences_)) h &= ~t.board->pieces(c_);  // a defence onto history protects nothing
+     for (; h != 0; h &= h - 1) {
+       const int to = std::countr_zero(h);
+@@ -193,9 +225,13 @@ class Scan {
+   template <class Facts, class Sink>
+   void emit(int from, int to, const Target& t, int slots, Facts& facts, std::array<bool, 2>& royal, Sink& sink,
+             [[maybe_unused]] bool en_passant = false) {
++    if constexpr (TakesSquares<Facts>) {
++      facts.take(u64{1} << to, t, c_, passed_);
++      return;
++    }
+     const Piece a = src_->at(from);
+     const Piece v = t.board->at(to);
+-    if constexpr (!std::is_same_v<Facts, NoFacts>) {
++    if constexpr (!std::is_same_v<Facts, NoFacts> && !TakesSquares<Facts>) {
+       facts.emplace_back();
+       fractal::RelationFact& f = facts.back();
+       f.attacker = a;
+diff --git a/src/search.cpp b/src/search.cpp
+index 62d3444..81f50e4 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -388,7 +388,14 @@ SquareAt capture_victim(const Move& m) noexcept {
+ }
+ 
+ bool DefendedSquares::defended(const SquareAt& at) const noexcept {
+-  return all || std::binary_search(squares.begin(), squares.end(), at);
++  if (all) return true;
++  if (!heads.empty()) {
++    const std::int64_t i = std::int64_t{at.timeline} - heads.front().timeline;
++    if (i < 0 || i >= static_cast<std::int64_t>(heads.size()) || at.square < 0 || at.square >= t5d::kSquareCount) return false;
++    const HeadSquares& h = heads[static_cast<std::size_t>(i)];
++    return h.half_turn == at.half_turn && ((h.squares >> at.square) & 1) != 0;
++  }
++  return std::binary_search(squares.begin(), squares.end(), at);
+ }
+ 
+ DefendedSquares defended_squares(std::span<const RelationFact> facts, t5d::Colour colour, RelationScope scope) {
+@@ -957,6 +964,11 @@ bool flag_covers_check(const GameState& s, RelationScope scope) noexcept {
+ 
+ StaticEvaluation Search::evaluate(const GameState& s) {
+   ++counters_.evaluations;
++  // Under the switch `evals` the evaluator keeps what is read here, by position; facts are then asked for apart, as under `ask`.
++  if (t5d::reuse::on.evals && t5d::reuse::on.ask) {
++    const EvaluationReading r = evaluator_->read(s);
++    return StaticEvaluation{r.score, r.royal_attacked, {}};
++  }
+   // Under the switch `ask` (t5d/reuse.hpp) no facts are listed here: the one node that reads them asks for them.
+   const Evaluation e = evaluator_->evaluate(s, t5d::reuse::on.ask ? FactList::Later : FactList::Now);
+   return StaticEvaluation{e.score, e.royal_attacked, evaluator_->last_facts()};
+@@ -2399,11 +2411,16 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       std::uint64_t moves = 0;
+       bool counted = false;
+       bool capture = false;
+-      const std::span<const RelationFact> facts = t5d::reuse::on.ask ? evaluator_->facts_of(s) : ev.facts;
++      // Under the switch `masks` the facts are not listed: whether there is a capture is asked alone, and the defended squares
++      // below, as bitboards.
++      const bool masks = t5d::reuse::on.masks && t5d::reuse::on.ask && evaluator_->reads_squares(s);
++      const std::span<const RelationFact> facts = masks ? std::span<const RelationFact>{} : t5d::reuse::on.ask ? evaluator_->facts_of(s) : ev.facts;
+       if (scope == RelationScope::None) {
+         moves = t5d::count_moves(s, scratch_);
+         counted = true;
+         capture = std::any_of(scratch_.begin(), scratch_.end(), [](const Move& m) { return m.capture(); });
++      } else if (masks) {
++        capture = evaluator_->has_capture(s);
+       } else {
+         capture = std::any_of(facts.begin(), facts.end(), [&](const RelationFact& f) {
+           return f.attacker.colour() == mover && !f.defence() && !f.passed;
+@@ -2415,8 +2432,16 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       } else {
+         // The defended squares from this node's facts, before any child is evaluated; then the
+         // move count, whose list the quiescence scorer copies what it needs from.
+-        DefendedSquares defended = defended_squares(facts, opponent, scope);
++        DefendedSquares defended;
++        if (!masks) defended = defended_squares(facts, opponent, scope);
+         if (!counted) moves = t5d::count_moves(s, scratch_);
++        if (masks) {
++          if (scope == RelationScope::AttacksAndDefences) {
++            evaluator_->defended_on_heads(s, opponent, defended.heads);
++          } else {
++            defended = defended_squares({}, opponent, scope);
++          }
++        }
+         const OptionScorer scorer(s, ordering_, std::span<const Move>(scratch_), std::move(defended), options_.exchange_test);
+         for (const Move& m : scratch_) {
+           if (m.capture() && !m.promotes() && !scorer.qualifies(m)) ++counters_.q_exchange_refusals;

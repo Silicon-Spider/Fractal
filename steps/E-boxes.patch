@@ -1,0 +1,1382 @@
+diff --git a/engine/include/t5d/proto.hpp b/engine/include/t5d/proto.hpp
+index 26c17f4..d5283cf 100644
+--- a/engine/include/t5d/proto.hpp
++++ b/engine/include/t5d/proto.hpp
+@@ -20,6 +20,7 @@ struct Options {
+   bool level = false;     // a jump's score shared between its two boards
+   bool calm_best = false;  // the same in the best-first generator (it lost: see the write-up)
+   bool redo = false;      // a box looks again only at the boards that changed
++  std::uint64_t rank_after = 32;  // ... and its boards' best options are kept from box to box once this many were taken
+   bool calm = false;    // between equal options, the one named by fewest causes
+   int pick = 1;         // which violated cause splits the box: 0 the first, 1 the fewest options left
+   std::size_t most = 50000;  // causes kept
+diff --git a/engine/src/hypercuboid.cpp b/engine/src/hypercuboid.cpp
+index 90caf72..77ad736 100644
+--- a/engine/src/hypercuboid.cpp
++++ b/engine/src/hypercuboid.cpp
+@@ -221,26 +221,86 @@ struct Region {
+ 
+ // The remainder of `box` once `region` is removed: one box per constrained axis
+ // (the region's subsets on the axes before it, the box's minus the region's on
+-// it, the box's elsewhere), each pushed if it holds a point.
+-void subtract(const Box& box, const Region& region, const std::vector<Axis>& axes,
+-              std::vector<Box>& out) {
+-  Box prefix = box;
++// it, the box's elsewhere), each given to `push` if it holds a point. `prefix` and `rest` are working room.
++template <class Push>
++void subtract_each(const Box& box, const Region& region, const std::vector<Axis>& axes, Box& prefix, Box& rest, Push push) {
++  prefix = box;
+   for (std::size_t i = 0; i < region.axes.size(); ++i) {
+     const Axis& a = axes[static_cast<std::size_t>(region.axes[i])];
+     const Bits& r = region.allowed[i];
+-    Box rest = prefix;
+-    bool rest_empty = true;
+-    bool inside_empty = true;
++    std::uint64_t* at = prefix.data() + a.offset;
++    std::uint64_t outside = 0;
++    std::uint64_t inside = 0;
+     for (std::size_t w = 0; w < a.words; ++w) {
+-      rest[a.offset + w] = prefix[a.offset + w] & ~r[w];
+-      prefix[a.offset + w] &= r[w];
+-      if (rest[a.offset + w] != 0) rest_empty = false;
+-      if (prefix[a.offset + w] != 0) inside_empty = false;
++      outside |= at[w] & ~r[w];
++      inside |= at[w] & r[w];
++    }
++    const bool last = inside == 0 || i + 1 == region.axes.size();  // what is inside isn't asked for again
++    if (outside != 0) {
++      if (last) {
++        for (std::size_t w = 0; w < a.words; ++w) at[w] &= ~r[w];
++        push(prefix);
++      } else {
++        rest = prefix;
++        for (std::size_t w = 0; w < a.words; ++w) rest[a.offset + w] &= ~r[w];
++        push(rest);
++      }
+     }
+-    if (!rest_empty) out.push_back(std::move(rest));
+-    if (inside_empty) return;  // the rest of the box lies outside the region
++    if (last) return;  // the rest of the box lies outside the region
++    for (std::size_t w = 0; w < a.words; ++w) at[w] &= r[w];
+   }
+ }
++void subtract(const Box& box, const Region& region, const std::vector<Axis>& axes,
++              std::vector<Box>& out) {
++  Box prefix, rest;
++  subtract_each(box, region, axes, prefix, rest, [&out](Box& b) { out.push_back(std::move(b)); });
++}
++
++// The boxes of a queue: runs of words of one width, cut from blocks. A place is used again once its box is taken, and the
++// blocks go together. (A wide position's queue grows to thousands of boxes, and each was an allocation of its own.)
++class BoxStore {
++ public:
++  std::uint64_t* take(std::size_t width) {
++    if (free_ != nullptr) {
++      std::uint64_t* p = free_;
++      free_ = reinterpret_cast<std::uint64_t*>(static_cast<std::uintptr_t>(*p));
++      return p;
++    }
++    if (left_ < width) grow(width);
++    std::uint64_t* p = at_;
++    at_ += width;
++    left_ -= width;
++    return p;
++  }
++  void give(std::uint64_t* p) noexcept {
++    *p = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(free_));
++    free_ = p;
++  }
++  // No box is held any more: the first block is kept for the next queue.
++  void clear() noexcept {
++    if (blocks_.size() > 1) blocks_.erase(blocks_.begin() + 1, blocks_.end());
++    free_ = nullptr;
++    at_ = blocks_.empty() ? nullptr : blocks_[0].words.get();
++    left_ = blocks_.empty() ? 0 : blocks_[0].size;
++  }
++
++ private:
++  static constexpr std::size_t kFirst = 512, kMost = std::size_t{1} << 15;  // words: 4 KiB, then double up to 256 KiB
++  struct Block {
++    std::unique_ptr<std::uint64_t[]> words;
++    std::size_t size = 0;
++  };
++  void grow(std::size_t width) {
++    const std::size_t n = std::max(blocks_.empty() ? kFirst : std::min(kMost, 2 * blocks_.back().size), width);
++    blocks_.push_back(Block{std::unique_ptr<std::uint64_t[]>(new std::uint64_t[n]), n});
++    at_ = blocks_.back().words.get();
++    left_ = n;
++  }
++  std::vector<Block> blocks_;
++  std::uint64_t* at_ = nullptr;
++  std::size_t left_ = 0;
++  std::uint64_t* free_ = nullptr;
++};
+ 
+ constexpr int kNever = std::numeric_limits<int>::max();
+ 
+@@ -293,10 +353,9 @@ class Hyper {
+     borrow_tables();
+   }
+   ~Hyper() {
+-    static const double slow = std::getenv("PROTO_LOG") != nullptr ? std::atof(std::getenv("PROTO_LOG")) : 0;
+-    if (slow > 0 && causes_on_) {
++    if (logged() && causes_on_) {
+       const double ms = work_s_ * 1e3;
+-      if (ms >= slow) {
++      if (ms >= slow_ms()) {
+         std::fprintf(stderr, "SLOW %s %.0f ms: nodes %llu boxes %llu judged %llu closed %llu legal %llu | causes %zu of %zu words, axes %zu values %zu | orders %llu nogoods %llu cuts %llu | queue %zu max branches %llu\n",
+                      scores_.empty() ? "detector" : "generator", ms, (unsigned long long)run_.stats.nodes, (unsigned long long)my_.boxes, (unsigned long long)my_.judged, (unsigned long long)my_.closed, (unsigned long long)my_.legal,
+                      causes_.size(), cause_words_.size(), axes_.size(), moves_.size(), (unsigned long long)my_.orders, (unsigned long long)my_.nogoods, (unsigned long long)my_.cuts, queue_.size(), (unsigned long long)my_.most);
+@@ -305,6 +364,12 @@ class Hyper {
+     }
+     return_tables();
+   }
++  // PROTO_LOG, in milliseconds: searches that took as long are written to stderr. The work is timed and counted for that alone.
++  static double slow_ms() {
++    static const double slow = std::getenv("PROTO_LOG") != nullptr ? std::atof(std::getenv("PROTO_LOG")) : 0;
++    return slow;
++  }
++  static bool logged() { return slow_ms() > 0; }
+   struct Mine { std::uint64_t boxes = 0, judged = 0, closed = 0, legal = 0, orders = 0, nogoods = 0, cuts = 0, most = 0; } my_;
+   double work_s_ = 0;
+   Hyper(const Hyper&) = delete;
+@@ -476,9 +541,8 @@ class Hyper {
+       pending_.reset();
+       ++run_.stats.resumed;
+     } else {
+-      std::pop_heap(queue_.begin(), queue_.end(), worse);
+-      Queued top = std::move(queue_.back());
+-      queue_.pop_back();
++      Queued top;
++      take_best(top);
+       if (!propagate(top.box)) return Step::Progress;  // no point of it can be an action
+       bound = bound_of(top.box);
+       // Narrowing lowered the bound below another box's: that one first.
+@@ -585,7 +649,8 @@ class Hyper {
+   std::size_t queued() const noexcept { return queue_.size(); }
+   // The queue's memory, and the tables', estimated.
+   std::size_t queue_bytes() const noexcept {
+-    return queue_.capacity() * (sizeof(Queued) + (words_ + worse.words) * 8 + 32) +
++    // Counted as one list of whole boxes that doubles when it is full, which it was: how they are kept moves no stop.
++    return queue_room_ * (sizeof(Queued) + (words_ + worse.words) * 8 + 32) +
+            (pending_ ? sizeof(Pending) + words_ * 8 + axes_.size() * sizeof(int) + resume_.capacity() * 4 : 0);
+   }
+   std::size_t table_bytes() const noexcept {
+@@ -601,6 +666,12 @@ class Hyper {
+     std::uint64_t order = 0;  // the queueing order: ties go to the box queued last
+     Box box;
+   };
++  // A box's place in the queue: its words are in boxes_, where they stay while the heap is put in order.
++  struct Place {
++    double bound;
++    std::uint64_t order;
++    std::uint64_t* box;
++  };
+   // A point whose judgement the cap stopped, with its box and bound.
+   struct Pending {
+     double bound = 0;
+@@ -619,7 +690,7 @@ class Hyper {
+   struct Worse {
+     std::size_t at = 0;     // where a box keeps its best point: a word that says whether it is known, then the point
+     std::size_t words = 0;  // how many words that takes; 0: boxes keep none
+-    bool operator()(const Queued& a, const Queued& b) const noexcept {
++    bool operator()(const Place& a, const Place& b) const noexcept {
+       if (a.bound != b.bound) return a.bound < b.bound;
+       if (words != 0) {
+         const bool known = a.box[at] != 0;
+@@ -659,6 +730,10 @@ class Hyper {
+     std::uint64_t* to = box.data() + worse.at;
+     *to = point != nullptr ? 1 : 0;
+     if (point == nullptr) return;
++    if (point == &picks_) {
++      std::copy_n(packed_.data(), worse.words - 1, to + 1);
++      return;
++    }
+     int room = 64;
+     std::uint64_t word = 0;
+     for (const int v : *point) {
+@@ -673,13 +748,25 @@ class Hyper {
+   }
+   int point_bits_ = 16;
+ 
+-  void queue(Box box, double bound) {
+-    queue_.push_back(Queued{bound, next_order_++, std::move(box)});
++  void queue(const Box& box, double bound) {
++    if (queue_room_ == 0) queue_width_ = box.size();
++    if (queue_.size() == queue_room_) queue_room_ = std::max<std::size_t>(1, 2 * queue_room_);
++    if (box.size() != queue_width_) throw std::logic_error("hypercuboid: boxes of two widths in one queue");
++    std::uint64_t* to = boxes_.take(queue_width_);
++    std::copy_n(box.data(), queue_width_, to);
++    queue_.push_back(Place{bound, next_order_++, to});
+     std::push_heap(queue_.begin(), queue_.end(), worse);
+   }
+-  void queue(Box box) {
+-    const double b = bound_of(box);
+-    queue(std::move(box), b);
++  void queue(const Box& box) { queue(box, bound_of(box)); }
++  // The best box of the queue, taken off it.
++  void take_best(Queued& top) {
++    std::pop_heap(queue_.begin(), queue_.end(), worse);
++    const Place from = queue_.back();
++    queue_.pop_back();
++    top.bound = from.bound;
++    top.order = from.order;
++    top.box.assign(from.box, queue_width_);
++    boxes_.give(from.box);
+   }
+ 
+   // The sum, axis by axis in order, of the best score each axis has left in
+@@ -1708,12 +1795,27 @@ class Hyper {
+     return true;
+   }
+ 
++  // x's option on board i is a creation that needs another board played first (J6).
++  bool branches_off_played(const std::vector<int>& x, std::size_t i) const {
++    const auto v = static_cast<std::size_t>(x[i]);
++    const std::size_t w = axes_[i].offset + v / 64;
++    return ((branch_mask_[w] & partner_mask_[w]) >> (v % 64) & 1) != 0;
++  }
+   bool j6_cycle_region(const std::vector<int>& x, Region& region) const {
+     const std::size_t k = axes_.size();
+     for (std::size_t i = 0; i < k; ++i) {
+       // No cycle starts on an axis that makes no J6 branch (the walk below
+       // would end at once).
++      if (redo_less() && !branches_off_played(x, i)) continue;
+       if (value_of(x, i).kind != Kind::Branch || value_of(x, i).partner < 0) continue;
++      if (redo_less()) {  // most chains end: followed first without noting them
++        std::size_t to = i, n = 0;
++        do {
++          to = static_cast<std::size_t>(value_of(x, to).partner);
++          ++n;
++        } while (to != i && n <= k && branches_off_played(x, to));
++        if (to != i) continue;
++      }
+       std::vector<std::size_t> cycle{i};
+       std::size_t at = i;
+       bool closed = false;
+@@ -2720,9 +2822,9 @@ class Hyper {
+   // A box's words after its options and its range: which boards differ from its parent's narrowed state (one bit a
+   // board), then how many causes that state had been held against.
+   struct Half {
+-    std::int32_t v;   // a jump's half on this board
+-    std::int32_t j;   // the other board
+-    std::int32_t pv;  // the other half there
++    std::uint32_t at;   // a jump's half on this board, as its bit in a box
++    std::int32_t j;     // the other board
++    std::uint32_t pat;  // the other half there, the same way
+   };
+   bool redo_less() const { return ranged() && proto::options.redo; }
+   std::size_t dirty_at() const { return words_ + 1; }
+@@ -2738,13 +2840,19 @@ class Hyper {
+     empty_lists(back_, k);
+     entry_.assign(words_ * 64, -1);
+     rewind_mask_.assign(words_, 0);
++    partner_mask_.assign(words_, 0);
+     for (std::size_t i = 0; i < k; ++i) {
+       const Axis& a = axes_[i];
+       for (std::size_t v = 1; v < a.values.size(); ++v) {
+         const Value& w = a.values[v];
+         if (w.rewind_capable) rewind_mask_[a.offset + v / 64] |= std::uint64_t{1} << (v % 64);
+         if (w.partner < 0) continue;
+-        if (w.kind != Kind::Branch) halves_[i].push_back(Half{static_cast<std::int32_t>(v), w.partner, w.partner_value});
++        partner_mask_[a.offset + v / 64] |= std::uint64_t{1} << (v % 64);
++        if (w.kind != Kind::Branch) {
++          const Axis& b = axes_[static_cast<std::size_t>(w.partner)];
++          halves_[i].push_back(Half{static_cast<std::uint32_t>(a.offset * 64 + v), w.partner,
++                                    static_cast<std::uint32_t>(b.offset * 64 + static_cast<std::size_t>(w.partner_value))});
++        }
+       }
+       const auto enter = [&](const std::vector<std::pair<int, Bits>>& list) {
+         for (std::size_t e = 0; e < list.size(); ++e) {
+@@ -2773,6 +2881,11 @@ class Hyper {
+   // Which boards of `child` differ from `parent`, noted in its own words.
+   void mark(Box& child, const Box& parent) const {
+     for (std::size_t w = 0; w < dirty_words_; ++w) child[dirty_at() + w] = 0;
++    if (ranked_) {
++      std::uint64_t* to = child.data();
++      each_change(to, parent.data(), [&](std::size_t i) { to[dirty_at() + i / 64] |= std::uint64_t{1} << (i % 64); });
++      return;
++    }
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+       const Axis& a = axes_[i];
+       std::uint64_t d = 0;
+@@ -2815,11 +2928,15 @@ class Hyper {
+   bool narrow_changed(Box& box) {
+     if (fix_known_) {  // narrowed already since it was popped: what changed since
+       std::fill(dirty_.begin(), dirty_.end(), 0);
+-      for (std::size_t i = 0; i < axes_.size(); ++i) {
+-        const Axis& a = axes_[i];
+-        std::uint64_t d = 0;
+-        for (std::size_t w = 0; w < a.words; ++w) d |= box[a.offset + w] ^ fix_[a.offset + w];
+-        if (d != 0) touch(i);
++      if (ranked_) {
++        each_change(box.data(), fix_.data(), [this](std::size_t i) { touch(i); });
++      } else {
++        for (std::size_t i = 0; i < axes_.size(); ++i) {
++          const Axis& a = axes_[i];
++          std::uint64_t d = 0;
++          for (std::size_t w = 0; w < a.words; ++w) d |= box[a.offset + w] ^ fix_[a.offset + w];
++          if (d != 0) touch(i);
++        }
+       }
+     } else {
+       for (std::size_t w = 0; w < dirty_words_; ++w) dirty_[w] = box[dirty_at() + w];
+@@ -2867,9 +2984,9 @@ class Hyper {
+       }
+       if (!any) return false;
+       for (const Half& f : halves_[i]) {
+-        const Axis& b = axes_[static_cast<std::size_t>(f.j)];
+-        if (has(box, a, f.v) || !has(box, b, f.pv)) continue;
+-        drop(box, b, static_cast<std::size_t>(f.pv));
++        std::uint64_t* to = box.data();
++        if (((to[f.at / 64] >> (f.at % 64)) & 1) != 0 || ((to[f.pat / 64] >> (f.pat % 64)) & 1) == 0) continue;
++        to[f.pat / 64] &= ~(std::uint64_t{1} << (f.pat % 64));
+         touch(static_cast<std::size_t>(f.j));
+       }
+       if (!needed_by_[i].empty() && only_pass(box, a)) {
+@@ -2941,16 +3058,152 @@ class Hyper {
+       }
+     }
+     rank_at_[axes_.size() * 2] = rank_.size();
+-    last_ranked_.assign(axes_.size(), Ranked{});
++    // Nothing read yet: no board has an option.
++    picked_.assign(axes_.size(), Picked{});
++    for (std::size_t i = 0; i < axes_.size(); ++i) {
++      picked_[i].other_at = rank_at_[i * 2];
++      picked_[i].branch_at = rank_at_[i * 2 + 1];
++    }
++    seen_words_.assign(words_, 0);
++    board_at_.assign(words_, 0);
++    for (std::size_t i = 0; i < axes_.size(); ++i) {
++      for (std::size_t w = 0; w < axes_[i].words; ++w) board_at_[axes_[i].offset + w] = static_cast<std::int32_t>(i);
++    }
++    picks_.assign(axes_.size(), -1);
++    packed_.assign(worse.words == 0 ? 0 : worse.words - 1, 0);
++    range_other_.assign(axes_.size(), -1);
++    range_branch_.assign(axes_.size(), -1);
++    seen_bare_ = static_cast<int>(axes_.size());
++    seen_forced_ = seen_able_ = seen_free_ = 0;
++    seen_sum_ = 0;
+     ranked_ = true;
+   }
+-  int best_ranked(const Box& box, std::size_t i, bool branch) const {
+-    const Axis& a = axes_[i];
+-    const std::size_t at = i * 2 + (branch ? 1 : 0);
+-    for (std::size_t r = rank_at_[at]; r < rank_at_[at + 1]; ++r) {
+-      if (has(box, a, rank_[r])) return rank_[r];
++
++  // What best_in_range() and narrow_range() ask of every board, kept from the box read before. Two boxes in a row differ on a
++  // few boards: only those are read again, and what the boards come to together is put right by the difference.
++  //
++  // seen_words_ holds the options it was read from. Per board: range_other_, its best option that creates nothing;
++  // range_branch_, its best creation where it has both (-1: none); picks_, its choice where the range asks nothing.
++  struct Picked {
++    std::size_t other_at = 0;   // where in rank_ the best of each kind was found; the list's end: none
++    std::size_t branch_at = 0;
++    double score = 0;           // of picks_
++    std::int8_t part = 0;       // what it counts for: kForced, kAble, kFree
++    bool bare = true;           // no option at all
++  };
++  static constexpr int kForced = 1, kAble = 2, kFree = 4;
++  void read_picks(const Box& box) {
++    const std::uint64_t* now = box.data();
++    std::uint64_t* was = seen_words_.data();
++    each_change(now, was, [&](std::size_t i) { read_pick(i, now, was); });
++    T5D_CHECKED(check_picks(box));
++  }
++  // What read_picks() keeps against the boards read afresh, option by option (the checked build).
++  void check_picks(const Box& box) const {
++    int bare = 0, forced = 0, able = 0, free = 0;
++    double sum = 0;
++    for (std::size_t i = 0; i < axes_.size(); ++i) {
++      const Axis& a = axes_[i];
++      int vb = -1, vn = -1;
++      for (std::size_t v = 0; v < a.values.size(); ++v) {
++        if (!has(box, a, static_cast<int>(v))) continue;
++        int& best = a.values[v].kind == Kind::Branch ? vb : vn;
++        if (best < 0 || scores_[i][v] > scores_[i][static_cast<std::size_t>(best)]) best = static_cast<int>(v);
++      }
++      int pick = vn;
++      if (vn < 0) {
++        pick = vb;
++        (vb < 0 ? bare : forced) += 1;
++      } else if (vb >= 0) {
++        const double gain = scores_[i][static_cast<std::size_t>(vb)] - scores_[i][static_cast<std::size_t>(vn)];
++        ++able;
++        if (gain > 0 || (gain == 0 && vb < vn)) {
++          ++free;
++          pick = vb;
++        }
++      }
++      if (pick != picks_[i] || vn != range_other_[i] || (vn < 0 ? -1 : vb) != range_branch_[i]) throw std::logic_error("hypercuboid: a board's best options are not what its box holds");
++      if (pick >= 0) sum += scores_[i][static_cast<std::size_t>(pick)];
++    }
++    if (bare != seen_bare_ || forced != seen_forced_ || able != seen_able_ || free != seen_free_ || (whole_scores_ && sum != seen_sum_)) {
++      throw std::logic_error("hypercuboid: the boards' sums are not what the box holds");
+     }
+-    return -1;
++  }
++  // Every board on which two boxes differ, in order, once. (board_at_ is there once ranked_ is set.)
++  template <class F>
++  void each_change(const std::uint64_t* a, const std::uint64_t* b, F f) const {
++    for (std::size_t w = 0; w < words_;) {
++      if (w + 4 <= words_ && ((a[w] ^ b[w]) | (a[w + 1] ^ b[w + 1]) | (a[w + 2] ^ b[w + 2]) | (a[w + 3] ^ b[w + 3])) == 0) {
++        w += 4;
++        continue;
++      }
++      if (a[w] == b[w]) {
++        ++w;
++        continue;
++      }
++      const auto i = static_cast<std::size_t>(board_at_[w]);
++      f(i);
++      w = axes_[i].offset + axes_[i].words;
++    }
++  }
++  void read_pick(std::size_t i, const std::uint64_t* now, std::uint64_t* was) {
++    const Axis& a = axes_[i];
++    std::uint64_t added = 0, creates = 0;
++    for (std::size_t w = a.offset; w < a.offset + a.words; ++w) {
++      added |= now[w] & ~was[w];
++      creates |= now[w] & branch_mask_[w];
++      was[w] = now[w];
++    }
++    const auto held = [&](std::int32_t v) { return ((now[a.offset + static_cast<std::size_t>(v) / 64] >> (static_cast<std::size_t>(v) % 64)) & 1) != 0; };
++    Picked& p = picked_[i];
++    // With nothing added, no option before the best one of then is there now.
++    std::size_t r = added != 0 ? rank_at_[i * 2] : p.other_at;
++    while (r < rank_at_[i * 2 + 1] && !held(rank_[r])) ++r;
++    p.other_at = r;
++    const int vn = r < rank_at_[i * 2 + 1] ? rank_[r] : -1;
++    int vb = -1;
++    if (creates != 0) {
++      r = added != 0 ? rank_at_[i * 2 + 1] : p.branch_at;
++      while (!held(rank_[r])) ++r;
++      p.branch_at = r;
++      vb = rank_[r];
++    } else {
++      p.branch_at = rank_at_[i * 2 + 2];
++    }
++    const std::vector<double>& sc = scores_[i];
++    seen_bare_ -= p.bare ? 1 : 0;
++    seen_forced_ -= (p.part & kForced) != 0 ? 1 : 0;
++    seen_able_ -= (p.part & kAble) != 0 ? 1 : 0;
++    seen_free_ -= (p.part & kFree) != 0 ? 1 : 0;
++    seen_sum_ -= p.score;
++    int part = 0;
++    int pick = vn;
++    if (vn < 0) {
++      part = vb >= 0 ? kForced : 0;
++      pick = vb;
++    } else if (vb >= 0) {
++      const double gain = sc[static_cast<std::size_t>(vb)] - sc[static_cast<std::size_t>(vn)];
++      const bool free = gain > 0 || (gain == 0 && vb < vn);
++      part = free ? kAble | kFree : kAble;
++      if (free) pick = vb;
++    }
++    p.part = static_cast<std::int8_t>(part);
++    p.bare = pick < 0;
++    p.score = pick < 0 ? 0 : sc[static_cast<std::size_t>(pick)];
++    seen_bare_ += p.bare ? 1 : 0;
++    seen_forced_ += (part & kForced) != 0 ? 1 : 0;
++    seen_able_ += (part & kAble) != 0 ? 1 : 0;
++    seen_free_ += (part & kFree) != 0 ? 1 : 0;
++    seen_sum_ += p.score;
++    picks_[i] = pick;
++    if (!packed_.empty()) {  // as keep_point() writes it
++      const auto lane = i * static_cast<std::size_t>(point_bits_);
++      const int shift = 64 - point_bits_ - static_cast<int>(lane % 64);
++      const std::uint64_t mask = (std::uint64_t{1} << point_bits_) - 1;
++      packed_[lane / 64] = (packed_[lane / 64] & ~(mask << shift)) | ((static_cast<std::uint64_t>(pick) & mask) << shift);
++    }
++    range_other_[i] = vn;
++    range_branch_[i] = vn < 0 ? -1 : vb;
+   }
+ 
+   std::size_t dirty_words_ = 0;
+@@ -2961,17 +3214,18 @@ class Hyper {
+   std::vector<std::vector<int>> back_;                         // pairs_[i][e] seen from the other board
+   std::vector<std::int32_t> entry_;                            // per option: its entry in its board's pairs_ or needs_
+   std::vector<std::uint64_t> rewind_mask_;
++  std::vector<std::uint64_t> partner_mask_;  // the options that name another board
++  bool names_another(std::size_t i, std::size_t v) const { return ((partner_mask_[axes_[i].offset + v / 64] >> (v % 64)) & 1) != 0; }
+   Box fix_;
+   bool fix_known_ = false;
+   const Box* parent_ = nullptr;
+-  // What best_ranked() last gave for each board, and for which of its options. No options: none, as at the start.
+-  struct Ranked {
+-    static constexpr std::size_t kWords = 4;
+-    std::array<std::uint64_t, kWords> set{};
+-    int other = -1;
+-    int branch = -1;
+-  };
+-  std::vector<Ranked> last_ranked_;
++  std::vector<Picked> picked_;
++  std::vector<std::uint64_t> seen_words_;
++  std::vector<std::int32_t> board_at_;  // per word of a box: the board it belongs to
++  std::vector<int> picks_;
++  std::vector<std::uint64_t> packed_;  // (ties) picks_ as a box keeps its best point
++  int seen_bare_ = 0, seen_forced_ = 0, seen_able_ = 0, seen_free_ = 0;  // boards with no option, creations only, both, and both with a gain
++  double seen_sum_ = 0;  // of the picks' scores: exact where every score is an integer (whole_scores_)
+   std::vector<std::int32_t> rank_;
+   std::vector<std::size_t> rank_at_;
+   bool ranked_ = false;
+@@ -3095,6 +3349,7 @@ class Hyper {
+   void hits_of(const std::vector<int>& x, const Box& box, bool scored, std::vector<Hit>& out) const {
+     out.clear();
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
++      if (redo_less() && !names_another(i, static_cast<std::size_t>(x[i]))) continue;
+       const Value& v = value_of(x, i);
+       if (v.partner < 0) continue;
+       const auto j = static_cast<std::size_t>(v.partner);
+@@ -3483,6 +3738,7 @@ class Hyper {
+ 
+   // One best-first step with the store.
+   Step step_causes() {
++    if (!logged()) return step_causes_timed();
+     const auto t0 = std::chrono::steady_clock::now();
+     const auto before = proto::counters;
+     const Step s = step_causes_timed();
+@@ -3504,7 +3760,7 @@ class Hyper {
+     if (budget_.stopped()) return Step::Stopped;
+     if (!pending_ && queue_.empty()) return Step::Done;
+     if (!budget_.hold(run_.held(), run_.held_bytes() + queue_bytes())) return Step::Stopped;
+-    Box box;
++    Box& box = step_box_;  // with step_top_ and the two of push_rest(), kept from step to step for the room they hold
+     double bound = 0;
+     std::vector<int>& x = step_point_;
+     const bool resume = pending_.has_value();
+@@ -3515,9 +3771,8 @@ class Hyper {
+       pending_.reset();
+       ++run_.stats.resumed;
+     } else {
+-      std::pop_heap(queue_.begin(), queue_.end(), worse);
+-      Queued top = std::move(queue_.back());
+-      queue_.pop_back();
++      Queued& top = step_top_;
++      take_best(top);
+       if (!budget_.spend()) {
+         queue(std::move(top.box), top.bound);
+         return Step::Stopped;
+@@ -3525,7 +3780,7 @@ class Hyper {
+       ++proto::counters.boxes;
+       uncounted_known_ = false;
+       fix_known_ = false;
+-      if (redo_less() && !ranked_ && ++popped_ > 32) build_ranks();
++      if (redo_less() && !ranked_ && ++popped_ > proto::options.rank_after) build_ranks();
+       if (!narrow(top.box) || (ranged() && !(narrow_range(top.box) && narrow_slots(top.box)))) {
+         ++proto::counters.dead;
+         return Step::Progress;
+@@ -3549,10 +3804,10 @@ class Hyper {
+       if (pairs_cost_ && whole_scores_ && !hits_.empty() && !(ranged() && early_missed_)) bound = std::min(bound, sum - cost_of_pairs(x, top.box));
+       bool later = bound < top.bound && !queue_.empty() && bound < queue_.front().bound;
+       if (worse.words != 0) {
+-        keep_point(top.box, bound == sum ? &x : nullptr);
++        keep_point(top.box, bound == sum ? (ranged() && point_is_picks_ ? &picks_ : &x) : nullptr);
+         top.bound = bound;
+         top.order = next_order_;  // on a tie in everything, this one
+-        later = !queue_.empty() && worse(top, queue_.front());
++        later = !queue_.empty() && worse(Place{top.bound, top.order, top.box.data()}, queue_.front());
+       }
+       if (later) {
+         ++proto::counters.requeued;
+@@ -3562,39 +3817,41 @@ class Hyper {
+       if (!hits_.empty()) {
+         ++proto::counters.direct;
+         region_of(hits_[pick_hit(hits_, true)], x, top.box, true, step_region_);
+-        std::vector<Box>& rest = step_rest_;
+-        rest.clear();
+-        subtract(top.box, step_region_, axes_, rest);
+-        for (Box& r : rest) push_child(std::move(r), bound);
++        push_rest(top.box, step_region_, bound);
+         return Step::Progress;
+       }
+       if (ranged()) {
+         // The creation orders: a cycle of branches each needing the next first; then the obligations.
+         step_region_.clear();
+-        std::vector<Box>& rest = step_rest_;
+-        rest.clear();
+         if (j6_cycle_region(x, step_region_)) {
+           learn(step_region_);
+-          subtract(top.box, step_region_, axes_, rest);
++          push_rest(top.box, step_region_, bound);
+         } else {
+           unmet_ = Unmet{};
+           if (order_possible(x, top.box, step_region_)) {
+             if (!slots_on() || slots_possible(x, step_region_)) goto judged;
+             ++proto::counters.matched;
++            std::vector<Box>& rest = step_rest_;
++            rest.clear();
+             split_slots(top.box, step_region_, rest);
+-            for (Box& r : rest) push_child(std::move(r), bound);
++            for (Box& r : rest) push_child(r, bound);
+             return Step::Progress;
+           }
+           ++proto::counters.closed;
+           ++run_.stats.unrealised;
+-          if (unmet_.known) split_unmet(top.box, rest);
+-          else subtract(top.box, step_region_, axes_, rest);
++          if (unmet_.known) {
++            std::vector<Box>& rest = step_rest_;
++            rest.clear();
++            split_unmet(top.box, rest);
++            for (Box& r : rest) push_child(r, bound);
++          } else {
++            push_rest(top.box, step_region_, bound);
++          }
+         }
+-        for (Box& r : rest) push_child(std::move(r), bound);
+         return Step::Progress;
+       }
+     judged:
+-      box = std::move(top.box);
++      std::swap(box, top.box);
+       const Feasibility f = orders_mode() ? Feasibility::Unknown : feasible(box, abstract_);
+       if (orders_mode()) abstract_.steps = 0;
+       proto::counters.abstract_nodes += abstract_.steps;
+@@ -3630,10 +3887,7 @@ class Hyper {
+       return Step::Progress;
+     }
+     ++run_.stats.regions;
+-    std::vector<Box>& rest = step_rest_;
+-    rest.clear();
+-    subtract(box, region, axes_, rest);
+-    for (Box& r : rest) push_child(std::move(r), bound);
++    push_rest(box, region, bound);
+     return Step::Progress;
+   }
+ 
+@@ -3666,7 +3920,27 @@ class Hyper {
+     const std::uint32_t e = h == kNoEarly ? 0xffffffffu : static_cast<std::uint32_t>(static_cast<std::int64_t>(h) + (std::int64_t{1} << 30));
+     box[words_] = (box[words_] & 0xffffffffu) | (static_cast<std::uint64_t>(e) << 32);
+   }
++  // The creations whose first board is before half-turn h, as a box's words: made once for each h a search asks about.
++  const std::uint64_t* early_options(int h) const {
++    for (const auto& [at, words] : early_options_) {
++      if (at == h) return words.data();
++    }
++    std::vector<std::uint64_t>& words = early_options_.emplace_back(h, std::vector<std::uint64_t>(words_, 0)).second;
++    for (const Axis& a : axes_) {
++      for (std::size_t w = 0; w < a.words; ++w) {
++        for (std::uint64_t b = branch_mask_[a.offset + w]; b != 0; b &= b - 1) {
++          if (created_at(a.values[w * 64 + static_cast<std::size_t>(std::countr_zero(b))]) < h) words[a.offset + w] |= b & (~b + 1);
++        }
++      }
++    }
++    return words.data();
++  }
++  mutable std::vector<std::pair<int, std::vector<std::uint64_t>>> early_options_;
+   bool is_early(std::size_t i, std::size_t v, int h) const {
++    if (ranked_) {
++      const std::size_t w = axes_[i].offset + v / 64;
++      return ((early_options(h)[w] & ~(uncounted_known_ ? uncounted_[w] : 0)) >> (v % 64) & 1) != 0;
++    }
+     if (axes_[i].values[v].kind != Kind::Branch || created_at(axes_[i].values[v]) >= h) return false;
+     return !uncounted_known_ || ((uncounted_[axes_[i].offset + v / 64] >> (v % 64)) & 1) == 0;
+   }
+@@ -3675,15 +3949,19 @@ class Hyper {
+   double seen_score(std::size_t i, std::size_t v) const {
+     return creation_price_ != 0 && axes_[i].values[v].kind == Kind::Branch ? scores_[i][v] - creation_price_ : scores_[i][v];
+   }
+-  void push_child(Box box, double bound) {
++  // What subtract() gives, each box pushed as it is made.
++  void push_rest(const Box& box, const Region& region, double bound) {
++    subtract_each(box, region, axes_, step_prefix_, step_child_, [&](Box& b) { push_child(b, bound); });
++  }
++  void push_child(Box& box, double bound) {
+     if (redo_less()) mark(box, *parent_);
+     const double b = ranged() ? child_bound(box) : bound_of(box);
+     if (b == -std::numeric_limits<double>::infinity()) return;
+     if (worse.words != 0) {
+       if (!ranged()) best_point(box, range_point_);
+-      keep_point(box, b <= bound ? &range_point_ : nullptr);
++      keep_point(box, b <= bound ? (ranged() && point_is_picks_ ? &picks_ : &range_point_) : nullptr);
+     }
+-    queue(std::move(box), std::min(bound, b));
++    queue(box, std::min(bound, b));
+   }
+   double child_bound(const Box& box) {
+     const double keep = creation_price_;
+@@ -3703,84 +3981,88 @@ class Hyper {
+     bool free() const { return gain > 0 || (gain == 0 && lower); }
+   };
+   double best_in_range(const Box& box, std::vector<int>* x) {
+-    static thread_local std::vector<Gain> gains;
+-    gains.clear();
+     const double none = -std::numeric_limits<double>::infinity();
+-    if (x == nullptr) x = &range_point_;
+-    x->assign(axes_.size(), -1);
+-    range_branch_.assign(axes_.size(), -1);
+-    if (worse.words != 0) range_other_.assign(axes_.size(), -1);
++    const bool ask = x != nullptr;
++    if (!ask) x = &range_point_;
++    point_is_picks_ = false;
++    std::vector<Gain>& gains = range_gains_;
++    gains.clear();
+     int forced = 0;
+-    for (std::size_t i = 0; i < axes_.size(); ++i) {
+-      const Axis& a = axes_[i];
+-      double sb = none, sn = none;
+-      int vb = -1, vn = -1;
+-      if (ranked_) {
+-        if (a.words <= Ranked::kWords) {
+-          // Most boards have the options they had in the box before: the same set has the same best two.
+-          Ranked& last = last_ranked_[i];
+-          std::uint64_t other = 0;
+-          for (std::size_t w = 0; w < a.words; ++w) {
+-            other |= last.set[w] ^ box[a.offset + w];
+-            last.set[w] = box[a.offset + w];
+-          }
+-          if (other != 0) {
+-            last.other = best_ranked(box, i, false);
+-            last.branch = best_ranked(box, i, true);
+-          }
+-          vn = last.other;
+-          vb = last.branch;
+-        } else {
+-          vn = best_ranked(box, i, false);
+-          vb = best_ranked(box, i, true);
+-        }
+-        if (vn >= 0) sn = scores_[i][static_cast<std::size_t>(vn)];
+-        if (vb >= 0) sb = scores_[i][static_cast<std::size_t>(vb)];
++    const int least = least_of(box), most = most_of(box);
++    if (ranked_) {
++      read_picks(box);
++      if (seen_bare_ != 0) return none;
++      creation_price_ = 0;
++      early_missed_ = false;
++      forced = seen_forced_;
++      if (forced > most || forced + seen_able_ < least) return none;
++      if (early_of(box) == kNoEarly && forced + seen_free_ >= least && forced + seen_free_ <= most) {
++        // The range asks nothing: every creation that gains, in any order.
++        point_is_picks_ = true;
++        if (ask) x->assign(picks_.begin(), picks_.end());
++        return whole_scores_ ? seen_sum_ : score_of(picks_);
++      }
++      x->assign(picks_.begin(), picks_.end());
++      for (std::size_t i = 0; i < axes_.size(); ++i) {
++        const int vn = range_other_[i], vb = range_branch_[i];
++        if (vb < 0) continue;
++        (*x)[i] = vn;
++        gains.push_back(Gain{scores_[i][static_cast<std::size_t>(vb)] - scores_[i][static_cast<std::size_t>(vn)], i, vb < vn});
+       }
+-      for (std::size_t w = 0; w < a.words && !ranked_; ++w) {
+-        for (std::uint64_t b = box[a.offset + w]; b != 0; b &= b - 1) {
+-          const auto v = w * 64 + static_cast<std::size_t>(std::countr_zero(b));
+-          const double s = scores_[i][v];
+-          if (a.values[v].kind == Kind::Branch) {
+-            if (vb < 0 || s > sb) { sb = s; vb = static_cast<int>(v); }
+-          } else if (vn < 0 || s > sn) {
+-            sn = s;
+-            vn = static_cast<int>(v);
++    } else {
++      x->assign(axes_.size(), -1);
++      range_branch_.assign(axes_.size(), -1);
++      if (worse.words != 0) range_other_.assign(axes_.size(), -1);
++      for (std::size_t i = 0; i < axes_.size(); ++i) {
++        const Axis& a = axes_[i];
++        double sb = none, sn = none;
++        int vb = -1, vn = -1;
++        const double* sc = scores_[i].data();
++        const auto best_of = [sc](std::uint64_t b, std::size_t w, double& s, int& v) {
++          for (; b != 0; b &= b - 1) {
++            const auto u = w * 64 + static_cast<std::size_t>(std::countr_zero(b));
++            if (v < 0 || sc[u] > s) { s = sc[u]; v = static_cast<int>(u); }
+           }
++        };
++        for (std::size_t w = 0; w < a.words; ++w) {
++          const std::uint64_t b = box[a.offset + w], m = branch_mask_[a.offset + w];
++          best_of(b & m, w, sb, vb);
++          best_of(b & ~m, w, sn, vn);
++        }
++        if (vb < 0 && vn < 0) return none;
++        if (vn < 0) {
++          ++forced;
++          (*x)[i] = vb;
++          continue;
++        }
++        (*x)[i] = vn;
++        if (worse.words != 0) range_other_[i] = vn;
++        if (vb >= 0) {
++          range_branch_[i] = vb;
++          // An equal gain counts as one where the creation is the lower option, as best_point's ties go.
++          gains.push_back(Gain{sb - sn, i, vb < vn});
+         }
+       }
+-      if (vb < 0 && vn < 0) return none;
+-      if (vn < 0) {
+-        ++forced;
+-        (*x)[i] = vb;
+-        continue;
+-      }
+-      (*x)[i] = vn;
+-      if (worse.words != 0) range_other_[i] = vn;
+-      if (vb >= 0) {
+-        range_branch_[i] = vb;
+-        // An equal gain counts as one where the creation is the lower option, as best_point's ties go.
+-        gains.push_back(Gain{sb - sn, i, vb < vn});
+-      }
+-    }
+-    creation_price_ = 0;
+-    early_missed_ = false;
+-    const int least = least_of(box), most = most_of(box);
+-    if (forced > most || forced + static_cast<int>(gains.size()) < least) return none;
+-    if (redo_less() && early_of(box) == kNoEarly) {
+-      int n = forced;
+-      for (const Gain& g : gains) n += (g.gain > 0 || (g.gain == 0 && g.lower)) ? 1 : 0;
+-      if (n >= least && n <= most) {  // the range asks nothing: every creation that gains, in any order
+-        for (const Gain& g : gains) {
+-          if (g.gain > 0 || (g.gain == 0 && g.lower)) (*x)[g.axis] = range_branch_[g.axis];
++      creation_price_ = 0;
++      early_missed_ = false;
++      if (forced > most || forced + static_cast<int>(gains.size()) < least) return none;
++      if (redo_less() && early_of(box) == kNoEarly) {
++        int n = forced;
++        for (const Gain& g : gains) n += (g.gain > 0 || (g.gain == 0 && g.lower)) ? 1 : 0;
++        if (n >= least && n <= most) {  // the range asks nothing: every creation that gains, in any order
++          for (const Gain& g : gains) {
++            if (g.gain > 0 || (g.gain == 0 && g.lower)) (*x)[g.axis] = range_branch_[g.axis];
++          }
++          return score_of(*x);
+         }
+-        return score_of(*x);
+       }
+     }
+     // Under `ties`, of equal gains: the lower options from the first board on; then, each a step back, from the last board on.
+-    std::stable_sort(gains.begin(), gains.end(), [ties = worse.words != 0](const Gain& a, const Gain& b) {
++    // (No two alike: a board comes once.)
++    std::sort(gains.begin(), gains.end(), [ties = worse.words != 0](const Gain& a, const Gain& b) {
+       if (a.gain != b.gain) return a.gain > b.gain;
+-      return a.lower != b.lower ? a.lower : ties && !a.lower && a.axis > b.axis;
++      if (a.lower != b.lower) return a.lower;
++      return ties && !a.lower ? a.axis > b.axis : a.axis < b.axis;
+     });
+     int taken = 0;
+     const auto free = [&gains](int t) {
+@@ -3881,15 +4163,17 @@ class Hyper {
+     }
+     const auto without = [&](std::size_t i) { return scores_[i][static_cast<std::size_t>(gain_at_[i] >= 0 ? range_other_[i] : x[i])]; };
+     for (std::size_t i = 0; i < axes_.size(); ++i) plain += without(i);
++    const std::uint64_t* early = ranked_ ? early_options(h) : nullptr;
+     bool any = false;
+     double best = 0;
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+       const Axis& a = axes_[i];
+       int ve = -1;
+-      for (std::size_t w = 0; w < a.words; ++w) {
+-        for (std::uint64_t b = box[a.offset + w] & branch_mask_[a.offset + w]; b != 0; b &= b - 1) {
+-          const auto v = w * 64 + static_cast<std::size_t>(std::countr_zero(b));
+-          if ((ve < 0 || scores_[i][v] > scores_[i][static_cast<std::size_t>(ve)]) && is_early(i, v, h)) ve = static_cast<int>(v);
++      for (std::size_t w = a.offset; w < a.offset + a.words; ++w) {
++        std::uint64_t b = box[w] & (early != nullptr ? early[w] & ~(uncounted_known_ ? uncounted_[w] : 0) : branch_mask_[w]);
++        for (; b != 0; b &= b - 1) {
++          const auto v = (w - a.offset) * 64 + static_cast<std::size_t>(std::countr_zero(b));
++          if ((ve < 0 || scores_[i][v] > scores_[i][static_cast<std::size_t>(ve)]) && (early != nullptr || is_early(i, v, h))) ve = static_cast<int>(v);
+         }
+       }
+       if (ve < 0) continue;
+@@ -3922,25 +4206,31 @@ class Hyper {
+   // The boards that must create, or cannot, against the range.
+   bool narrow_range(Box& box) {
+     int forced = 0, able = 0;
+-    range_kind_.assign(axes_.size(), 0);
+-    for (std::size_t i = 0; i < axes_.size(); ++i) {
+-      const Axis& a = axes_[i];
+-      bool branch = false, other = false;
+-      for (std::size_t w = 0; w < a.words; ++w) {
+-        const std::uint64_t b = box[a.offset + w];
+-        const std::uint64_t m = branch_mask_[a.offset + w];
+-        branch = branch || (b & m) != 0;
+-        other = other || (b & ~m) != 0;
++    if (ranked_) {
++      read_picks(box);
++      forced = seen_forced_;
++      able = seen_forced_ + seen_able_;
++    } else {
++      range_kind_.assign(axes_.size(), 0);
++      for (std::size_t i = 0; i < axes_.size(); ++i) {
++        const Axis& a = axes_[i];
++        bool branch = false, other = false;
++        for (std::size_t w = 0; w < a.words; ++w) {
++          const std::uint64_t b = box[a.offset + w];
++          const std::uint64_t m = branch_mask_[a.offset + w];
++          branch = branch || (b & m) != 0;
++          other = other || (b & ~m) != 0;
++        }
++        if (branch) ++able;
++        if (branch && !other) ++forced;
++        range_kind_[i] = static_cast<char>((branch ? 1 : 0) | (other ? 2 : 0));
+       }
+-      if (branch) ++able;
+-      if (branch && !other) ++forced;
+-      range_kind_[i] = static_cast<char>((branch ? 1 : 0) | (other ? 2 : 0));
+     }
+     const int least = least_of(box), most = most_of(box);
+     if (forced > most || able < least) return false;
+     if (able > forced && (forced == most || able == least)) {
+       for (std::size_t i = 0; i < axes_.size(); ++i) {
+-        if (range_kind_[i] != 3) continue;
++        if (ranked_ ? range_branch_[i] < 0 : range_kind_[i] != 3) continue;
+         const Axis& a = axes_[i];
+         for (std::size_t w = 0; w < a.words; ++w) {
+           const std::uint64_t m = branch_mask_[a.offset + w];
+@@ -4129,6 +4419,8 @@ class Hyper {
+   mutable std::vector<char> range_kind_;
+   std::vector<int> range_branch_;
+   std::vector<int> range_other_;  // (ties) per board: its best option that creates nothing, or -1
++  std::vector<Gain> range_gains_;
++  bool point_is_picks_ = false;  // the point best_in_range() last found is picks_: range_point_ doesn't hold it
+   std::vector<double> gain_sums_;
+   std::vector<int> gain_at_;
+   std::vector<int> early_point_, early_first_;
+@@ -4209,14 +4501,11 @@ class Hyper {
+     }
+     if (ranged()) {
+       int K = n;
+-      const auto holds = [&](int k) {
+-        if (o_base(k) < h) return false;
+-        for (std::size_t i = 0; i < axes_.size(); ++i) {
+-          if (counts_from_[i] > n && counts_from_[i] <= k && axes_[i].head < h) return false;
+-        }
+-        return true;
+-      };
+-      while (K < static_cast<int>(axes_.size()) && holds(K + 1)) ++K;
++      int first = kNever;  // the fewest creations that bring a board before h into the count
++      for (std::size_t i = 0; i < axes_.size(); ++i) {
++        if (counts_from_[i] > n && counts_from_[i] < first && axes_[i].head < h) first = counts_from_[i];
++      }
++      while (K < static_cast<int>(axes_.size()) && K + 1 < first && o_base(K + 1) >= h) ++K;
+       unmet_ = Unmet{true, last, counts_from_[last], h, K};
+       return false;
+     }
+@@ -5204,7 +5493,12 @@ class Hyper {
+   // Best-first generation only (t5d/turngen.hpp): each value's score, the
+   // queue of boxes, and the score of the point judged last.
+   std::vector<std::vector<double>> scores_;
+-  std::vector<Queued> queue_;
++  std::vector<Place> queue_;
++  BoxStore boxes_;
++  std::size_t queue_room_ = 0;   // the boxes the budget counts room for (queue_bytes)
++  std::size_t queue_width_ = 0;  // the words of a box
++  Queued step_top_;
++  Box step_box_, step_prefix_, step_child_;
+   std::uint64_t next_order_ = 0;
+   double scored_ = 0;
+   // The point the cap stopped part-way (step_best_first), and the realisation
+@@ -5232,10 +5526,11 @@ class Hyper {
+   // finds the pool empty starts with empty tables, as every search did before.
+   //
+   // What a search computes does not change: every table is empty when it is lent, as
+-  // it was when it was made. Only its capacity can be larger. The queue and the resume
+-  // cursor are not lent, because the budget counts their capacity (queue_bytes), and a
+-  // stop must not depend on what ran earlier on the thread. table_bytes() reports the
+-  // lent tables' capacity: memory the search holds while it lives.
++  // it was when it was made. Only its capacity can be larger. The resume cursor is not
++  // lent, because the budget counts its capacity (queue_bytes), and a stop must not
++  // depend on what ran earlier on the thread; the queue's is counted apart from what it
++  // holds (queue_room_). table_bytes() reports the lent tables' capacity: memory the
++  // search holds while it lives.
+   //
+   // The store's tables (the causes, the places in the creation order, the pairs of boards
+   // and the working memory of both) go with them under the reuse switch `lent`: each search
+@@ -5280,10 +5575,13 @@ class Hyper {
+     Abstract abstract;
+     std::vector<std::vector<double>> scores;
+     std::vector<std::uint32_t> trail;
++    std::vector<Place> queue;
++    BoxStore boxes;
+     StoreTables store;
+   };
+   static constexpr std::size_t kMostSpareTables = 64;
+   static constexpr std::size_t kMostSpareBuckets = 1024;
++  static constexpr std::size_t kMostSparePlaces = std::size_t{1} << 14;
+   static constexpr std::size_t kMostSpareWords = std::size_t{1} << 17;  // 1 MiB of a store's words
+   static std::vector<std::unique_ptr<Tables>>& spare_tables() {
+     thread_local std::vector<std::unique_ptr<Tables>> spare;
+@@ -5312,6 +5610,8 @@ class Hyper {
+     f(abstract_, t.abstract);
+     f(scores_, t.scores);
+     f(trail_, t.trail);
++    f(queue_, t.queue);
++    f(boxes_, t.boxes);
+   }
+   template <class F>
+   void each_store_table(StoreTables& t, F f) {
+@@ -5375,6 +5675,14 @@ class Hyper {
+     }
+   }
+   static void empty_table(Region& r) noexcept { r.clear(); }
++  static void empty_table(BoxStore& b) noexcept { b.clear(); }
++  static void empty_table(std::vector<Place>& v) noexcept {
++    if (v.capacity() > kMostSparePlaces) {
++      std::vector<Place>().swap(v);  // a hard position's: let go, as its boxes are
++    } else {
++      v.clear();
++    }
++  }
+   static void empty_table(Plan& p) noexcept {
+     p.plain.clear();
+     p.plain_axes.clear();
+diff --git a/engine/src/small_words.hpp b/engine/src/small_words.hpp
+index 773682c..32d2a38 100644
+--- a/engine/src/small_words.hpp
++++ b/engine/src/small_words.hpp
+@@ -9,7 +9,7 @@
+ //
+ // The interface is the part of std::vector<std::uint64_t> the generator uses: a
+ // size and words, read and written by index or through data(), begin() and end(),
+-// and assign(n, v). A run does not grow word by word. Copies and moves keep the
++// and assign(n, v) or assign(from, n). A run does not grow word by word. Copies and moves keep the
+ // words, and a moved-from run is empty.
+ 
+ #ifndef T5D_SMALL_WORDS_HPP
+@@ -69,6 +69,12 @@ class SmallWords {
+     size_ = n;
+     std::fill_n(data(), n, value);
+   }
++  // The n words from `from`, which lie outside this run.
++  void assign(const std::uint64_t* from, std::size_t n) {
++    make_room(n);
++    size_ = n;
++    std::copy_n(from, n, data());
++  }
+   void clear() noexcept { size_ = 0; }
+ 
+   friend bool operator==(const SmallWords& a, const SmallWords& b) noexcept {
+diff --git a/tests/test_boxes.cpp b/tests/test_boxes.cpp
+new file mode 100644
+index 0000000..0f9ae8f
+--- /dev/null
++++ b/tests/test_boxes.cpp
+@@ -0,0 +1,140 @@
++// tests/test_boxes.cpp - Fractal's own.
++//
++// The best-first step keeps what it reads of a box's boards for the next box, and reads again only the boards on which the
++// two differ (Hyper::read_picks, engine/src/hypercuboid.cpp). Until a search has taken proto::options.rank_after boxes it
++// reads every board afresh. The two must be the same search: here each position is searched with the boards kept from the
++// first box on, as shipped, and read afresh throughout, and the turns, their order, their scores, the bound after each and
++// everything counted on the way must be equal.
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <limits>
++#include <string>
++#include <vector>
++
++#include "t5d/proto.hpp"
++#include "t5d/reuse.hpp"
++#include "t5d/state.hpp"
++#include "t5d/turngen.hpp"
++#include "t5d/variants.hpp"
++#include "test_framework.hpp"
++
++using namespace t5d;
++
++namespace {
++
++std::uint64_t mix(std::uint64_t z) {
++  z = (z ^ (z >> 29)) * 0x9E3779B97F4A7C15ull;
++  z = (z ^ (z >> 32)) * 0xD6E8FEB86659FD93ull;
++  return z ^ (z >> 31);
++}
++
++// Scores drawn from the option itself: whole numbers out of a few (ties everywhere), or fractions. `creations` is added to
++// every creation, so that a position can be made to want many or none.
++struct Drawn final : TurnScorer {
++  std::uint64_t seed = 0;
++  bool whole = true;
++  int creations = 0;
++  double draw(std::uint64_t key) const {
++    const std::uint64_t r = mix(key ^ mix(seed));
++    return whole ? static_cast<double>(r % 7) - 3 : static_cast<double>(r % 100000) / 7919.0 - 6;
++  }
++  double leave(int timeline) const override { return draw(static_cast<std::uint64_t>(timeline + 500)); }
++  double move(const Move& m, int timeline) const override {
++    std::uint64_t key = static_cast<std::uint64_t>(timeline + 500);
++    for (const int part : {m.from_timeline, m.to_timeline, static_cast<int>(m.to_half_turn), static_cast<int>(m.from_square), static_cast<int>(m.to_square), static_cast<int>(m.branching())}) {
++      key = mix(key * 1000003 + static_cast<std::uint64_t>(part + 1000));
++    }
++    return draw(key) + (m.branching() ? creations : 0);
++  }
++};
++
++struct Seen {
++  std::vector<std::vector<Move>> turns;
++  std::vector<double> scores, bounds;
++  std::vector<std::uint64_t> counts;
++  bool exhausted = false, stopped = false;
++  std::uint64_t boxes = 0;
++};
++
++Seen search(const GameState& s, const TurnScorer& scorer, std::uint64_t rank_after, std::size_t turns) {
++  struct Restore {
++    std::uint64_t was = proto::options.rank_after;
++    ~Restore() { proto::options.rank_after = was; }
++  } restore;
++  proto::options.rank_after = rank_after;
++  const proto::Counters before = proto::counters;
++  SearchBudget budget;
++  budget.max_nodes = 4000;
++  TurnGenerator gen(s, scorer, TurnUnit::Successors, budget);
++  Seen out;
++  while (out.turns.size() < turns) {
++    const auto t = gen.next();
++    if (!t) break;
++    out.turns.push_back(t->moves);
++    out.scores.push_back(t->score);
++    out.bounds.push_back(gen.bound());
++  }
++  out.exhausted = gen.exhausted();
++  out.stopped = gen.stopped();
++  const SearchStats& st = gen.stats();
++  const proto::Counters& c = proto::counters;
++  out.boxes = c.boxes - before.boxes;
++  out.counts = {st.nodes, st.actions_tested, st.stored, st.points, st.regions, st.unrealised, st.single_points, st.resumed,
++                c.boxes - before.boxes, c.dead - before.dead, c.direct - before.direct, c.judged - before.judged,
++                c.learned - before.learned, c.requeued - before.requeued, c.unit_cuts - before.unit_cuts, c.closed - before.closed,
++                c.orders - before.orders, c.nogoods - before.nogoods, c.slot_cuts - before.slot_cuts, c.matched - before.matched};
++  return out;
++}
++
++bool same(const Seen& a, const Seen& b) {
++  return a.turns == b.turns && a.scores == b.scores && a.bounds == b.bounds && a.counts == b.counts && a.exhausted == b.exhausted && a.stopped == b.stopped;
++}
++
++void positions_of_random_games(const char* ties) {
++  const reuse::Switches was = reuse::on;
++  reuse::on = reuse::parse(ties);
++  std::size_t searched = 0, past = 0, many = 0;
++  for (const char* name : {"Standard", "Very Small", "Small", "Two Timelines"}) {
++    const Variant* v = find_variant(name);
++    if (v == nullptr) continue;
++    for (std::uint64_t game = 0; game < 3; ++game) {
++      GameState s = variant_start(*v);
++      for (std::uint64_t turn = 0; turn < 16; ++turn) {
++        Drawn scorer;
++        for (int k = 0; k < 4; ++k) {
++          scorer.seed = mix(game * 1000 + turn * 10 + static_cast<std::uint64_t>(k));
++          scorer.whole = k != 3;
++          scorer.creations = k == 0 ? 0 : k == 1 ? 3 : -3;
++          const Seen afresh = search(s, scorer, std::numeric_limits<std::uint64_t>::max(), 60);
++          const Seen kept = search(s, scorer, 0, 60);
++          const Seen shipped = search(s, scorer, 32, 60);
++          CHECK(same(afresh, kept));
++          CHECK(same(afresh, shipped));
++          ++searched;
++          past += afresh.boxes > 32 ? 1 : 0;
++          many += afresh.boxes > 500 ? 1 : 0;
++        }
++        // On with the game: a turn that creates where one can, so that the boards grow many.
++        scorer.seed = mix(game * 77 + turn);
++        scorer.whole = true;
++        scorer.creations = turn % 3 == 2 ? -3 : 4;
++        SearchBudget budget;
++        budget.max_nodes = 4000;
++        TurnGenerator gen(s, scorer, TurnUnit::Successors, budget);
++        const auto t = gen.next();
++        if (!t) break;
++        s = t->result;
++      }
++    }
++  }
++  reuse::on = was;
++  std::printf("  %zu searches, %zu of more than 32 boxes, %zu of more than 500\n", searched, past, many);
++  CHECK(past > 100);
++  CHECK(many > 20);
++}
++
++}  // namespace
++
++TEST(boxes_kept_from_one_to_the_next_give_the_turns_of_boxes_read_afresh) { positions_of_random_games("base"); }
++TEST(boxes_kept_from_one_to_the_next_give_the_same_turns_under_the_fixed_order) { positions_of_random_games("ties"); }
+diff --git a/tests/test_boxes_recorded.cpp b/tests/test_boxes_recorded.cpp
+new file mode 100644
+index 0000000..a03bd7d
+--- /dev/null
++++ b/tests/test_boxes_recorded.cpp
+@@ -0,0 +1,185 @@
++// tests/test_boxes_recorded.cpp - Fractal's own.
++//
++// test_boxes.cpp holds the boards kept from box to box to the boards read afresh. What both of its arms share it can't see:
++// how a box is split, the queue, the chains of creations, the fewest creations that bring an older board into the count, the
++// memory the queue is counted at. So here
++//  - about a thousand searches come to the sum that the code gave before all of that was rewritten (commit 8d1c069: this file
++//    builds there too, with the same sum), and
++//  - a stop by the memory budget falls where it falls on a thread that searched nothing before. The queue's list is lent from
++//    search to search, so what it has room for must not be what the budget counts.
++// The sum is recorded again only when a change means to search otherwise, with the reason in the gate report.
++#include <cstdint>
++#include <cstdio>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "t5d/proto.hpp"
++#include "t5d/reuse.hpp"
++#include "t5d/state.hpp"
++#include "t5d/turngen.hpp"
++#include "t5d/variants.hpp"
++#include "test_framework.hpp"
++
++using namespace t5d;
++
++namespace {
++
++std::uint64_t stir(std::uint64_t z) {
++  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
++  z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
++  return z ^ (z >> 31);
++}
++
++struct Sum {
++  std::uint64_t h = 1;
++  void add(std::uint64_t v) { h = stir(h * 31 + v + 0x9E3779B97F4A7C15ull); }
++  void add(double v) { add(static_cast<std::uint64_t>(static_cast<std::int64_t>(v))); }  // (whole, or an infinity: see below)
++};
++
++// Whole scores drawn from the option itself, `spread` of them about 0, and `creations` more for each creation.
++struct Whole final : TurnScorer {
++  std::uint64_t seed = 0;
++  std::uint64_t spread = 1;
++  int creations = 0;
++  double draw(std::uint64_t key) const { return static_cast<double>(stir(key ^ stir(seed)) % spread) - static_cast<double>(spread / 2); }
++  double leave(int timeline) const override { return draw(static_cast<std::uint64_t>(timeline + 700)); }
++  double move(const Move& m, int timeline) const override {
++    std::uint64_t key = static_cast<std::uint64_t>(timeline + 700);
++    for (const int part : {m.from_timeline, m.to_timeline, static_cast<int>(m.to_half_turn), static_cast<int>(m.from_square), static_cast<int>(m.to_square)}) {
++      key = stir(key * 1000003 + static_cast<std::uint64_t>(part + 2000));
++    }
++    return draw(key) + (m.branching() ? creations : 0);
++  }
++};
++
++Whole scorer_of(std::uint64_t r) {
++  static constexpr std::uint64_t kSpread[] = {1, 3, 7, 2000};
++  static constexpr int kCreations[] = {0, 2, -2, 900, -900};
++  Whole s;
++  s.seed = r;
++  s.spread = kSpread[r % 4];
++  s.creations = kCreations[(r >> 8) % 5];
++  return s;
++}
++
++void add_search(Sum& sum, const GameState& s, const Whole& scorer) {
++  const proto::Counters before = proto::counters;
++  SearchBudget budget;
++  budget.max_nodes = 3000;
++  TurnGenerator gen(s, scorer, TurnUnit::Successors, budget);
++  for (std::size_t n = 0; n < 50; ++n) {
++    const auto t = gen.next();
++    const double b = gen.bound();
++    sum.add(b < -1e15 ? std::uint64_t{1} : b > 1e15 ? std::uint64_t{2} : std::uint64_t{3});
++    if (b >= -1e15 && b <= 1e15) sum.add(b);
++    if (!t) break;
++    sum.add(t->score);
++    for (const Move& m : t->moves) {
++      for (const int part : {m.from_timeline, m.to_timeline, static_cast<int>(m.to_half_turn), static_cast<int>(m.from_square), static_cast<int>(m.to_square), static_cast<int>(m.branching())}) {
++        sum.add(static_cast<std::uint64_t>(part + 4000));
++      }
++    }
++  }
++  const SearchStats& st = gen.stats();
++  const proto::Counters& c = proto::counters;
++  for (const std::uint64_t v : {st.nodes, st.actions_tested, st.points, st.regions, st.unrealised, st.resumed, c.boxes - before.boxes, c.dead - before.dead,
++                                c.direct - before.direct, c.judged - before.judged, c.learned - before.learned, c.requeued - before.requeued, c.closed - before.closed,
++                                c.orders - before.orders, c.nogoods - before.nogoods, c.slot_cuts - before.slot_cuts, c.matched - before.matched}) {
++    sum.add(v);
++  }
++  sum.add(static_cast<std::uint64_t>((gen.exhausted() ? 2 : 0) + (gen.stopped() ? 1 : 0)));
++}
++
++// A game of turns that create where they can, three in four: the boards grow many.
++bool go_on(GameState& s, std::uint64_t at, int turn) {
++  Whole scorer;
++  scorer.seed = at;
++  scorer.spread = 3;
++  scorer.creations = turn % 4 == 3 ? -3 : 3;
++  SearchBudget budget;
++  budget.max_nodes = 20000;
++  TurnGenerator gen(s, scorer, TurnUnit::Successors, budget);
++  const auto t = gen.next();
++  if (!t) return false;
++  s = t->result;
++  return true;
++}
++
++// How far a search gets within `bytes`.
++struct Stop {
++  std::size_t turns = 0;
++  std::uint64_t nodes = 0;
++  bool memory = false;
++  friend bool operator==(const Stop&, const Stop&) = default;
++};
++Stop stop_at(const GameState& s, const Whole& scorer, std::size_t bytes) {
++  SearchBudget budget;
++  budget.max_nodes = 20000;
++  budget.max_bytes = bytes;
++  TurnGenerator gen(s, scorer, TurnUnit::Successors, budget);
++  Stop out;
++  while (out.turns < 200 && gen.next()) ++out.turns;
++  out.nodes = gen.stats().nodes;
++  out.memory = gen.stats().stopped_by_memory;
++  return out;
++}
++
++}  // namespace
++
++TEST(boxes_searches_come_to_the_sum_recorded_before_the_queue_and_the_splits_were_rewritten) {
++  const reuse::Switches was = reuse::on;
++  Sum sum;
++  std::size_t searches = 0;
++  for (const char* name : {"Standard", "Very Small", "Small", "Standard - Two Timelines", "Misc - Timeline Battleground", "Misc - Timeline Strategos"}) {
++    const Variant* v = find_variant(name);
++    CHECK(v != nullptr);
++    if (v == nullptr) continue;
++    for (std::uint64_t game = 0; game < 4; ++game) {
++      RuleOptions rules;
++      rules.moves_after_shift = game != 3;
++      GameState s = variant_start(*v, rules);
++      for (int turn = 0; turn < 12; ++turn) {
++        const std::uint64_t at = stir(game * 1000 + static_cast<std::uint64_t>(turn) + 17 * s.multiverse().timelines().size());
++        for (const char* set : {"base", "ties", "pairs", "ties+pairs+lent"}) {
++          reuse::on = reuse::parse(set);
++          add_search(sum, s, scorer_of(stir(at + ++searches)));
++        }
++        reuse::on = reuse::Switches{};
++        if (!go_on(s, at, turn)) break;
++      }
++    }
++  }
++  reuse::on = was;
++  std::printf("  %zu searches, sum %llu\n", searches, static_cast<unsigned long long>(sum.h));
++  CHECK_EQ(searches, std::size_t{984});
++  CHECK_EQ(sum.h, std::uint64_t{2409410333777073078ull});
++}
++
++TEST(boxes_a_stop_by_memory_does_not_depend_on_what_the_thread_searched_before) {
++  const reuse::Switches was = reuse::on;
++  reuse::on = reuse::Switches{};
++  const Variant* v = find_variant("Standard");
++  CHECK(v != nullptr);
++  if (v == nullptr) return;
++  GameState s = variant_start(*v);
++  std::size_t stopped = 0;
++  for (int turn = 0; turn < 12; ++turn) {
++    const std::uint64_t at = stir(static_cast<std::uint64_t>(turn) + 99);
++    for (std::uint64_t k = 0; k < 6; ++k) {
++      const Whole scorer = scorer_of(stir(at + k));
++      for (const std::size_t bytes : {std::size_t{1} << 16, std::size_t{1} << 18, std::size_t{1} << 20}) {
++        Stop fresh;
++        std::thread([&] { fresh = stop_at(s, scorer, bytes); }).join();  // nothing lent: the thread's first search
++        stop_at(s, scorer, std::size_t{1} << 30);                          // leaves its tables to the next
++        const Stop after = stop_at(s, scorer, bytes);
++        CHECK(fresh == after);
++        stopped += fresh.memory ? 1 : 0;
++      }
++    }
++    if (!go_on(s, at, turn)) break;
++  }
++  reuse::on = was;
++  std::printf("  %zu stops by memory\n", stopped);
++  CHECK(stopped > 20);
++}

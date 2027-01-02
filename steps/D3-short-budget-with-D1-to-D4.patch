@@ -1,0 +1,577 @@
+diff --git a/engine/include/t5d/turngen.hpp b/engine/include/t5d/turngen.hpp
+index 2bb9b7f..9c5c3d0 100644
+--- a/engine/include/t5d/turngen.hpp
++++ b/engine/include/t5d/turngen.hpp
+@@ -58,16 +58,20 @@
+ //
+ // A point creating k timelines has up to k! realisations (J9), every one a
+ // turn of the same score. They are recorded at most 32 per step (what a step
+-// holds), and a point the cap stopped is resumed where it stopped - a cursor
+-// in the realisation's depth-first walk - so each realisation is walked once:
+-// a point of n realisations costs O(n) of them, not the O(n^2) of judging it
+-// again from its first (as before 2026-10-23's review fixes).
++// holds; under the reuse switch orders4 a point's first steps record 4, 4, 8
++// and 16), and a point the cap stopped is resumed where it stopped - a cursor
++// in the realisation's depth-first walk - so each realisation is visited once,
++// and only the moves that lead to the last one are played again: a point of n
++// realisations costs O(n) of them, not the O(n^2) of judging it again from its
++// first (as before 2026-10-23's review fixes).
+ //
+ // BUDGET. The generator spends one SearchBudget over its whole life (its node
+ // count, memory ceiling and position count; a time limit is measured from its
+ // construction). A generator the budget stopped is stopped() and never
+ // exhausted(): turns may remain that it did not emit - never a proof that
+-// none does (H37).
++// none does (H37). The moves played again when a point is resumed count, but
++// not at the pauses orders4 adds: under it each turn comes at no more nodes
++// than without it.
+ //
+ // Written from the spec, the rulebook and the engine's own design note - no
+ // oracle's code (AGENTS.md; §11.0, "Third-party code": ftxi's fine tree and
+@@ -133,13 +137,22 @@ class FailureStore;  // failures kept between generators (t5d/failures.hpp, reus
+ struct GeneratorExtras {
+   /// generate_moves' own list for this state, in its order, valid until the constructor returns; null: it lists for itself.
+   const MoveList* moves = nullptr;
+-  /// Leave out the options no capture turn can hold: the generator then lists capture turns only, and its end says nothing
+-  /// about the turns it left out.
++  /// Leave out the options no capture turn can hold: the generator then gives every capture turn and, after them, those of
++  /// the other turns that the options left can make; its end says nothing about the turns it left out. For a scorer whose
++  /// every score below 0 costs a turn more than its other boards can add (the search's quiescence scorer): a move scored
++  /// below 0 on the board it leaves is no option. Such a generator is never exhausted(): at its end next() gives none and
++  /// stopped() is false. With fewer options it goes another way through its boxes, so a budget can end before a capture
++  /// turn that it would have reached without the floor, or after one that it would not. Not read unless every rule is the
++  /// default's.
+   bool capture_floor = false;
+-  /// Failures found by other generators of the same side to move, read before the first box and added to; null: none.
++  /// Failures found by other generators of the same side to move, read before the first box and added to; null: none. They
++  /// change no turn and no score, and under reuse::Switches::fixed_order() not the order of the turns either.
+   detail::FailureStore* failures = nullptr;
+-  /// The node budget is divided by this, at the last (after any cut), and is at least 1.
++  /// The node budget is divided by this, at the last (after any cut), and is at least 1; the first `whole` nodes of it are
++  /// left alone. The search puts the position's move count there: a budget must stay larger than that (spec 5.4), since
++  /// construction alone spends about a node a move.
+   std::uint64_t divide = 1;
++  std::uint64_t whole = 0;
+ };
+ 
+ class TurnGenerator {
+diff --git a/include/fractal/search.hpp b/include/fractal/search.hpp
+index 1a906b6..151ac5f 100644
+--- a/include/fractal/search.hpp
++++ b/include/fractal/search.hpp
+@@ -763,6 +763,7 @@
+ #include "fractal/relations.hpp"
+ #include "fractal/tt.hpp"
+ #include "t5d/check.hpp"
++#include "t5d/failures.hpp"
+ #include "t5d/move.hpp"
+ #include "t5d/search.hpp"
+ #include "t5d/state.hpp"
+@@ -1594,7 +1595,7 @@ struct NodeReport {
+   /// depth was less than the depth it searched them for ("The depth a claim is of").
+   std::uint64_t shallower_taken = 0;
+   /// Killers and history (header comment, "Killers and history"): the quiet turn the generator
+-  /// yielded that reached beta here, when it updated history or recorded a killer (empty otherwise);
++  /// yielded (or a kept reply) that reached beta here, when it updated history or recorded a killer (empty otherwise);
+   /// the quiet turns searched here before it, which history's update lowered (only with history
+   /// on); and the options this node's scorer scored as killer sub-moves.
+   std::vector<t5d::Move> quiet_cut;
+@@ -1631,6 +1632,17 @@ struct NodeReport {
+   /// The turns it took into its tally, in the order it took them (the replayed hint, the generator's,
+   /// the witness), filled only when a hook (SearchSeams::on_node) reads the reports.
+   std::vector<std::vector<t5d::Move>> turns;
++  /// Kept replies (Search::Replies; reuse switches `mainrep` and `checkrep`): those searched here, in order, each as it
++  /// was played and whether it had to be repaired to fit, filled only when a hook reads the reports; how many of them the
++  /// node's own generator yielded again, passed over there and no skip; and the turn that reached beta here when it was
++  /// kept for the node's siblings, filled for a hook alone.
++  struct Reply {
++    std::vector<t5d::Move> moves;
++    bool repaired = false;
++  };
++  std::vector<Reply> replies;
++  std::uint64_t replies_met = 0;
++  std::vector<t5d::Move> reply_kept;
+ };
+ 
+ /// The points at which a test may make a generator fail (SearchSeams::on_generator).
+@@ -1771,6 +1783,8 @@ class Search {
+   /// another), as they stand (for the tests). Read them while run() is not running, or from its
+   /// own hooks.
+   const HistoryTable& history() const noexcept { return history_; }
++  /// The failures kept for the generators of `side` (reuse switches carry and carry1), for the tests and tools.
++  t5d::detail::FailureStore& failures(t5d::Colour side) noexcept { return failures_[static_cast<std::size_t>(t5d::index_of(side))]; }
+   const KillerSlots& killers(int ply) const;
+ 
+   /// Replaces the node limit for later runs (the engine sets it for each `go`); none, no
+@@ -1849,7 +1863,13 @@ class Search {
+   // What the main scorer of a node at `ply` ranks quiet moves by; none with killers and history
+   // both off. `hits` counts the options it scores as killer sub-moves.
+   std::optional<QuietOrder> quiet_order(int ply, std::uint64_t* hits) const noexcept;
+-  // History and the killers after a quiet turn `cut` the generator yielded reached beta at a node at
++  // Kept replies (Replies, below). keep_reply: `moves`, searched at a node of `ply`, reached beta there. fit_reply: a kept
++  // reply on `s` as `turn` with its successor `out`, whole or repaired; false when it can't be made to fit. finish_turn:
++  // the rest of a repair, on the state `g` its sub-moves so far lead to, with `boards` boards and `submissions` left.
++  void keep_reply(int ply, const Turn& moves, NodeReport& rep);
++  bool fit_reply(const t5d::GameState& s, const Turn& reply, Turn& turn, std::optional<t5d::GameState>& out);
++  bool finish_turn(const t5d::GameState& g, std::size_t boards, int& submissions, Turn& turn, std::optional<t5d::GameState>& out);
++  // History and the killers after a quiet turn `cut` the generator yielded (or a kept reply) reached beta at a node at
+   // `ply` that searched at `depth`, the quiet turns searched there before it in `before`.
+   void quiet_cutoff(int ply, int depth, const Turn& cut, const std::vector<Turn>& before, const t5d::GameState& s, NodeReport& rep);
+ 
+@@ -1864,8 +1884,40 @@ class Search {
+   std::uint64_t generators_ = 0;  // generators numbered so far, for the seam
+   // Reuse switch `barren`: by side to move, the generators that ran out of budget without one turn since the last that
+   // gave a turn or came to its end. From kBarren on, that side's generators below the root get an eighth of the budget.
++  // With `steps` they get a quarter from the first on, and half of that share again after each of the next kBarrenSteps:
++  // a quarter, an eighth, a sixteenth, a thirty-second.
+   static constexpr int kBarren = 2;
++  static constexpr int kBarrenSteps = 3;
+   std::array<int, 2> barren_{};
++  // Reuse switches `carry` and `carry1`: by side to move, the failures its generators found, kept from one generator of a run
++  // to the next (t5d/failures.hpp). Each is read afresh at the position it is used at, under the rules it was found under. A
++  // run begins with none, as a new Search does: with no table and no history, a search is the same whatever was searched
++  // before it, counter for counter. (Lines of the run before it saved nothing that could be measured.)
++  std::array<t5d::detail::FailureStore, 2> failures_;
++  // How many boards a carried failure may restrict and still be used (FailureStore::set_most_boards).
++  static int carried_boards() noexcept;
++  // Reuse switches `mainrep` and `checkrep`: by ply, the whole turns that brought the latest nodes there to beta, latest
++  // first and all different. What refutes one turn of the parent often refutes the next, so a node plays them before it
++  // asks a generator for anything. A node reads what its siblings left and nothing older: all are dropped when a run
++  // begins, and those of ply + 1 when a node begins its own turns. Only moves are kept, never a value or a verdict. A reply
++  // is played whole on the position at hand and submitted, so it is a legal turn there or it is not tried, and no turn is
++  // left out because of one. The children of one node are all of the main search or all q-nodes (a null move's child
++  // apart, whose replies are dropped), so the two switches never read each other's.
++  // What a reply can change: which refutation a node finds first and, where a node leaves turns out, which turns it did
++  // search. That is so at the evasion cap, at the candidate limit (whether a cut is proven), and where a generator stops on
++  // its budget: a reply it would never have come to can give the node, and the root, another value. A cap is all it is -
++  // the value is that of a legal turn, and nothing is called proven for it that is not - but it can't be helped either:
++  // whether the generator would have come to the turn is known only by running it, which is what a reply saves.
++  static constexpr std::size_t kReplies = 8;          // kept a ply
++  static constexpr std::size_t kReplyTries = 2;       // searched at a node of the main search; a q-node in check: the latest
++  static constexpr std::size_t kRepairBoards = 3;     // a repair: the mandatory boards it may fill,
++  static constexpr std::size_t kRepairMoves = 4;      // the moves of a board it tries,
++  static constexpr int kRepairSubmissions = 6;        // and the turns it submits
++  struct Replies {
++    std::array<Turn, kReplies> turns;  // the first `held` are kept, the rest lend their memory
++    std::size_t held = 0;
++  };
++  std::vector<Replies> replies_ = std::vector<Replies>(static_cast<std::size_t>(kMaxPly) + 2);
+   bool aborted_ = false;
+   std::optional<Turn> root_first_;
+   std::optional<Turn> root_witness_;
+diff --git a/src/search.cpp b/src/search.cpp
+index fc24a66..27fbb5b 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -737,6 +737,11 @@ bool quiet_turn(const std::vector<Move>& moves) noexcept {
+   return std::none_of(moves.begin(), moves.end(), [](const Move& m) { return m.capture() || m.promotes(); });
+ }
+ 
++// Whether two successors of one state are the same: what the generator's unit counts once (t5d::TurnUnit::Successors).
++bool same_successor(const GameState& a, const GameState& b) noexcept {
++  return a.zobrist() == b.zobrist() && t5d::same_position(a, b);
++}
++
+ // A window's edge, clamped to the open line.
+ Value window_edge(std::int64_t v) noexcept {
+   return static_cast<Value>(std::clamp<std::int64_t>(v, -kInfinity, kInfinity));
+@@ -893,6 +898,12 @@ void Search::clear() {
+ void Search::clear_heuristics() noexcept {
+   history_.clear();
+   for (KillerSlots& k : killers_) k.clear();
++  for (t5d::detail::FailureStore& f : failures_) f.clear();
++}
++
++int Search::carried_boards() noexcept {
++  const t5d::reuse::Switches& on = t5d::reuse::on;
++  return on.carry ? t5d::detail::FailureStore::kAnyBoards : on.carry3 ? 3 : on.carry2 ? 2 : on.carry1 ? 1 : 0;
+ }
+ 
+ const KillerSlots& Search::killers(int ply) const {
+@@ -941,7 +952,8 @@ bool flag_covers_check(const GameState& s, RelationScope scope) noexcept {
+ 
+ StaticEvaluation Search::evaluate(const GameState& s) {
+   ++counters_.evaluations;
+-  const Evaluation e = evaluator_->evaluate(s);
++  // Under the switch `ask` (t5d/reuse.hpp) no facts are listed here: the one node that reads them asks for them.
++  const Evaluation e = evaluator_->evaluate(s, t5d::reuse::on.ask ? FactList::Later : FactList::Now);
+   return StaticEvaluation{e.score, e.royal_attacked, evaluator_->last_facts()};
+ }
+ 
+@@ -1107,6 +1119,71 @@ bool Search::replay_packed(const GameState& s, std::span<const PackedMove> moves
+   return true;
+ }
+ 
++// ---- kept replies (search.hpp, Search::Replies; reuse switches `mainrep` and `checkrep`) ---------
++
++void Search::keep_reply(int ply, const Turn& moves, NodeReport& rep) {
++  if (seams_.on_node) rep.reply_kept = moves;
++  Replies& kept = replies_[static_cast<std::size_t>(ply)];
++  std::size_t at = 0;
++  while (at < kept.held && kept.turns[at] != moves) ++at;
++  if (at == kept.held) {
++    // A new one: in a place not in use, or the oldest's.
++    if (kept.held < kReplies) {
++      ++kept.held;
++    } else {
++      --at;
++    }
++    kept.turns[at] = moves;
++  }
++  // To the front; the turns only change places, so `moves` may be one of them.
++  std::rotate(kept.turns.begin(), kept.turns.begin() + static_cast<std::ptrdiff_t>(at), kept.turns.begin() + static_cast<std::ptrdiff_t>(at) + 1);
++}
++
++bool Search::fit_reply(const GameState& s, const Turn& reply, Turn& turn, std::optional<GameState>& out) {
++  // Its sub-moves in order, those left out that are no moves of this position. Fewer than half left: another turn.
++  turn.clear();
++  GameState g = s;
++  try {
++    for (const Move& m : reply) {
++      if (!t5d::is_pseudo_legal(g, m, scratch_)) continue;
++      g.apply(m);
++      turn.push_back(m);
++    }
++    if (turn.empty() || 2 * turn.size() < reply.size()) return false;
++    int submissions = kRepairSubmissions;
++    return finish_turn(g, kRepairBoards, submissions, turn, out);
++  } catch (const std::exception&) {
++    return false;
++  }
++}
++
++bool Search::finish_turn(const GameState& g, std::size_t boards, int& submissions, Turn& turn, std::optional<GameState>& out) {
++  if (g.obligations_met()) {
++    // The submission test (T5, C4) decides, as for every turn.
++    if (submissions == 0) return false;
++    --submissions;
++    if (g.submission_status() != t5d::SubmitStatus::Safe) return false;
++    out.emplace(g).submit();
++    return true;
++  }
++  // The first mandatory board left is given one of its first moves: those that stay on it and take nothing before the rest.
++  const std::vector<int> open = g.mandatory_timelines();
++  if (open.size() > boards) return false;
++  t5d::MoveList moves;
++  t5d::append_board_moves(g, open.front(), moves);
++  std::stable_partition(moves.begin(), moves.end(), [](const Move& m) { return !m.capture() && !m.promotes() && !m.jump(); });
++  if (moves.size() > kRepairMoves) moves.resize(kRepairMoves);
++  for (const Move& m : moves) {
++    GameState next = g;
++    next.apply(m);
++    turn.push_back(m);
++    if (finish_turn(next, boards - 1, submissions, turn, out)) return true;
++    turn.pop_back();
++    if (submissions == 0) return false;
++  }
++  return false;
++}
++
+ void Search::store(const GameState& s, int ply, int depth, const SearchResult& r, const Turn* best, NodeReport& rep,
+                    std::optional<Value> static_eval) {
+   if (!table_) return;
+@@ -1140,10 +1217,22 @@ SearchOutcome Search::run(const GameState& root, int depth) {
+     throw std::invalid_argument("search: the depth must be 1 to " + std::to_string(deepest) + " turns");
+   }
+   if (root.obligations_met()) throw std::invalid_argument("search: the root is not a turn start");
++  // What the evaluator keeps from one evaluation to the next (evaluator.hpp) lasts as long as the run, however that ends.
++  struct Release {
++    Evaluator& evaluator;
++    ~Release() { evaluator.release(); }
++  } release{*evaluator_};
+   counters_ = SearchCounters{};
+   estimates_ = SearchEstimates{};
+   generators_ = 0;
+   barren_ = {};
++  if (t5d::reuse::on.carries()) {
++    for (t5d::detail::FailureStore& f : failures_) {
++      f.clear();
++      f.set_most_boards(carried_boards());
++    }
++  }
++  for (Replies& r : replies_) r.held = 0;
+   aborted_ = false;
+   root_first_.reset();
+   root_witness_.reset();
+@@ -1438,6 +1527,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+         ++counters_.null_tries;
+         rep.null_tried = true;
+         Line null_line;  // discarded: no line holds the null move
++        replies_[static_cast<std::size_t>(ply) + 1].held = 0;  // the null move's child has no siblings
+         const SearchResult nr = node(*passed, null_move_depth(options_, depth), -beta, -beta + 1, ply + 1, null_line, NodeAsk{-1, true});
+         if (aborted_) {
+           // Cut short in the null search: the node is cut short as by any child, nothing searched or stored.
+@@ -1530,6 +1620,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+   // The quiet turns searched here so far, which a later quiet cut-off lowers in history (header
+   // comment, "Killers and history"); kept only with history on.
+   std::vector<Turn> quiet_searched;
++  // The node's own turns begin: its children keep their replies afresh (Search::Replies).
++  replies_[static_cast<std::size_t>(ply) + 1].held = 0;
+   if (hint_child) {
+     ++counters_.hints_replayed;
+     rep.hint = HintUse::Replayed;
+@@ -1556,6 +1648,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+         end = NodeEnd::HintCut;
+         ++counters_.hint_cuts;
+         ++counters_.first_turn_cutoffs;
++        if (t5d::reuse::on.mainrep) keep_reply(ply, hint_turn, rep);
+       } else if (options_.history && quiet) {
+         quiet_searched.push_back(hint_turn);  // a quiet turn searched before any cut-off: history's malus
+       }
+@@ -1564,6 +1657,56 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+   // The late-move cap (6.1 step 8; header comment, "Late-move caps"), of the depth the node searches at.
+   rep.cap = late_move_cap_of(options_, ply, rep.pv, depth);
+ 
++  // ---- the kept replies (reuse switch `mainrep`; Search::Replies) -----------------------------
++  // The turns that refuted the parent's other turns, played here before anything is asked of a generator: below the root
++  // at a node that is no PV node, the latest first, until kReplyTries have been searched. One that does not replay whole
++  // is passed over, and so is one outside the candidate set, a quiet one at the late-move cap, and one that is the hint
++  // or a reply already searched. A reply searched is a turn like any other, to full depth. This stage comes before
++  // count_moves: replay() and the children's searches write scratch_.
++  std::array<std::optional<GameState>, kReplyTries> tried;
++  std::size_t tries = 0;
++  const auto tried_already = [&](const GameState& child) {
++    return std::any_of(tried.begin(), tried.begin() + static_cast<std::ptrdiff_t>(tries), [&](const auto& t) { return same_successor(*t, child); });
++  };
++  if (t5d::reuse::on.mainrep && ply > 0 && !rep.pv && end == NodeEnd::Exhausted && replies_[static_cast<std::size_t>(ply)].held > 0) {
++    const Replies& kept = replies_[static_cast<std::size_t>(ply)];  // only a node of this ply writes it: none runs below
++    GameState child = s;
++    for (std::size_t i = 0; i < kept.held && tries < kReplyTries; ++i) {
++      const Turn& reply = kept.turns[i];
++      const bool quiet = quiet_turn(reply);
++      const bool at_cap = quiet && rep.cap > 0 && rep.quiet_searched >= rep.cap;
++      if (limited && !candidate_turn(s, reply)) continue;
++      if (at_cap && searched > 0 && !is_mated_score(best)) continue;
++      if (!replay(s, reply, child)) continue;
++      if ((hint_child && same_successor(*hint_child, child)) || tried_already(child)) continue;
++      if (at_cap) {  // the mate guard keeps the cap from it, and counts it, as it does a turn of the generator
++        ++counters_.caps_withheld_by_guard;
++        ++rep.caps_withheld;
++      }
++      const GameState& next = tried[tries++].emplace(std::move(child));
++      Line child_line;
++      const SearchResult r = node(next, depth - 1, -beta, -std::max(alpha, best), ply + 1, child_line);
++      const int r_depth = result_depth_;
++      if (aborted_) {
++        skipped = true;
++        end = NodeEnd::Aborted;
++        break;
++      }
++      if (quiet) ++rep.quiet_searched;
++      took(reply);
++      if (seams_.on_node) rep.replies.push_back({reply, false});
++      if (take(tally, r, r_depth, depth - 1, reply, child_line, line, beta)) {
++        end = NodeEnd::Cutoff;
++        ++counters_.cutoffs;
++        if (searched == 1) ++counters_.first_turn_cutoffs;
++        if (quiet) quiet_cutoff(ply, depth, reply, quiet_searched, s, rep);
++        keep_reply(ply, reply, rep);  // last: it moves the turn `reply` names
++        break;
++      }
++      if (options_.history && quiet) quiet_searched.push_back(reply);
++    }
++  }
++
+   // ---- the generator, under the budget rule (5.4) -------------------------------------
+   OptionScorer scorer(s, ordering_, ply == 0 ? ScoreRole::Root : ScoreRole::Below, band, quiet_order(ply, &rep.killer_hits));
+   // Board-rank pruning (6.1 step 8; header comment, "Board-rank pruning"): at a node that is no PV node and not the
+@@ -1576,11 +1719,12 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+     gen.reset();  // destroyed at once, never asked again
+     ++counters_.generators_failed;
+     end = NodeEnd::Failed;
++    barren_[static_cast<std::size_t>(t5d::index_of(s.to_move()))] = 0;  // not a budget that ran out
+     if (seams_.on_generator) seams_.on_generator(GeneratorPoint::Threw, id, s);
+   };
+   t5d::SearchBudget gen_budget;
+-  if (end == NodeEnd::Aborted || end == NodeEnd::HintCut) {
+-    // No generator: the hint decided the node, or the node limit stopped it.
++  if (end != NodeEnd::Exhausted) {
++    // No generator: the hint or a kept reply decided the node, or the node limit stopped it.
+   } else if (!scorer.fits()) {
+     ++counters_.layouts_unfit;
+     end = NodeEnd::Unfit;
+@@ -1673,6 +1817,11 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+       ++counters_.hints_matched;
+       continue;
+     }
++    // A searched reply's own copy, in the same way.
++    if (tries > 0 && tried_already(t->result)) {
++      ++rep.replies_met;
++      continue;
++    }
+     if (limited) {
+       const std::optional<std::int64_t> sum = exact_integer(t->score);
+       if (!sum) throw std::logic_error("search: a turn's score is not an exact integer");
+@@ -1807,6 +1956,7 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+       if (searched == 1) ++counters_.first_turn_cutoffs;
+       // A quiet turn the generator yielded reached beta: history and the killers (5.3).
+       if (quiet) quiet_cutoff(ply, depth, t->moves, quiet_searched, s, rep);
++      if (t5d::reuse::on.mainrep) keep_reply(ply, t->moves, rep);
+       break;
+     }
+     if (options_.history && quiet) quiet_searched.push_back(t->moves);
+@@ -1906,7 +2056,8 @@ SearchResult Search::node(const GameState& s, int depth, Value alpha, Value beta
+         const int r_depth = result_depth_;
+         if (!aborted_) {
+           took(mr.witness);
+-          (void)take(tally, r, r_depth, depth - 1, mr.witness, child_line, line, beta);
++          const bool cut = take(tally, r, r_depth, depth - 1, mr.witness, child_line, line, beta);
++          if (cut && t5d::reuse::on.mainrep) keep_reply(ply, mr.witness, rep);
+         }
+       } else {
+         ++counters_.witnesses_rejected;
+@@ -1974,8 +2125,22 @@ bool Search::take(Tally& t, const SearchResult& child, int result_depth, int nee
+ 
+ t5d::GeneratorExtras Search::generator_extras(const GameState& s, int ply, bool captures_only) {
+   t5d::GeneratorExtras x;
+-  static_cast<void>(captures_only);
+-  if (t5d::reuse::on.barren && ply > 0 && barren_[static_cast<std::size_t>(t5d::index_of(s.to_move()))] >= kBarren) x.divide = 8;
++  // The node's own list: every caller has just counted the moves of `s` into scratch_, and nothing is replayed before the
++  // generator is built (replay() lists into scratch_ too).
++  if (t5d::reuse::on.list) x.moves = &scratch_;
++  // A q-node not in check takes capture turns alone. No other node may leave an option out: the main search's rules read
++  // whole lists of scores, and a node in check needs every evasion.
++  x.capture_floor = captures_only && t5d::reuse::on.floor;
++  if (t5d::reuse::on.barren && ply > 0) {
++    x.whole = scratch_.size();  // the moves are never divided: the budget stays above their number (spec 5.4)
++    const int empty = barren_[static_cast<std::size_t>(t5d::index_of(s.to_move()))];
++    if (!t5d::reuse::on.steps) {
++      if (empty >= kBarren) x.divide = 8;
++    } else if (empty > 0) {
++      x.divide = std::uint64_t{4} << std::min(empty - 1, kBarrenSteps);
++    }
++  }
++  if (t5d::reuse::on.carries()) x.failures = &failures(s.to_move());
+   return x;
+ }
+ 
+@@ -2138,6 +2303,7 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+     gen.reset();  // destroyed at once, never asked again
+     ++counters_.generators_failed;
+     end = NodeEnd::Failed;
++    barren_[static_cast<std::size_t>(t5d::index_of(s.to_move()))] = 0;  // not a budget that ran out
+     if (seams_.on_generator) seams_.on_generator(GeneratorPoint::Threw, id, s);
+   };
+   // The generator under `scorer` with the budget of any generator; the move count is in
+@@ -2159,7 +2325,8 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+     }
+   };
+   // The next turn, or nullopt: the generator exhausted (end Exhausted), stopped by its budget
+-  // (end Stopped, a skip) or failed (end Failed, a skip).
++  // (end Stopped, a skip), at its end with options left out (end CaptureBandEnd: every capture turn
++  // has been given, the reuse switch `floor`) or failed (end Failed, a skip).
+   const auto pull = [&]() -> std::optional<t5d::GeneratedTurn> {
+     std::optional<t5d::GeneratedTurn> t;
+     try {
+@@ -2174,6 +2341,8 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       if (gen->exhausted()) {
+         end = NodeEnd::Exhausted;
+         ++counters_.generators_exhausted;
++      } else if (!gen->stopped()) {
++        end = NodeEnd::CaptureBandEnd;
+       } else {
+         end = NodeEnd::Stopped;
+         ++counters_.generators_stopped;
+@@ -2204,8 +2373,10 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       return false;
+     }
+     cut = take(tally, r, r_depth, 0, moves, child_line, line, beta);
++    if (cut && t5d::reuse::on.checkrep) keep_reply(ply, moves, rep);
+     return true;
+   };
++  replies_[static_cast<std::size_t>(ply) + 1].held = 0;  // the node's own turns begin (Search::Replies)
+ 
+   if (!checked) {
+     // 6. Not in check: stand pat, the node's first value, worth e exactly.
+@@ -2223,12 +2394,13 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       std::uint64_t moves = 0;
+       bool counted = false;
+       bool capture = false;
++      const std::span<const RelationFact> facts = t5d::reuse::on.ask ? evaluator_->facts_of(s) : ev.facts;
+       if (scope == RelationScope::None) {
+         moves = t5d::count_moves(s, scratch_);
+         counted = true;
+         capture = std::any_of(scratch_.begin(), scratch_.end(), [](const Move& m) { return m.capture(); });
+       } else {
+-        capture = std::any_of(ev.facts.begin(), ev.facts.end(), [&](const RelationFact& f) {
++        capture = std::any_of(facts.begin(), facts.end(), [&](const RelationFact& f) {
+           return f.attacker.colour() == mover && !f.defence() && !f.passed;
+         });
+       }
+@@ -2238,7 +2410,7 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       } else {
+         // The defended squares from this node's facts, before any child is evaluated; then the
+         // move count, whose list the quiescence scorer copies what it needs from.
+-        DefendedSquares defended = defended_squares(ev.facts, opponent, scope);
++        DefendedSquares defended = defended_squares(facts, opponent, scope);
+         if (!counted) moves = t5d::count_moves(s, scratch_);
+         const OptionScorer scorer(s, ordering_, std::span<const Move>(scratch_), std::move(defended), options_.exchange_test);
+         for (const Move& m : scratch_) {
+@@ -2290,14 +2462,40 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+   } else {
+     // 7. In check: no stand pat; the evasions, over the full set, under the main scorer.
+     ++counters_.q_in_check;
+-    // The main scorer, so its evasions follow killers and history (header comment, "Killers and
+-    // history"); nothing at a q-node updates them.
+-    const OptionScorer scorer(s, ordering_, ScoreRole::Below, {}, quiet_order(ply, &rep.killer_hits));
+-    if (!scorer.fits()) {
+-      ++counters_.layouts_unfit;
+-      end = NodeEnd::Unfit;
+-    } else {
+-      build(scorer, t5d::count_moves(s, scratch_));
++    // First the latest turn that brought a sibling to beta (reuse switch `checkrep`; Search::Replies), whole or repaired:
++    // when it answers this check too and reaches beta, no generator is built. It is an evasion like any other, and it
++    // comes before count_moves, as fit_reply() and the child's search write scratch_.
++    std::optional<GameState> reply_child;
++    const auto reply_copy = [&](const t5d::GeneratedTurn& t) {
++      if (!reply_child || !same_successor(*reply_child, t.result)) return false;
++      ++rep.replies_met;
++      return true;
++    };
++    if (const Replies& kept = replies_[static_cast<std::size_t>(ply)]; t5d::reuse::on.checkrep && kept.held > 0) {
++      Turn turn;
++      if (fit_reply(s, kept.turns.front(), turn, reply_child)) {
++        const bool repaired = seams_.on_node && turn != kept.turns.front();
++        bool cut = false;
++        if (search_child(*reply_child, turn, cut)) {
++          ++counters_.q_evasions;
++          if (seams_.on_node) rep.replies.push_back({turn, repaired});
++        }
++        if (cut) {
++          end = NodeEnd::Cutoff;
++          ++counters_.cutoffs;
++        }
++      }
++    }
++    if (end == NodeEnd::Exhausted) {
++      // The main scorer, so its evasions follow killers and history (header comment, "Killers and
++      // history"); nothing at a q-node updates them.
++      const OptionScorer scorer(s, ordering_, ScoreRole::Below, {}, quiet_order(ply, &rep.killer_hits));
++      if (!scorer.fits()) {
++        ++counters_.layouts_unfit;
++        end = NodeEnd::Unfit;
++      } else {
++        build(scorer, t5d::count_moves(s, scratch_));
++      }
+     }
+     const auto cap = static_cast<std::uint64_t>(options_.quiescence_evasions);
+     while (gen) {
+@@ -2306,7 +2504,9 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       // was searched.
+       if (cap > 0 && tally.searched >= cap && !is_mated_score(tally.best)) {
+         ++counters_.q_evasion_extra_pulls;
+-        if (pull()) {
++        std::optional<t5d::GeneratedTurn> left = pull();
++        if (left && reply_copy(*left)) left = pull();  // the searched reply's own copy is no turn left unsearched
++        if (left) {
+           ++counters_.q_evasion_caps;
+           rep.capped = true;
+           skipped = true;
+@@ -2316,6 +2516,7 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       }
+       std::optional<t5d::GeneratedTurn> t = pull();
+       if (!t) break;
++      if (reply_copy(*t)) continue;
+       bool cut = false;
+       if (!search_child(t->result, t->moves, cut)) break;
+       ++counters_.q_evasions;

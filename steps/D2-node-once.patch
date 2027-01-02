@@ -1,0 +1,843 @@
+diff --git a/engine/include/t5d/reuse.hpp b/engine/include/t5d/reuse.hpp
+index 2033683..78ec97b 100644
+--- a/engine/include/t5d/reuse.hpp
++++ b/engine/include/t5d/reuse.hpp
+@@ -19,7 +19,7 @@ struct Switches {
+   bool list = false;     // the search's own move list handed to its generator
+   bool floor = false;    // a quiescence generator leaves out options that can't be in a capture turn
+   bool notest = false;   // a play is not tested for pseudo-legality a second time
+-  bool orders4 = false;  // four creation orders a step, and failed placements kept over a pause
++  bool orders4 = false;  // a point's creation orders 4, 4, 8 and 16 at a time before the usual 32, and failed placements kept over a pause
+   bool lent = false;     // the store's tables lent from the generator's per-thread pool
+   // From one evaluation to the next (group "facts").
+   bool royal = false;    // royal captures listed a source board at a time (carries nothing)
+diff --git a/engine/include/t5d/reuse_check.hpp b/engine/include/t5d/reuse_check.hpp
+new file mode 100644
+index 0000000..33e2bc2
+--- /dev/null
++++ b/engine/include/t5d/reuse_check.hpp
+@@ -0,0 +1,94 @@
++// The checked build of the reuse switches of group "node" (a prototype, 31 December 2026): -DT5D_REUSE_CHECK, which
++// tools/reuse/node_check.sh builds apart, in build/check. No other build holds any of this.
++//
++// `list` and `notest` save a question by trusting an answer the program has already, and `lent` trusts that no two living
++// generators hold the same tables. A checked build asks the question all the same, at every generator and every play, and
++// stops the program at the first difference (abort: the search takes an exception for a generator's failure and goes on).
++// It counts what it asked, by kind, so that a check that never met a castling can be told from one that did, and prints
++// the counts to stderr when the program ends.
++#ifndef T5D_REUSE_CHECK_HPP
++#define T5D_REUSE_CHECK_HPP
++
++// A statement of the checked build alone.
++#ifdef T5D_REUSE_CHECK
++#define T5D_CHECKED(...) __VA_ARGS__
++#else
++#define T5D_CHECKED(...)
++#endif
++
++#ifdef T5D_REUSE_CHECK
++
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <mutex>
++#include <set>
++
++namespace t5d::reuse {
++
++[[noreturn]] inline void check_failed(const char* what) {
++  std::fprintf(stderr, "reuse check FAILED: %s\n", what);
++  std::fflush(stderr);
++  std::abort();
++}
++
++struct Checks {
++  using Count = std::atomic<std::uint64_t>;
++  // The space of a search as it is built.
++  Count built{0};       // searches whose space was built, the detector's included
++  Count lists{0};       // ... from a list handed over, held against append_moves_of's own, move by move
++  Count list_boards{0};
++  Count list_moves{0};
++  Count floors{0};      // ... with options left out
++  Count left_out{0};    // the moves below the floor
++  // Plays asked only J6's question, is_pseudo_legal asked beside it; by the move's kind, and how many both refused.
++  Count plays{0};
++  Count refused{0};
++  Count castlings{0}, en_passants{0}, promotions{0}, double_steps{0}, captures{0};
++  Count jumps{0};       // onto another playable board
++  Count branches{0};    // onto a history board of the turn's start
++  Count twins{0}, twins_refused{0};  // onto a board played earlier in the turn (J6); not played yet: refused
++  Count tested{0};      // plays is_pseudo_legal alone was asked about, as without the switch
++  // Points taken up again after their cap with the placements that had failed, and how many those were; the plays on the way
++  // back to a pause orders4 added, which the budget is not charged for.
++  Count kept_points{0}, kept_placements{0}, plays_uncharged{0};
++  // The tables of the per-thread pool.
++  Count lent{0}, given_back{0};
++
++  /// The sets of tables living searches hold.
++  void hold(const void* tables) {
++    const std::lock_guard<std::mutex> lock(mutex);
++    ++lent;
++    if (!held.insert(tables).second) check_failed("two living searches hold the same tables");
++  }
++  void release(const void* tables) {
++    const std::lock_guard<std::mutex> lock(mutex);
++    ++given_back;
++    if (held.erase(tables) != 1) check_failed("tables given back that no search held");
++  }
++
++  void print() const {
++    const auto n = [](const Count& c) { return static_cast<unsigned long long>(c.load()); };
++    std::fprintf(stderr,
++                 "reuse check: built %llu lists %llu list_boards %llu list_moves %llu floors %llu left_out %llu | plays %llu refused %llu castlings %llu "
++                 "en_passants %llu promotions %llu double_steps %llu captures %llu jumps %llu branches %llu twins %llu twins_refused %llu tested %llu | "
++                 "kept_points %llu kept_placements %llu plays_uncharged %llu | lent %llu given_back %llu\n",
++                 n(built), n(lists), n(list_boards), n(list_moves), n(floors), n(left_out), n(plays), n(refused), n(castlings), n(en_passants), n(promotions),
++                 n(double_steps), n(captures), n(jumps), n(branches), n(twins), n(twins_refused), n(tested), n(kept_points), n(kept_placements), n(plays_uncharged),
++                 n(lent), n(given_back));
++  }
++  ~Checks() { print(); }
++
++ private:
++  std::mutex mutex;
++  std::set<const void*> held;
++};
++
++inline Checks checks;
++
++}  // namespace t5d::reuse
++
++#endif
++
++#endif
+diff --git a/engine/include/t5d/turngen.hpp b/engine/include/t5d/turngen.hpp
+index 2bb9b7f..ff13e96 100644
+--- a/engine/include/t5d/turngen.hpp
++++ b/engine/include/t5d/turngen.hpp
+@@ -58,16 +58,20 @@
+ //
+ // A point creating k timelines has up to k! realisations (J9), every one a
+ // turn of the same score. They are recorded at most 32 per step (what a step
+-// holds), and a point the cap stopped is resumed where it stopped - a cursor
+-// in the realisation's depth-first walk - so each realisation is walked once:
+-// a point of n realisations costs O(n) of them, not the O(n^2) of judging it
+-// again from its first (as before 2026-10-23's review fixes).
++// holds; under the reuse switch orders4 a point's first steps record 4, 4, 8
++// and 16), and a point the cap stopped is resumed where it stopped - a cursor
++// in the realisation's depth-first walk - so each realisation is visited once,
++// and only the moves that lead to the last one are played again: a point of n
++// realisations costs O(n) of them, not the O(n^2) of judging it again from its
++// first (as before 2026-10-23's review fixes).
+ //
+ // BUDGET. The generator spends one SearchBudget over its whole life (its node
+ // count, memory ceiling and position count; a time limit is measured from its
+ // construction). A generator the budget stopped is stopped() and never
+ // exhausted(): turns may remain that it did not emit - never a proof that
+-// none does (H37).
++// none does (H37). The moves played again when a point is resumed count, but
++// not at the pauses orders4 adds: under it each turn comes at no more nodes
++// than without it.
+ //
+ // Written from the spec, the rulebook and the engine's own design note - no
+ // oracle's code (AGENTS.md; §11.0, "Third-party code": ftxi's fine tree and
+@@ -133,8 +137,13 @@ class FailureStore;  // failures kept between generators (t5d/failures.hpp, reus
+ struct GeneratorExtras {
+   /// generate_moves' own list for this state, in its order, valid until the constructor returns; null: it lists for itself.
+   const MoveList* moves = nullptr;
+-  /// Leave out the options no capture turn can hold: the generator then lists capture turns only, and its end says nothing
+-  /// about the turns it left out.
++  /// Leave out the options no capture turn can hold: the generator then gives every capture turn and, after them, those of
++  /// the other turns that the options left can make; its end says nothing about the turns it left out. For a scorer whose
++  /// every score below 0 costs a turn more than its other boards can add (the search's quiescence scorer): a move scored
++  /// below 0 on the board it leaves is no option. Such a generator is never exhausted(): at its end next() gives none and
++  /// stopped() is false. With fewer options it goes another way through its boxes, so a budget can end before a capture
++  /// turn that it would have reached without the floor, or after one that it would not. Not read unless every rule is the
++  /// default's.
+   bool capture_floor = false;
+   /// Failures found by other generators of the same side to move, read before the first box and added to; null: none.
+   detail::FailureStore* failures = nullptr;
+diff --git a/engine/src/hypercuboid.cpp b/engine/src/hypercuboid.cpp
+index 76c810b..21df051 100644
+--- a/engine/src/hypercuboid.cpp
++++ b/engine/src/hypercuboid.cpp
+@@ -34,6 +34,7 @@
+ #include <limits>
+ #include <numeric>
+ #include <optional>
++#include <span>
+ #include <stdexcept>
+ #include <string>
+ #include <unordered_set>
+@@ -43,6 +44,7 @@
+ #include "move_edits.hpp"
+ #include "t5d/proto.hpp"
+ #include "t5d/reuse.hpp"
++#include "t5d/reuse_check.hpp"
+ #include "t5d/board.hpp"
+ #include <cstdlib>
+ #include <chrono>
+@@ -269,6 +271,11 @@ enum class Regime : std::uint8_t {
+ // 32; set_realisations_per_step (t5d/turngen.hpp) lowers it in the tests.
+ std::atomic<std::size_t> realisations_per_step{32};
+ 
++// How many a point's first step records under the reuse switch `orders4`, where the setting above
++// is no lower: most generators are asked for a turn or a few and then dropped, and a point of k
++// creations has up to k! turns, each played and tested before the step ends. (Hyper::cap_step)
++constexpr std::size_t kFirstRealisations = 4;
++
+ // ---- the search -------------------------------------------------------------------------------
+ 
+ class Hyper {
+@@ -278,7 +285,10 @@ class Hyper {
+         s0_(run.start),
+         rules_(run.start.rules()),
+         budget_(run.budget, run.stats, position_bytes(run.start)),
+-        mover_(run.start.to_move()) {
++        mover_(run.start.to_move()),
++        notest_(reuse::on.notest),
++        orders4_(reuse::on.orders4),
++        lent_(reuse::on.lent) {
+     borrow_tables();
+   }
+   ~Hyper() {
+@@ -381,9 +391,9 @@ class Hyper {
+ 
+   // Builds the axes and every value's score (TurnScorer's), and queues the
+   // whole space. False if the budget stopped it. Throws std::invalid_argument
+-  // for a non-finite score.
+-  bool start_best_first(const TurnScorer& scorer) {
+-    if (!build()) return false;
++  // for a non-finite score. `extras`: what the caller hands it (t5d/turngen.hpp).
++  bool start_best_first(const TurnScorer& scorer, const GeneratorExtras& extras) {
++    if (!build(extras.moves, extras.capture_floor ? &scorer : nullptr)) return false;
+     scores_.assign(axes_.size(), {});
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+       const Axis& a = axes_[i];
+@@ -402,7 +412,7 @@ class Hyper {
+     whole_scores_ = std::all_of(scores_.begin(), scores_.end(), [](const std::vector<double>& s) {
+       return std::all_of(s.begin(), s.end(), [](double v) { return v == std::floor(v) && std::abs(v) < 1e12; });
+     });
+-    true_scores_.clear();
++    leveled_ = false;
+     if (proto_mode() && proto::options.level && whole_scores_) level_jumps();
+     if (proto_mode()) start_causes();
+     queue(ranged_box());
+@@ -473,11 +483,11 @@ class Hyper {
+     // alike, and recording them all at once held them all. Stopped at the cap,
+     // the point is kept with its box and bound, and the next step resumes its
+     // realisations after the last one visited (realise_*'s cursor): each
+-    // realisation is walked once, whatever the cap. (Before 2026-10-23's review
++    // realisation is visited once, whatever the cap, and at each resume the
++    // moves that lead to the last one are played again. (Before 2026-10-23's review
+     // fixes the point was judged again from its first realisation, so a point
+     // of n realisations cost about n^2 / 64 of them.)
+-    run_.cap = run_.found() + realisations_per_step.load(std::memory_order_relaxed);
+-    run_.reached_cap = false;
++    cap_step(resume);
+     if (!judge(x, box, region, resume)) {
+       if (budget_.stopped()) {
+         queue(std::move(box), bound);
+@@ -504,8 +514,35 @@ class Hyper {
+     return Step::Progress;
+   }
+ 
++  // Sets how many realisations the step under way may record: as many as the setting says
++  // (realisations_per_step, 32). Under the reuse switch `orders4` a point is paused sooner as
++  // well, after 4, 8 and 16 of them - each step records as many as all the point's steps before
++  // it - and from the 32nd on where it is paused without the switch.
++  //
++  // To go on with a paused point is to play the moves that lead to its last realisation again.
++  // The budget is charged for that where the point is paused without the switch too, and not at
++  // the pauses the switch adds (walk_free_). So every turn comes at no more of the budget than it
++  // costs without the switch, and a generator that is read for long gives no fewer of them. What
++  // is not charged is bounded: at most three times a point, the moves of one of its turns.
++  void cap_step(bool resume) {
++    const std::size_t most = realisations_per_step.load(std::memory_order_relaxed);
++    std::size_t step = most;
++    walk_free_ = false;
++    if (orders4_) {
++      if (!resume) point_from_ = run_.found();
++      const std::size_t given = run_.found() - point_from_;
++      step = std::min(std::max(given, kFirstRealisations), most - given % most);
++      walk_free_ = given % most != 0;
++    }
++    run_.cap = run_.found() + step;
++    run_.reached_cap = false;
++  }
++
+   // The score of the point judged last.
+   double scored() const noexcept { return scored_; }
++  // Options were left out of the space (GeneratorExtras::capture_floor): its end
++  // is not the end of the legal turns.
++  bool floored() const noexcept { return floored_; }
+   // The best bound queued or pending (-infinity: none; +infinity: the budget
+   // stopped the search before its boxes were queued - nothing is known).
+   double best_bound() const noexcept {
+@@ -600,8 +637,10 @@ class Hyper {
+   // -- set-up --------------------------------------------------------------------------------
+ 
+   // The axes, their values and the successors' changes. False if the budget
+-  // stopped it.
+-  bool build() {
++  // stopped it. `given` (GeneratorExtras::moves; null: none): the moves of the
++  // turn's start as generate_moves lists them; `floor` (capture_floor; null: every
++  // option stays): the scorer whose floor leaves options out. Read here, not kept.
++  bool build(const MoveList* given = nullptr, const TurnScorer* floor = nullptr) {
+     const Multiverse& mv = s0_.multiverse();
+     min_timeline_ = mv.min_timeline();
+     max_timeline_ = mv.max_timeline();
+@@ -624,6 +663,7 @@ class Hyper {
+       axes_.push_back(std::move(a));
+     }
+     regime_ = regime();
++    untested_ = notest_ && regime_ == Regime::FreeOrder && rules_ == RuleOptions{};
+     in_present_ = rules_.mandatory == MandatoryBoards::InPresent;
+     for (const Axis& a : axes_) heads_.push_back(a.head);
+     std::sort(heads_.begin(), heads_.end());
+@@ -691,17 +731,43 @@ class Hyper {
+     // buffer, reserved once - realisation's pseudo-legality test reuses it - and the
+     // move table and the axis's values are reserved from the list before they are
+     // filled: a move adds at most two of each (a jump, and its J6 twin).
++    //
++    // A list handed over (the reuse switch `list`) is read instead of listing again. Under
++    // the default rules nothing is relaxed above and every pseudo-legal move is listed the
++    // same way by both, board by board in ascending timelines, which is the axes' order: each
++    // axis takes its run of the list. Under any other rules neither the list nor the floor is
++    // read. A move no axis has taken at the end is of another state, whose turns would not be
++    // this one's.
++    if ((given != nullptr || floor != nullptr) && !(rules_ == RuleOptions{})) {
++      given = nullptr;
++      floor = nullptr;
++    }
++    floored_ = floor != nullptr;
++    T5D_CHECKED(++reuse::checks.built);
++    T5D_CHECKED(if (given != nullptr) ++reuse::checks.lists);
++    T5D_CHECKED(if (floored_) ++reuse::checks.floors);
++    std::size_t taken = 0;
+     MoveList& list = scratch_;
+     list.reserve(kReservedMoves);
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+-      list.clear();
+-      append_moves_of(mv, relaxed, mover_, axes_[i].timeline, list, s0_.inactive_timelines());
+-      moves_.reserve(moves_.size() + 2 * list.size());
+-      axes_[i].values.reserve(axes_[i].values.size() + 2 * list.size());
+-      for (const Move& m : list) {
+-        if (!add_move(static_cast<int>(i), m)) return false;
++      std::span<const Move> mine;
++      if (given != nullptr) {
++        const std::size_t from = taken;
++        while (taken < given->size() && (*given)[taken].from_timeline == axes_[i].timeline) ++taken;
++        mine = std::span<const Move>(*given).subspan(from, taken - from);
++        T5D_CHECKED(check_list(axes_[i], mine));
++      } else {
++        list.clear();
++        append_moves_of(mv, relaxed, mover_, axes_[i].timeline, list, s0_.inactive_timelines());
++        mine = list;
++      }
++      moves_.reserve(moves_.size() + 2 * mine.size());
++      axes_[i].values.reserve(axes_[i].values.size() + 2 * mine.size());
++      for (const Move& m : mine) {
++        if (!add_move(static_cast<int>(i), m, floor)) return false;
+       }
+     }
++    if (given != nullptr && taken != given->size()) throw std::logic_error("hypercuboid: a move handed over is of no axis");
+     std::size_t words = 0;
+     for (Axis& a : axes_) {
+       a.offset = words;
+@@ -712,6 +778,41 @@ class Hyper {
+     return true;
+   }
+ 
++#ifdef T5D_REUSE_CHECK
++  // The checked build (t5d/reuse_check.hpp): a board's run of the list handed over, against the board listed again.
++  void check_list(const Axis& a, std::span<const Move> mine) const {
++    MoveList again;
++    append_moves_of(s0_.multiverse(), rules_, mover_, a.timeline, again, s0_.inactive_timelines());
++    if (!std::equal(mine.begin(), mine.end(), again.begin(), again.end())) reuse::check_failed("a list handed over is not the board's own");
++    ++reuse::checks.list_boards;
++    reuse::checks.list_moves += again.size();
++  }
++  // A play answered by J6's question alone, against the whole test; counted by the move's kind.
++  void check_play(const GameState& s, const Move& m) {
++    reuse::Checks& c = reuse::checks;
++    if (!untested_) {
++      ++c.tested;
++      return;
++    }
++    const bool listed = listed_still(s, m);
++    if (listed != is_pseudo_legal(s, m, scratch_)) reuse::check_failed("a play the list allows and the move generator does not, or the reverse");
++    ++c.plays;
++    if (!listed) ++c.refused;
++    if (m.castle()) ++c.castlings;
++    if (m.en_passant()) ++c.en_passants;
++    if (m.promotes()) ++c.promotions;
++    if (m.double_step()) ++c.double_steps;
++    if (m.capture()) ++c.captures;
++    if (m.branching()) {
++      const int j = axis_of(m.to_timeline);
++      const bool twin = j >= 0 && axes_[static_cast<std::size_t>(j)].head == m.to_half_turn;
++      ++(!twin ? c.branches : listed ? c.twins : c.twins_refused);
++    } else if (m.jump()) {
++      ++c.jumps;
++    }
++  }
++#endif
++
+   Regime regime() const {
+     if (rules_.play_activates || rules_.reactivation != Reactivation::Rewinds ||
+         !rules_.castling_on_optional_boards) {
+@@ -768,8 +869,30 @@ class Hyper {
+     v.rewind_capable = reactivation_threat_ || (max_last_active_ >= 1 && c < present_);
+   }
+ 
+-  bool add_move(int i, const Move& m) {
++  // `floor` (the reuse switch `floor`; null: none): under the quiescence scorer a score below
++  // 0 is one of its optional band, -O and a rank, and O is more than a turn's other boards can
++  // add: a turn that takes such an option sums below 0, and a capture turn to at least C. So
++  // the option is left out, and no capture turn with it. A plain jump is two options of its
++  // source, itself and its J6 twin, each left out for its own score; the jump stays while its
++  // twin does. A move left out is charged to the budget as one kept is: the budget was given a
++  // node for each of the position's moves.
++  bool add_move(int i, const Move& m, const TurnScorer* floor) {
+     Axis& a = axes_[static_cast<std::size_t>(i)];
++    bool with_twin = true;
++    if (floor != nullptr) {
++      const bool below = floor->move(m, a.timeline) < 0;
++      T5D_CHECKED(if (below) ++reuse::checks.left_out);
++      if (m.branching()) {
++        if (below) return true;
++      } else if (m.physical()) {
++        if (below) return budget_.spend();
++      } else {
++        Move twin = m;
++        twin.flags = static_cast<std::uint8_t>(twin.flags | Move::kBranching);
++        with_twin = !(floor->move(twin, a.timeline) < 0);
++        if (below && !with_twin) return budget_.spend();
++      }
++    }
+     const int index = static_cast<int>(moves_.size());
+     moves_.push_back(m);
+     if (m.branching()) {
+@@ -818,6 +941,7 @@ class Hyper {
+     set_changes(arrive, *b.board, &arrival, 1);
+     a.values.push_back(depart);
+     b.values.push_back(arrive);
++    if (!with_twin) return true;
+     // J6: the same jump, made after axis j's board was played, lands on a
+     // history board and branches. Its source loses the piece, as before.
+     Move twin = m;
+@@ -1388,8 +1512,14 @@ class Hyper {
+         return true;
+       }
+     }
+-    nogoods_.clear();
+-    nogood_plain_.clear();
++    // The placements that failed are facts about x's own orders: a point resumed keeps them (the
++    // reuse switch `orders4`), so the orders after its cap are cut by what those before it
++    // showed. None of them can cut the path the resumed walk replays: that order was legal.
++    if (!resume || !orders4_) {
++      nogoods_.clear();
++      nogood_plain_.clear();
++    }
++    T5D_CHECKED(if (resume && orders4_) { ++reuse::checks.kept_points; reuse::checks.kept_placements += nogoods_.size(); });
+     slot_new_ = 0;
+     slot_cut_ = false;
+     if (slots_on() && !resume) known_slots();
+@@ -1785,8 +1915,9 @@ class Hyper {
+   // pseudo-legal there, appending it to `seq`. False if not; `stopped` if the
+   // budget ran out.
+   bool play(GameState& s, const Move& m, std::vector<Move>& seq, bool& stopped) {
+-    if (!s.may_move() || !is_pseudo_legal(s, m, scratch_)) return false;
+-    if (!budget_.spend()) {
++    T5D_CHECKED(if (s.may_move()) check_play(s, m));
++    if (!s.may_move() || !(untested_ ? listed_still(s, m) : is_pseudo_legal(s, m, scratch_))) return false;
++    if (!charge_play()) {
+       stopped = true;
+       return false;
+     }
+@@ -1796,6 +1927,24 @@ class Hyper {
+     return true;
+   }
+ 
++  // Charges the budget for a play, but on the way back to a pause that `orders4` added
++  // (cap_step). False if the budget does not allow it.
++  bool charge_play() {
++    if (!seeking_ || !walk_free_) return budget_.spend();
++    T5D_CHECKED(++reuse::checks.plays_uncharged);
++    return true;
++  }
++
++  // Whether `m`, listed at the turn's start, is a pseudo-legal move of `s`, some moves of the
++  // same point later (the reuse switch `notest`; under the default rules and FreeOrder alone).
++  // The list has answered the rest: a point plays each board once, so m's source board is the
++  // one it was listed from; the boards the turn makes are of the opponent's half-turns, where
++  // no move of the mover's starts, lands or passes; and no other rule reads what is played.
++  // One question is left, J6's: a jump's branching twin needs its destination board played.
++  static bool listed_still(const GameState& s, const Move& m) {
++    return !m.branching() || s.multiverse().timeline(m.to_timeline)->last_half_turn() != m.to_half_turn;
++  }
++
+   // A point's moves: those that create no timeline (in axis order, each with
+   // the axes it plays) and its branches.
+   // The one or two axes a plain move plays (Fractal, spec 3.3 item 6b: held inline,
+@@ -2095,7 +2244,7 @@ class Hyper {
+         const bool castle = moves[m].castle();
+         if (plain[m] != 0 && !castle && static_cast<int>(m) < last_plain && !final_move) continue;
+         if (!is_pseudo_legal(s, moves[m], scratch_)) continue;
+-        if (!budget_.spend()) {
++        if (!charge_play()) {
+           stopped = true;
+           return;
+         }
+@@ -2325,8 +2474,8 @@ class Hyper {
+     usable_most_ = proto::options.usable;
+     heat_.assign(words_ * 64, 0);
+     // The jumps between two axes: which values of each pair them.
+-    pairs_.assign(axes_.size(), {});
+-    needs_.assign(axes_.size(), {});
++    empty_lists(pairs_, axes_.size());
++    empty_lists(needs_, axes_.size());
+     for (std::size_t i = 0; i < axes_.size(); ++i) {
+       const Axis& a = axes_[i];
+       for (std::size_t v = 1; v < a.values.size(); ++v) {
+@@ -2346,6 +2495,14 @@ class Hyper {
+     if (proto::options.seed) seed_standing();
+   }
+ 
++  // `v` with `k` empty lists at its front. More may follow, empty too: a lent table keeps the
++  // lists of a search that had more boards, for their room (the reuse switch `lent`).
++  template <class T>
++  static void empty_lists(std::vector<std::vector<T>>& v, std::size_t k) {
++    if (v.size() < k) v.resize(k);
++    for (std::size_t i = 0; i < k; ++i) v[i].clear();
++  }
++
+   const Bits* mask_of(const std::vector<std::pair<int, Bits>>& list, int j) const {
+     for (const auto& [p, bits] : list) {
+       if (p == j) return &bits;
+@@ -2479,10 +2636,10 @@ class Hyper {
+     const std::size_t k = axes_.size();
+     dirty_words_ = (k + 63) / 64;
+     dirty_.assign(dirty_words_, 0);
+-    halves_.assign(k, {});
+-    needed_by_.assign(k, {});
+-    causes_of_.assign(k, {});
+-    back_.assign(k, {});
++    empty_lists(halves_, k);
++    empty_lists(needed_by_, k);
++    empty_lists(causes_of_, k);
++    empty_lists(back_, k);
+     entry_.assign(words_ * 64, -1);
+     rewind_mask_.assign(words_, 0);
+     for (std::size_t i = 0; i < k; ++i) {
+@@ -3296,11 +3453,10 @@ class Hyper {
+     }
+     parent_ = &box;
+     scored_ = true_score_of(x);
+-    if (!whole_scores_ && !true_scores_.empty()) bound = std::max(bound, scored_);
++    if (!whole_scores_ && leveled_) bound = std::max(bound, scored_);
+     Region& region = step_region_;
+     region.clear();
+-    run_.cap = run_.found() + realisations_per_step.load(std::memory_order_relaxed);
+-    run_.reached_cap = false;
++    cap_step(resume);
+     learned_ = 0;
+     if (!judge(x, box, region, resume)) {
+       if (budget_.stopped()) {
+@@ -3902,7 +4058,15 @@ class Hyper {
+     return found;
+   }
+ 
++  // Whether creating `axis`'s timeline at place `slot`, the others placed as they are, is known to fail.
++  //
++  // Some searches spend a third of their time in this loop, and how fast it runs hangs on where it falls in the
++  // processor's 64-byte lines: up to a fifth slower (Zen 5) after nothing but code added elsewhere in this file. So it
++  // is held to one place.
+   bool placement_fails(int axis, int slot) const {
++#if defined(__GNUC__) && defined(__x86_64__)
++    asm(".p2align 6");
++#endif
+     for (const NoGood& g : nogoods_) {
+       bool has_it = false;
+       bool all = true;
+@@ -4331,7 +4495,9 @@ class Hyper {
+   // though the other board would rather do something else. Each half is set at its board's best option
+   // that is no jump, plus half of what the jump gains (or loses) over those two.
+   void level_jumps() {
+-    true_scores_ = scores_;
++    leveled_ = true;
++    if (true_scores_.size() < axes_.size()) true_scores_.resize(axes_.size());
++    for (std::size_t i = 0; i < axes_.size(); ++i) true_scores_[i] = scores_[i];
+     Box box = full_box();
+     if (!propagate(box)) return;
+     std::vector<double> rest(axes_.size(), 0);
+@@ -4362,12 +4528,13 @@ class Hyper {
+     }
+   }
+   double true_score_of(const std::vector<int>& x) const {
+-    if (true_scores_.empty()) return score_of(x);
++    if (!leveled_) return score_of(x);
+     double sum = 0;
+     for (std::size_t i = 0; i < axes_.size(); ++i) sum += true_scores_[i][static_cast<std::size_t>(x[i])];
+     return sum;
+   }
+   std::vector<std::vector<double>> true_scores_;
++  bool leveled_ = false;  // the scores were shared out anew: true_scores_ holds them as they were
+ 
+   bool causes_on_ = false;
+   bool whole_scores_ = false;
+@@ -4389,6 +4556,11 @@ class Hyper {
+   const RuleOptions& rules_;
+   Budgeter budget_;
+   Colour mover_;
++  // The reuse switches this search runs under (t5d/reuse.hpp), read once, when it is made.
++  const bool notest_;
++  bool untested_ = false;  // notest_, where the rules allow it (build)
++  const bool orders4_;
++  const bool lent_;
+   std::vector<Axis> axes_;
+   std::vector<Move> moves_;
+   std::vector<int> axis_of_;
+@@ -4403,6 +4575,7 @@ class Hyper {
+   std::vector<const Timeline*> reactivated_;
+   bool reactivation_threat_ = false;
+   int max_last_active_ = 0;
++  bool floored_ = false;  // see floored()
+   std::size_t words_ = 0;
+   // Fractal (spec 3.3 item 7): the generator's move buffers, kept for its life. scratch_
+   // lists the candidates at construction and is the pseudo-legality test's scratch at
+@@ -4439,6 +4612,10 @@ class Hyper {
+   std::vector<std::uint32_t> trail_;
+   std::vector<std::uint32_t> resume_;
+   bool seeking_ = false;
++  // The reuse switch `orders4` (cap_step): what was found before the point under way, and whether
++  // the walk back to where it was paused is not charged.
++  std::size_t point_from_ = 0;
++  bool walk_free_ = false;
+   TaggedPositionSet general_seen_;
+   TaggedPositionSet general_finals_;
+ 
+@@ -4456,6 +4633,33 @@ class Hyper {
+   // cursor are not lent, because the budget counts their capacity (queue_bytes), and a
+   // stop must not depend on what ran earlier on the thread. table_bytes() reports the
+   // lent tables' capacity: memory the search holds while it lives.
++  //
++  // The store's tables (the causes, the places in the creation order, the pairs of boards
++  // and the working memory of both) go with them under the reuse switch `lent`: each search
++  // makes them anew otherwise. A search reads the switch once, so it gives back what it took.
++  // table_bytes() has never counted them.
++  struct StoreTables {
++    std::vector<std::uint32_t> heat;
++    std::vector<std::vector<std::pair<int, Bits>>> pairs, needs, needed_by;
++    std::vector<std::vector<Half>> halves;
++    std::vector<std::vector<int>> causes_of, back;
++    std::vector<std::int32_t> entry, rank;
++    std::vector<std::size_t> rank_at;
++    std::vector<std::uint64_t> dirty, rewind_mask, branch_mask, uncounted;
++    std::vector<std::vector<double>> true_scores;
++    std::vector<Cause> causes;
++    std::vector<CauseAxis> cause_axes, slot_axes;
++    std::vector<std::uint64_t> cause_words, slot_words, slot_values, slot_refuted;
++    std::unordered_set<std::string> cause_keys, slot_keys;
++    std::vector<std::size_t> learn_order, slot_at, slot_order;
++    std::string learn_key;
++    std::vector<Hit> hits;
++    std::vector<SlotCause> slot_causes;
++    std::vector<int> slot_why, slot_match, placed, range_branch, range_point;
++    std::vector<char> slot_seen, rescuer, range_kind;
++    Region slot_region;
++    std::vector<NoGood> nogoods;
++  };
+   struct Tables {
+     std::vector<Axis> axes;
+     std::vector<std::vector<Value>> spare_values;
+@@ -4473,8 +4677,11 @@ class Hyper {
+     Abstract abstract;
+     std::vector<std::vector<double>> scores;
+     std::vector<std::uint32_t> trail;
++    StoreTables store;
+   };
+   static constexpr std::size_t kMostSpareTables = 64;
++  static constexpr std::size_t kMostSpareBuckets = 1024;
++  static constexpr std::size_t kMostSpareWords = std::size_t{1} << 17;  // 1 MiB of a store's words
+   static std::vector<std::unique_ptr<Tables>>& spare_tables() {
+     thread_local std::vector<std::unique_ptr<Tables>> spare;
+     return spare;
+@@ -4503,13 +4710,66 @@ class Hyper {
+     f(scores_, t.scores);
+     f(trail_, t.trail);
+   }
++  template <class F>
++  void each_store_table(StoreTables& t, F f) {
++    f(heat_, t.heat);
++    f(pairs_, t.pairs);
++    f(needs_, t.needs);
++    f(needed_by_, t.needed_by);
++    f(halves_, t.halves);
++    f(causes_of_, t.causes_of);
++    f(back_, t.back);
++    f(entry_, t.entry);
++    f(rank_, t.rank);
++    f(rank_at_, t.rank_at);
++    f(dirty_, t.dirty);
++    f(rewind_mask_, t.rewind_mask);
++    f(branch_mask_, t.branch_mask);
++    f(uncounted_, t.uncounted);
++    f(true_scores_, t.true_scores);
++    f(causes_, t.causes);
++    f(cause_axes_, t.cause_axes);
++    f(cause_words_, t.cause_words);
++    f(cause_keys_, t.cause_keys);
++    f(learn_order_, t.learn_order);
++    f(learn_key_, t.learn_key);
++    f(hits_, t.hits);
++    f(slot_causes_, t.slot_causes);
++    f(slot_axes_, t.slot_axes);
++    f(slot_words_, t.slot_words);
++    f(slot_keys_, t.slot_keys);
++    f(slot_values_, t.slot_values);
++    f(slot_refuted_, t.slot_refuted);
++    f(slot_at_, t.slot_at);
++    f(slot_why_, t.slot_why);
++    f(slot_match_, t.slot_match);
++    f(slot_seen_, t.slot_seen);
++    f(slot_region_, t.slot_region);
++    f(nogoods_, t.nogoods);
++    f(placed_, t.placed);
++    f(slot_order_, t.slot_order);
++    f(rescuer_, t.rescuer);
++    f(range_kind_, t.range_kind);
++    f(range_branch_, t.range_branch);
++    f(range_point_, t.range_point);
++  }
+   // Emptied, keeping what each holds room for. (The abstract check sets every table
+   // it reads before reading it, and keeps its per-depth lists; its memo table and
+-  // witness are emptied all the same. The scores' lists are emptied in place.)
++  // witness are emptied all the same. A table of lists keeps the lists, each emptied.)
+   template <class T>
+   static void empty_table(std::vector<T>& v) noexcept { v.clear(); }
+-  static void empty_table(std::vector<std::vector<double>>& v) noexcept {
+-    for (std::vector<double>& s : v) s.clear();
++  template <class T>
++  static void empty_table(std::vector<std::vector<T>>& v) noexcept {
++    for (std::vector<T>& s : v) s.clear();
++  }
++  static void empty_table(std::string& s) noexcept { s.clear(); }
++  // Emptying a hash set walks its buckets, all of them: one that a hard position made large is let go.
++  static void empty_table(std::unordered_set<std::string>& v) noexcept {
++    if (v.bucket_count() > kMostSpareBuckets) {
++      std::unordered_set<std::string>().swap(v);
++    } else {
++      v.clear();
++    }
+   }
+   static void empty_table(Region& r) noexcept { r.clear(); }
+   static void empty_table(Plan& p) noexcept {
+@@ -4526,14 +4786,32 @@ class Hyper {
+     if (spare.empty()) return;  // a search's first on this thread, or every set lent
+     tables_ = std::move(spare.back());
+     spare.pop_back();
++    T5D_CHECKED(reuse::checks.hold(tables_.get()));
+     each_table(*tables_, [](auto& mine, auto& kept) {
+       using std::swap;
+       swap(mine, kept);
+     });
+     spare_values_.swap(tables_->spare_values);  // the axes' value lists, each empty
++    if (lent_) borrow_store();
++  }
++  // Apart from borrow_tables and return_tables, and never inlined: forty tables swapped one by one are 8 kB of code, which
++  // every search would carry in its constructor and destructor with the switch off too.
++  [[gnu::noinline]] void borrow_store() noexcept {
++    each_store_table(tables_->store, [](auto& mine, auto& kept) {
++      using std::swap;
++      swap(mine, kept);
++    });
++  }
++  [[gnu::noinline]] void return_store() noexcept {
++    each_store_table(tables_->store, [](auto& mine, auto& kept) {
++      empty_table(mine);
++      using std::swap;
++      swap(mine, kept);
++    });
+   }
+   void return_tables() noexcept {
+     try {
++      T5D_CHECKED(if (tables_) reuse::checks.release(tables_.get()));
+       for (Axis& a : axes_) {
+         a.values.clear();
+         spare_values_.push_back(std::move(a.values));
+@@ -4545,6 +4823,8 @@ class Hyper {
+         swap(mine, kept);
+       });
+       spare_values_.swap(tables_->spare_values);  // emptied one by one above, so kept as they are
++      // The store's, unless a hard position made them large: the pool would hold that memory for good.
++      if (lent_ && cause_words_.capacity() + slot_words_.capacity() <= kMostSpareWords) return_store();
+       std::vector<std::unique_ptr<Tables>>& spare = spare_tables();
+       if (spare.size() < kMostSpareTables) spare.push_back(std::move(tables_));
+     } catch (...) {
+@@ -4648,7 +4928,7 @@ struct TurnGenerator::Impl {
+       const Step s = hyper.step_best_first();
+       if (s == Step::Done) {
+         exhausted = true;
+-        run.stats.exhaustive = true;
++        run.stats.exhaustive = !hyper.floored();
+       }
+       // A point the budget stopped part-way: under Successors its states' kept
+       // actions are not final (record() keeps the least text among the
+@@ -4674,13 +4954,16 @@ TurnGenerator::TurnGenerator(const GameState& turn_start, const TurnScorer& scor
+   SearchBudget mine = proto_cut(given);
+   if (extras.divide > 1) mine.max_nodes = std::max<std::uint64_t>(mine.max_nodes / extras.divide, 1);
+   impl_ = std::make_unique<Impl>(turn_start, unit, mine);
+-  if (!impl_->hyper.start_best_first(scorer)) return;  // stopped by the budget
++  if (!impl_->hyper.start_best_first(scorer, extras)) return;  // stopped by the budget
+ }
+ 
+ TurnGenerator::~TurnGenerator() = default;
+ 
+ std::optional<GeneratedTurn> TurnGenerator::next() { return impl_->next(); }
+-bool TurnGenerator::exhausted() const noexcept { return impl_->exhausted && impl_->next_ready == impl_->ready.size(); }
++bool TurnGenerator::exhausted() const noexcept {
++  // Never with options left out: its end is no proof that no legal turn is left.
++  return impl_->exhausted && !impl_->hyper.floored() && impl_->next_ready == impl_->ready.size();
++}
+ bool TurnGenerator::stopped() const noexcept { return impl_->hyper.stopped(); }
+ std::size_t TurnGenerator::generated() const noexcept { return impl_->emitted; }
+ double TurnGenerator::bound() const noexcept {
+diff --git a/src/search.cpp b/src/search.cpp
+index fc24a66..8939684 100644
+--- a/src/search.cpp
++++ b/src/search.cpp
+@@ -1974,7 +1974,12 @@ bool Search::take(Tally& t, const SearchResult& child, int result_depth, int nee
+ 
+ t5d::GeneratorExtras Search::generator_extras(const GameState& s, int ply, bool captures_only) {
+   t5d::GeneratorExtras x;
+-  static_cast<void>(captures_only);
++  // The node's own list: every caller has just counted the moves of `s` into scratch_, and nothing is replayed before the
++  // generator is built (replay() lists into scratch_ too).
++  if (t5d::reuse::on.list) x.moves = &scratch_;
++  // A q-node not in check takes capture turns alone. No other node may leave an option out: the main search's rules read
++  // whole lists of scores, and a node in check needs every evasion.
++  x.capture_floor = captures_only && t5d::reuse::on.floor;
+   if (t5d::reuse::on.barren && ply > 0 && barren_[static_cast<std::size_t>(t5d::index_of(s.to_move()))] >= kBarren) x.divide = 8;
+   return x;
+ }
+@@ -2159,7 +2164,8 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+     }
+   };
+   // The next turn, or nullopt: the generator exhausted (end Exhausted), stopped by its budget
+-  // (end Stopped, a skip) or failed (end Failed, a skip).
++  // (end Stopped, a skip), at its end with options left out (end CaptureBandEnd: every capture turn
++  // has been given, the reuse switch `floor`) or failed (end Failed, a skip).
+   const auto pull = [&]() -> std::optional<t5d::GeneratedTurn> {
+     std::optional<t5d::GeneratedTurn> t;
+     try {
+@@ -2174,6 +2180,8 @@ SearchResult Search::qnode(const GameState& s, int q, Value alpha, Value beta, i
+       if (gen->exhausted()) {
+         end = NodeEnd::Exhausted;
+         ++counters_.generators_exhausted;
++      } else if (!gen->stopped()) {
++        end = NodeEnd::CaptureBandEnd;
+       } else {
+         end = NodeEnd::Stopped;
+         ++counters_.generators_stopped;
